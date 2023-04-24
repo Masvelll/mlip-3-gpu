@@ -1,4 +1,4 @@
-# interface-lammps-mlip-v3
+# interface-lammps-mlip-3
 
 An interface between LAMMPS and MLIP (version 3).
 MLIP, Machine Learning Interatomic Potentials, is a software distributed
