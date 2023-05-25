@@ -16,7 +16,7 @@ In order to install a MLIP plugin into LAMMPS:
 
 0. Clone MLIP-LAMMPS interface
 
-```git clone https://gitlab.com/ashapeev/interface-lammps-mlip-3.git .```
+```git clone https://gitlab.com/ivannovikov/interface-lammps-mlip-3.git```
 
 1. Clone the 2022 version (or later) of the LAMMPS code (we recommend using a previously uncompiled version of the code) 
 
