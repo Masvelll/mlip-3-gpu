@@ -141,12 +141,12 @@ void PairMLIP::compute(int eflag, int vflag)
 
     if (vflag)
     {
-      virial[0] = virstr[0];
-      virial[1] = virstr[4];
-      virial[2] = virstr[8];
-      virial[3] = (virstr[1] + virstr[3]) / 2;
-      virial[4] = (virstr[2] + virstr[6]) / 2;
-      virial[5] = (virstr[5] + virstr[7]) / 2;
+      virial[0] += virstr[0];
+      virial[1] += virstr[4];
+      virial[2] += virstr[8];
+      virial[3] += (virstr[1] + virstr[3]) / 2;
+      virial[4] += (virstr[2] + virstr[6]) / 2;
+      virial[5] += (virstr[5] + virstr[7]) / 2;
     }
   }
 }
