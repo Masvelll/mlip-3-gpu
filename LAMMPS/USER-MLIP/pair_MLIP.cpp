@@ -133,13 +133,14 @@ void PairMLIP::compute(int eflag, int vflag)
 //                                  printf("\tPairMLIP:: inum = %d\n", list->inum);
 //                                  printf("\tPairMLIP:: x[0] = %f %f %f\n", x[0][0], x[0][1], x[0][2]);
 //                                  printf("\tPairMLIP:: f[0] = %f %f %f\n", f[0][0], f[0][1], f[0][2]);
-//                                  printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", lattice[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
+//                                  printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", virstr[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
 //                                  printf("PairMLIP::compute end\n");
 
     if (eflag_global) eng_vdwl += en;
-    if (vflag_fdotr) virial_fdotr_compute();
-
-    if (vflag)
+    
+    if (vflag_fdotr) 
+      virial_fdotr_compute();
+    else if (vflag)
     {
       virial[0] += virstr[0];
       virial[1] += virstr[4];
