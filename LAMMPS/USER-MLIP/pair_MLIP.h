@@ -29,14 +29,22 @@ PairStyle(mlip,PairMLIP)
 #include <map>
 #include "pair.h"
 
-extern void MLIP_init(std::map<std::string, std::string>, double&, void (*CallbackComm)(double*), MPI_Comm&);
-extern void MLIP_CalcCfgForLammps(int, int, int*, int*, int**, double*, double**, int*, bool, double**, double&, double*, double*, double** );
-extern void MLIP_finalize();
+struct CallbackWrapper
+{
+    void* pair_ptr = nullptr;
+    void  callback_call(double*);
+};
+
+extern void* MLIP_init(std::map<std::string, std::string>, double&, MPI_Comm&, void(*CallbackComm)(void*, double*));
+extern void  MLIP_CalcCfgForLammps(void*, void*, int, int, int*, int*, int**, double*, double**, int*, bool, double**, double&, double*, double*, double**);
+extern void  MLIP_finalize(void*);
+
 
 namespace LAMMPS_NS {
 
 class PairMLIP : public Pair {
  public:
+  void* mlip_wrapper_ptr = nullptr;
   double cutoff;
   double* comm_arr;
 
@@ -59,6 +67,7 @@ class PairMLIP : public Pair {
   void unpack_reverse_comm(int, int*, double*);
 
  public:
+  static void CallbackComm(void*, double*);
   void reverse_comm_callback(double*);
 };
 

@@ -40,12 +40,13 @@ using namespace LAMMPS_NS;
 
 #define MAXLINE 1024
 
-PairMLIP* p_pair_mlip; // global pointer to Pair_MLIP reuired for global reverse communication callback
 
-void reverse_comm_callback(double* p_arr) // global reverse communication callback
+void PairMLIP::CallbackComm(void* p_pair, double* p_arr)
 {
-    p_pair_mlip->reverse_comm_callback(p_arr);
+  PairMLIP* p_pair_mlip = static_cast<PairMLIP*>(p_pair);
+  p_pair_mlip->reverse_comm_callback(p_arr);
 }
+
 
 /* ---------------------------------------------------------------------- */
 
@@ -59,8 +60,6 @@ PairMLIP::PairMLIP(LAMMPS *lmp) : Pair(lmp)
   inited = false;
   allocated = 0;
 
-  p_pair_mlip = this;
-
   comm_reverse = 3;
 }
 
@@ -73,11 +72,14 @@ PairMLIP::~PairMLIP()
   if (copymode) return;
 
   if (allocated) {
-      memory->destroy(setflag);
-      memory->destroy(cutsq);
+    memory->destroy(setflag);
+    memory->destroy(cutsq);
   }
   
-  if (inited) MLIP_finalize();
+  if (inited && mlip_wrapper_ptr != nullptr) 
+    MLIP_finalize(mlip_wrapper_ptr);
+
+  mlip_wrapper_ptr = nullptr;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -113,7 +115,9 @@ void PairMLIP::compute(int eflag, int vflag)
 //                                printf("\tPairMLIP:: x[0] = %e %e %e\n", x[0][0], x[0][1], x[0][2]);
 //                                printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", lattice[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
     
-    MLIP_CalcCfgForLammps(list->inum,              // input parameter: number of neighborhoods
+    MLIP_CalcCfgForLammps(mlip_wrapper_ptr,
+                          this, 
+                          list->inum,              // input parameter: number of neighborhoods
                           atom->nghost,
                           list->ilist,                             // input parameter: 
                           list->numneigh,                     // input parameter: number of neighbors in each neighborhood (inum integer numbers)
@@ -122,7 +126,7 @@ void PairMLIP::compute(int eflag, int vflag)
                           atom->x,                         // input parameter: array of coordinates of atoms
                           atom->type,                     // input parameter: array of atom types (inum of integer numbers)
                           (comm->nprocs > 1),
-			  atom->f,                    // output parameter: forces on atoms (cartesian, n x 3 double numbers)
+                          atom->f,                    // output parameter: forces on atoms (cartesian, n x 3 double numbers)
                           en,                    // output parameter: summ of site energies 
                           virstr,            // output parameter: stresses in eV (9 double numbers)
                           p_site_en,       // output parameter: array of site energies (inum double numbers). if =nullptr while call no site energy calculation is done
@@ -133,11 +137,10 @@ void PairMLIP::compute(int eflag, int vflag)
 //                                  printf("\tPairMLIP:: inum = %d\n", list->inum);
 //                                  printf("\tPairMLIP:: x[0] = %f %f %f\n", x[0][0], x[0][1], x[0][2]);
 //                                  printf("\tPairMLIP:: f[0] = %f %f %f\n", f[0][0], f[0][1], f[0][2]);
-//                                  printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", virstr[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
+//                                  printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", lattice[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
 //                                  printf("PairMLIP::compute end\n");
 
     if (eflag_global) eng_vdwl += en;
-    
     if (vflag_fdotr) 
       virial_fdotr_compute();
     else if (vflag)
@@ -150,6 +153,7 @@ void PairMLIP::compute(int eflag, int vflag)
       virial[5] += (virstr[5] + virstr[7]) / 2;
     }
   }
+
 }
 
 /* ----------------------------------------------------------------------
@@ -227,9 +231,9 @@ void PairMLIP::init_style()
       error->all(FLERR, "Pair style MLIP requires Newton pair on");
 
   if (inited)
-    MLIP_finalize();
+    MLIP_finalize(mlip_wrapper_ptr);
   
-  MLIP_init(mlip_settings, cutoff, ::reverse_comm_callback, world);
+  mlip_wrapper_ptr = MLIP_init(mlip_settings, cutoff, world, CallbackComm);
 
   cutoffsq = cutoff*cutoff;
   int n = atom->ntypes;
@@ -243,7 +247,6 @@ void PairMLIP::init_style()
   //neighbor->requests[irequest]->half = 0;
   //neighbor->requests[irequest]->full = 1;
   neighbor->add_request(this, NeighConst::REQ_FULL);
-
 }
 
 /* ----------------------------------------------------------------------
