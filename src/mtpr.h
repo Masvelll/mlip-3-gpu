@@ -67,6 +67,13 @@ public:
         cfg.features["EFS_by"] = "MultiMTP" + to_string(alpha_count);
     }
 
+    bool CalcEFSLammps(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,     //EFS straight from a LAMMPS neighbor list (see AnyLocalMLIP)
+                       double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en) override
+    {
+        CalcEFSLammpsBySites(inum, nall, ilist, numneigh, firstneigh, x, types, f, en, stresses, site_en);
+        return true;
+    }
+
     void AccumulateCombinationGrad( const Neighborhood& nbh,
                                     std::vector<double>& out_grad_accumulator,
                                     const double se_weight = 0.0,

@@ -284,6 +284,93 @@ void AnyLocalMLIP::CalcE(Configuration& cfg)
     cfg.has_energy(true);
 }
 
+void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,
+                                        double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en)
+{
+    const int NEIGHMASK = 0x3FFFFFFF;
+    const double cutoff = CutOff();
+
+    // no magnetic moments come from LAMMPS (same state as InitMagMomBasis() sets for a configuration without them)
+    if (cfg_magnetic_basis_val.size2 != 1) {
+        cfg_magnetic_basis_val.resize(1, 1);
+        cfg_magnetic_basis_der.resize(1, 1);
+        cfg_magnetic_basis_val(0, 0) = 1;
+        cfg_magnetic_basis_der(0, 0) = 0;
+    }
+
+    lammps_forces_.resize(nall);
+    if (nall > 0)
+        memset(&lammps_forces_[0], 0, nall * sizeof(Vector3));
+    double energy = 0.0;
+    Matrix3 strs;
+    memset(&strs[0][0], 0, sizeof(Matrix3));
+
+    Neighborhood& nbh = lammps_nbh_;
+    for (int ii = 0; ii < inum; ii++)
+    {
+        const int i = ilist[ii];
+        const double xtmp = x[i][0];
+        const double ytmp = x[i][1];
+        const double ztmp = x[i][2];
+        const int* jlist = firstneigh[i];
+        const int jnum = numneigh[i];
+
+        // the arrays keep their capacity, so there are no allocations after the first steps
+        nbh.inds.clear();
+        nbh.vecs.clear();
+        nbh.dists.clear();
+        nbh.types.clear();
+        nbh.my_type = types[i] - 1;
+        nbh.my_ind = i;
+
+        for (int jj = 0; jj < jnum; jj++)
+        {
+            const int j = jlist[jj] & NEIGHMASK;
+
+            const double delx = x[j][0] - xtmp;
+            const double dely = x[j][1] - ytmp;
+            const double delz = x[j][2] - ztmp;
+            const double r = sqrt(delx*delx + dely*dely + delz*delz);
+
+            if (r < cutoff)
+            {
+                nbh.inds.push_back(j);
+                nbh.vecs.emplace_back(delx, dely, delz);
+                nbh.dists.push_back(r);
+                nbh.types.push_back(types[j] - 1);
+            }
+        }
+        nbh.count = (int)nbh.inds.size();
+
+        buff_site_energy_ = 0;
+        buff_site_energy_ders_.resize(nbh.count);
+        CalcSiteEnergyDers(nbh);
+
+        if (site_en != nullptr)
+            site_en[i] = buff_site_energy_;
+        energy += buff_site_energy_;
+
+        for (int j = 0; j < nbh.count; j++) {
+            lammps_forces_[i] += buff_site_energy_ders_[j];
+            lammps_forces_[nbh.inds[j]] -= buff_site_energy_ders_[j];
+        }
+
+        for (int j = 0; j < nbh.count; j++)
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    strs[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
+    }
+
+    en = energy;
+    for (int i = 0; i < nall; i++)
+        for (int a = 0; a < 3; a++)
+            f[i][a] += lammps_forces_[i][a];
+    int foo = 0;
+    for (int a = 0; a < 3; a++)
+        for (int b = 0; b < 3; b++)
+            stresses[foo++] = strs[a][b];
+}
+
 void AnyLocalMLIP::CalcEFS(Configuration& cfg)
 {
     ResetEFS(cfg);

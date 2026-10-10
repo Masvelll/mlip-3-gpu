@@ -69,6 +69,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
         MakeSetting(enable_abinitio,        "abinitio");                  
     };
     void SetUpMLIP(const Settings&);    // Initialize object state according to settings
+    bool efs_only = false;                  // true if Process() only calculates EFS with MLIP (no ab initio, fitting, sampling, selection, error checking, LOTF or cfg writing)
 #ifdef MLIP_CUDA
     MLMTPR_cuda* p_gpu_direct = nullptr;    // set if LAMMPS calls may bypass Process() (see GpuDirect)
 #endif
@@ -80,13 +81,16 @@ class Wrapper : protected InitBySettings //, public LogWriting
     AnyTrainer* p_learner = nullptr;        // pointer to training object
     CfgSelection* p_selector = nullptr;    // pointer to selecting object
     CfgSampling* p_sampler = nullptr;    // pointer to selecting object
+    //! True if this wrapper only calculates EFS with MLIP (no ab initio, fitting, sampling,
+    //! selection, error checking, LOTF or cfg writing), so the LAMMPS interface may call
+    //! AnyLocalMLIP::CalcEFSLammps directly instead of building a Configuration for Process().
+    bool EFSOnly() const { return efs_only; }
+    //! Bookkeeping and log line that Process() does, for a direct call.
+    void CountDirect();
 #ifdef MLIP_CUDA
-    //! Non-null if this wrapper only calculates EFS with the GPU MTP (no ab initio, fitting,
-    //! sampling, selection, error checking, LOTF or cfg writing), so the LAMMPS interface
-    //! may call MLMTPR_cuda::CalcLammps directly instead of building a Configuration.
+    //! Non-null if, in addition, MLIP is the GPU MTP: the LAMMPS interface may then call
+    //! MLMTPR_cuda::CalcLammps directly.
     MLMTPR_cuda* GpuDirect() const { return p_gpu_direct; }
-    //! Bookkeeping and log line that Process() does, for a direct GPU call.
-    void CountGpuDirect();
 #endif
     LOTF* p_lotf = nullptr;                    // pointer to LOTF object
     std::vector<Configuration> training_set;// training set (for pure training regime)

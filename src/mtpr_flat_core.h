@@ -112,10 +112,9 @@ MLIP_HD inline void mtpr_flat_site(
 
     double site_energy = 0.0;
 
-    // zero outputs and moment accumulators
+    // zero outputs and moment accumulators (the Jacobian is fully overwritten below)
     for (int j = 0; j < count; j++) { out_derx[j] = out_dery[j] = out_derz[j] = 0.0; }
     for (int m = 0; m < P.alpha_moments_count; m++) S.moment_vals[m] = 0.0;
-    for (int t = 0; t < aib_count * count * 3; t++) S.jac[t] = 0.0;
 
     // ---- Moment accumulation (mtpr.cpp:873-984) ----
     for (int j = 0; j < count; j++) {
@@ -179,9 +178,9 @@ MLIP_HD inline void mtpr_flat_site(
 
             double* jr = &S.jac[(i*count + j)*3];
             mult0 *= rt[1];
-            jr[0] += mult0 * v0;
-            jr[1] += mult0 * v1;
-            jr[2] += mult0 * v2;
+            jr[0] = mult0 * v0;     // every (i, j) entry is written here exactly once: no zeroing pass
+            jr[1] = mult0 * v1;
+            jr[2] = mult0 * v2;
 
             if (ax != 0) jr[0] += val * ax * S.cpow[(ax-1)*3 + 0] * pow1 * pow2;
             if (ay != 0) jr[1] += val * ay * pow0 * S.cpow[(ay-1)*3 + 1] * pow2;

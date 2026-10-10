@@ -83,10 +83,19 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
             if (p_gpu->CalcLammps(inum, inum + nghost, ilist, numneigh, firstneigh, lattice,
                                   x, types, f, en, stresses, site_en))
             {
-                MLIP_wrp->CountGpuDirect();
+                MLIP_wrp->CountDirect();
                 return;
             }
 #endif
+
+        // CPU fast path: site-by-site evaluation on the LAMMPS neighbor list (no Configuration)
+        if (MLIP_wrp->EFSOnly())
+            if (((AnyLocalMLIP*)MLIP_wrp->p_mlip)->CalcEFSLammps(inum, inum + nghost, ilist, numneigh,
+                                                                firstneigh, x, types, f, en, stresses, site_en))
+            {
+                MLIP_wrp->CountDirect();
+                return;
+            }
 
         const size_t NEIGHMASK = 0x3FFFFFFF;
         Configuration cfg;

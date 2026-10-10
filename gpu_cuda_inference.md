@@ -575,3 +575,38 @@ three binaries launched the same way with `srun`), timesteps/s:
 Thermo output at 1 rank is identical in all printed digits for the three binaries. At 48
 ranks Pair is still 65 % of the loop and Comm 27 % (16–17 atoms per rank). MLIP-3 before the
 change was 30 % slower than MLIP-2 on this system.
+
+## 19. LAMMPS interface: direct CPU path (2026-10-10)
+
+A `perf` profile of the §18 binary on the Au slab (1 rank) gave 87 % in `mtpr_flat_site`,
+5.5 % in `memset`, and about 5 % in the interface (`MLIP_CalcCfgForLammps`, malloc/free of
+the per-step `Configuration` and its neighborhoods, the `std::set` of ghosts). On one rank
+of a 48-rank run: kernel 47 %, MPI progress/wait about 40 %, memset 3 %, interface 2–3 %.
+
+- `AnyLocalMLIP::CalcEFSLammps` (virtual, default "not provided") evaluates EFS straight from
+  the LAMMPS neighbor list; `MLMTPR` implements it with `CalcEFSLammpsBySites`, which reuses
+  one `Neighborhood` for all atoms and calls `CalcSiteEnergyDers`, so it also serves magnetic
+  potentials and other radial bases. `MLIP_CalcCfgForLammps` takes it when the wrapper only
+  calculates EFS (`Wrapper::EFSOnly()`: no ab initio, fitting, sampling, selection, error
+  check, LOTF or cfg writing); everything else still goes through `Process()`.
+  `MLIP_LAMMPS_DIRECT=0` forces `Process()` for testing. The GPU potential keeps its own
+  `CalcLammps`.
+- Per-atom energies come from the same pass (before, every site was evaluated a second time
+  when LAMMPS asked for them) and are written at the atom index `ilist[ii]`.
+- The `memset` was the zeroing of the moment Jacobian (130 × neighbors × 3 doubles per site)
+  in the flat core; every entry is assigned exactly once, so the pass is gone.
+
+Checks: a `%.17g` dump of forces and per-atom energies after 100 steps is byte-identical
+between the direct path and `Process()`; `parity_test` 0.0 on the seven cases of §18;
+`mlp test` 75/75 with an unchanged log; `parity_test_gpu` passes on the A100 (both kernels).
+
+1 core, 4096-atom C/N diamond `CalcEFS`: 720 → 641 ms (4.25× over the original loop).
+Au slab (`bench/cpu_vs_gpu/cpu_fast3.sbatch`), timesteps/s:
+
+| cores | MLIP-2 production | §18 | §19 | §19 vs MLIP-2 |
+|---|---:|---:|---:|---:|
+| 1 | 10.3 | 25.7 | 29.2 | 2.8× |
+| 24 (1 node) | 220 | 525 | 610 | 2.8× |
+| 48 (2 nodes) | 358 | 776 | 862 | 2.4× |
+
+Of the 1-rank gain (+14 %), about 9 % is the Jacobian zeroing and 4 % the interface.

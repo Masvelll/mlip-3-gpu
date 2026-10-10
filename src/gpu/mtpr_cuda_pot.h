@@ -26,6 +26,11 @@ public:
 
     void CalcEFS(Configuration& cfg) override;
 
+    //! The CPU site-by-site LAMMPS path of MLMTPR must not be taken for the GPU potential
+    //! (its LAMMPS path is CalcLammps below, otherwise CalcEFS).
+    bool CalcEFSLammps(int, int, const int*, const int*, int* const*, double* const*,
+                       const int*, double**, double&, double*, double*) override { return false; }
+
     //! Direct LAMMPS path (bypasses Configuration/Neighborhood construction): takes the
     //! raw full neighbor list, filters by cutoff on the device and writes energy, forces
     //! (added to f, local + ghost atoms), stresses and optionally site energies exactly

@@ -200,10 +200,13 @@ Wrapper::Wrapper(const Settings& settings)
 
     SetUpMLIP(settings);
 
+    // Plain EFS evaluation with MLIP: LAMMPS may bypass Process() (see EFSOnly, GpuDirect)
+    efs_only = p_mlip != nullptr && enable_EFScalc && !enable_abinitio && !enable_lotf && !enable_learn &&
+               !enable_sampling && !enable_select && !enable_err_check && cfgs_fnm.empty();
+    if (const char* d = std::getenv("MLIP_LAMMPS_DIRECT"))   // testing: 0 forces Process()
+        if (std::atoi(d) == 0) efs_only = false;
 #ifdef MLIP_CUDA
-    // Plain EFS evaluation with the GPU MTP: LAMMPS may bypass Process() (see GpuDirect)
-    if (enable_gpu && enable_EFScalc && !enable_abinitio && !enable_lotf && !enable_learn &&
-        !enable_sampling && !enable_select && !enable_err_check && cfgs_fnm.empty())
+    if (enable_gpu && efs_only)
         p_gpu_direct = dynamic_cast<MLMTPR_cuda*>(p_mlip);
     if (const char* d = std::getenv("MLIP_GPU_DIRECT"))      // testing: 0 forces Process()
         if (std::atoi(d) == 0) p_gpu_direct = nullptr;
@@ -313,8 +316,7 @@ void Wrapper::Process(Configuration & cfg)
     MLP_LOG(tagname,logstrm1.str());
 }
 
-#ifdef MLIP_CUDA
-void Wrapper::CountGpuDirect()
+void Wrapper::CountDirect()
 {
     MTP_count++;
     call_count++;
@@ -326,7 +328,6 @@ void Wrapper::CountGpuDirect()
             << endl;
     MLP_LOG(tagname,logstrm1.str());
 }
-#endif
 
 // function that does work configured according settings file (for example may perform fitting, EFS calculation, error caclulation, LOTF, etc.)
 
