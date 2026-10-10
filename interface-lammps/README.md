@@ -1,5 +1,21 @@
 # interface-lammps-mlip-3
 
+> **Bundled copy.** In this repository (MLIP-3 with GPU inference) the interface lives in
+> `interface-lammps/` next to MLIP itself, so steps 0 and 2 below reduce to:
+>
+> ```bash
+> # in the repository root: build the MLIP library (CPU, or add --gpu[=sm_XX,...])
+> ./configure [--no-mpi] [--gpu=sm_80] && make libinterface      # or: make libinterface-gpu
+> # then build LAMMPS with it (serial MLIP -> "serial" target, MPI MLIP -> "mpi" target)
+> cd interface-lammps && ./install.sh <path-to-lammps> <lammps-target>
+> ```
+>
+> `preinstall.sh` picks up `../lib/lib_mlip_interface.a` automatically and, for a GPU
+> library, adds the CUDA runtime link flags from MLIP's `make/config.mk` (override with
+> `MLIP_CUDA_LIBDIR`). Extra LAMMPS packages: `LAMMPS_EXTRA_PACKAGES="REPLICA PHONON" ./install.sh ...`.
+> GPU inference is selected in the input with `pair_style mlip load_from=pot.mtp gpu=true`.
+> Upstream of this directory: https://gitlab.com/ivannovikov/interface-lammps-mlip-3 (GPL v2+).
+
 An interface between LAMMPS and MLIP (version 3).
 MLIP, Machine Learning Interatomic Potentials, is a software distributed
 by the group of A. Shapeev from Skoltech (Moscow).

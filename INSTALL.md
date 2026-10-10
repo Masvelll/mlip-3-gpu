@@ -107,6 +107,9 @@ neigh_modify delay 0 every 1 check yes
 
 ## BUILDING MLIP LIBRARY FOR INTERFACES WITH OTHER CODES (E.G. LAMMPS)
 
+The LAMMPS interface is bundled in `interface-lammps/` (see its `README.md`): after
+building the library, `cd interface-lammps && ./install.sh <path-to-lammps> <lammps-target>`.
+
 ```bash
 make libinterface
 ```

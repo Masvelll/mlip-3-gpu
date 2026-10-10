@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fstream>
+#include <iostream>
+#include <streambuf>
 #include <vector>
 #include <string>
 #include <map>
@@ -39,6 +41,36 @@ using namespace LAMMPS_NS;
 
 
 #define MAXLINE 1024
+
+
+namespace {
+
+// MLIP initializes an evaluator on every MPI rank.  Some versions of MLIP
+// print initialization warnings directly to std::cout without checking the
+// communicator rank, which duplicates those messages in LAMMPS output.
+class NullStreamBuffer : public std::streambuf {
+ protected:
+  int overflow(int c) override { return traits_type::not_eof(c); }
+};
+
+class ScopedCoutSilencer {
+ public:
+  explicit ScopedCoutSilencer(bool silence) : old_buffer(nullptr)
+  {
+    if (silence) old_buffer = std::cout.rdbuf(&null_buffer);
+  }
+
+  ~ScopedCoutSilencer()
+  {
+    if (old_buffer != nullptr) std::cout.rdbuf(old_buffer);
+  }
+
+ private:
+  NullStreamBuffer null_buffer;
+  std::streambuf *old_buffer;
+};
+
+} // namespace
 
 
 void PairMLIP::CallbackComm(void* p_pair, double* p_arr)
@@ -76,8 +108,10 @@ PairMLIP::~PairMLIP()
     memory->destroy(cutsq);
   }
   
-  if (inited && mlip_wrapper_ptr != nullptr) 
+  if (inited && mlip_wrapper_ptr != nullptr) {
+    ScopedCoutSilencer silence_nonroot(comm->me != 0);
     MLIP_finalize(mlip_wrapper_ptr);
+  }
 
   mlip_wrapper_ptr = nullptr;
 }
@@ -230,10 +264,17 @@ void PairMLIP::init_style()
   if (force->newton_pair != 1)
       error->all(FLERR, "Pair style MLIP requires Newton pair on");
 
-  if (inited)
+  if (inited) {
+    ScopedCoutSilencer silence_nonroot(comm->me != 0);
     MLIP_finalize(mlip_wrapper_ptr);
+  }
   
-  mlip_wrapper_ptr = MLIP_init(mlip_settings, cutoff, world, CallbackComm);
+  // Every rank must construct MLIP, but only the LAMMPS partition root should
+  // emit its initialization diagnostics.
+  {
+    ScopedCoutSilencer silence_nonroot(comm->me != 0);
+    mlip_wrapper_ptr = MLIP_init(mlip_settings, cutoff, world, CallbackComm);
+  }
 
   cutoffsq = cutoff*cutoff;
   int n = atom->ntypes;

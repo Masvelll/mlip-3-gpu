@@ -1,19 +1,65 @@
 #!/bin/sh
+# Copies the MLIP interface library and the USER-MLIP package into a LAMMPS tree.
+#
+#   ./preinstall.sh <path-to-lammps>
+#
+# The library is taken from ./lib_mlip_interface.a if present, otherwise from the MLIP
+# build in the parent directory (../lib/lib_mlip_interface.a, made by `make libinterface`
+# or `make libinterface-gpu`). Optional environment variables:
+#   MLIP_CUDA_LIBDIR        directory with libcudart.so (default: CUDA_LIBDIR from
+#                           ../make/config.mk when MLIP was configured with --gpu)
+#   LAMMPS_EXTRA_PACKAGES   extra LAMMPS packages to enable, e.g. "REPLICA EXTRA-DUMP PHONON"
 
 LAMMPS_PATH=$1
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
 
-if [ ! -f "lib_mlip_interface.a" ]; then echo Error: copy lib_mlip_interface.a to this directory.; echo "       Create it by doing make libinterface in the MLIP root folder"; exit 1; fi
-if [ ! -d "$LAMMPS_PATH/src" ]; then echo Error: run ./preinstall.sh \<path-to-lammps\>; exit 1; fi
+if [ -f "lib_mlip_interface.a" ]; then
+  MLIP_LIB="$here/lib_mlip_interface.a"
+elif [ -f "../lib/lib_mlip_interface.a" ]; then
+  MLIP_LIB="$here/../lib/lib_mlip_interface.a"
+else
+  echo "Error: lib_mlip_interface.a not found."
+  echo "       Build it with 'make libinterface' (or 'make libinterface-gpu') in the MLIP root folder."
+  exit 1
+fi
+if [ ! -d "$LAMMPS_PATH/src" ]; then echo "Error: run ./preinstall.sh <path-to-lammps>"; exit 1; fi
 
-curdir=$(pwd)
-echo $curdir
+# CUDA runtime link flags, only for a GPU-enabled MLIP library
+CUDA_LINK=""
+if nm "$MLIP_LIB" 2>/dev/null | grep -q "mtpr_cuda_upload"; then
+  if [ -z "$MLIP_CUDA_LIBDIR" ] && [ -f ../make/config.mk ]; then
+    MLIP_CUDA_LIBDIR=$(sed -n 's/^CUDA_LIBDIR *= *//p' ../make/config.mk | tail -1)
+  fi
+  if [ -z "$MLIP_CUDA_LIBDIR" ] || [ ! -e "$MLIP_CUDA_LIBDIR/libcudart.so" ]; then
+    echo "Error: the MLIP library has GPU support but libcudart.so was not found."
+    echo "       Set MLIP_CUDA_LIBDIR to the directory containing it."
+    exit 1
+  fi
+  CUDA_LINK="-L$MLIP_CUDA_LIBDIR -lcudart -Wl,-rpath,$MLIP_CUDA_LIBDIR"
+  echo "MLIP library has GPU support; linking libcudart from $MLIP_CUDA_LIBDIR"
+fi
+
+echo "Using MLIP library $MLIP_LIB"
 mkdir -p $LAMMPS_PATH/lib/mlip
-cp lib_mlip_interface.a $LAMMPS_PATH/lib/mlip
-cp LAMMPS/Makefile.lammps.template $LAMMPS_PATH/lib/mlip/Makefile.lammps
+cp "$MLIP_LIB" $LAMMPS_PATH/lib/mlip/lib_mlip_interface.a
+# Weaken MLIP's embedded MPI stubs (serial MLIP build) so they don't collide with
+# LAMMPS's own STUBS library when building the serial LAMMPS target. No-op for MPI builds.
+if command -v objcopy >/dev/null 2>&1; then
+  ( cd $LAMMPS_PATH/lib/mlip \
+    && ar x lib_mlip_interface.a mpi_stubs.cpp.o 2>/dev/null \
+    && objcopy --weaken mpi_stubs.cpp.o \
+    && ar r lib_mlip_interface.a mpi_stubs.cpp.o \
+    && rm -f mpi_stubs.cpp.o )
+fi
+sed "s|@MLIP_CUDA_LINK@|$CUDA_LINK|" LAMMPS/Makefile.lammps.template > $LAMMPS_PATH/lib/mlip/Makefile.lammps
 cp -r LAMMPS/USER-MLIP/ $LAMMPS_PATH/src/
 cp LAMMPS/Install.sh $LAMMPS_PATH/src/USER-MLIP/
 cp LAMMPS/README $LAMMPS_PATH/src/USER-MLIP/
 cd $LAMMPS_PATH/src
 make no-user-mlip
 make yes-user-mlip
-
+for pkg in $LAMMPS_EXTRA_PACKAGES; do
+  make no-$pkg
+  make yes-$pkg
+done

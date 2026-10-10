@@ -1,5 +1,7 @@
-# Settings that the LAMMPS build will import when this package library is used
+# Settings that the LAMMPS build will import when this package library is used.
+# preinstall.sh fills in the CUDA runtime link flags at the end of mlip_SYSLIB when the
+# MLIP library was configured with GPU support (./configure --gpu), nothing otherwise.
 
 mlip_SYSINC = -lgfortran
-mlip_SYSLIB = -std=c++11 -lgfortran
-mlip_SYSPATH = 
+mlip_SYSLIB = -std=c++11 -lgfortran @MLIP_CUDA_LINK@
+mlip_SYSPATH =

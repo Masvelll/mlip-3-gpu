@@ -67,3 +67,7 @@ dev_doc/*.out
 dev_doc/*.synctex.gz
 test/serial/examples/10.Relax_train/relaxation.log
 test/mpi/examples/10.Relax_train/relaxation.log_0
+
+# LAMMPS interface build outputs
+interface-lammps/lmp_*
+interface-lammps/lib_mlip_interface*.a
