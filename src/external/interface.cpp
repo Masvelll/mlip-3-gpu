@@ -5,6 +5,9 @@
 
 
 #include "../wrapper.h"
+#ifdef MLIP_CUDA
+#include "../gpu/mtpr_cuda_pot.h"
+#endif
 
 
 using namespace std;
@@ -73,6 +76,17 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
 
         if (MLIP_wrp == nullptr)
             ERROR("A pointer to the MLIP Wrapper is nullptr");
+
+#ifdef MLIP_CUDA
+        // GPU fast path: hand the raw LAMMPS neighbor list to the device (no Configuration)
+        if (MLMTPR_cuda* p_gpu = MLIP_wrp->GpuDirect())
+            if (p_gpu->CalcLammps(inum, inum + nghost, ilist, numneigh, firstneigh, lattice,
+                                  x, types, f, en, stresses, site_en))
+            {
+                MLIP_wrp->CountGpuDirect();
+                return;
+            }
+#endif
 
         const size_t NEIGHMASK = 0x3FFFFFFF;
         Configuration cfg;

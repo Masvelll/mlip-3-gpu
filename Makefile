@@ -47,6 +47,20 @@ OBJ_BLAS_SERIAL := $(OBJ_BLAS_SERIAL:blas/%=$(OBJ_DIR)/serial/blas/%.o)
 OBJ_BLAS_MPI += $(SRC_BLAS)
 OBJ_BLAS_MPI := $(OBJ_BLAS_MPI:blas/%=$(OBJ_DIR)/mpi/blas/%.o)
 
+# GPU (CUDA) objects. Only pulled in when configured with ./configure --gpu (CUDA=1).
+# The .cu compiles via nvcc (no MPI dependence); the host-side GPU MLMTPR (.cpp)
+# compiles via the serial or MPI C++ rule. Both are appended to the serial and MPI
+# object sets so the interface library / mlp link them. src/gpu/ is intentionally
+# outside the SRC wildcards so the non-CUDA build never touches it.
+ifdef CUDA
+GPU_CU_OBJ  := $(OBJ_DIR)/gpu/mtpr_cuda.o
+OBJ_SERIAL += $(OBJ_DIR)/serial/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
+OBJ_MPI    += $(OBJ_DIR)/mpi/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
+
+$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_flat_core.h | $$(dir $(OBJ_DIR)/gpu/mtpr_cuda.o)
+	$(NVCC) $(NVCCFLAGS) -c $< -o $@
+endif
+
 # Rule for creating directories; .PRECIOUS for not attempting stupid deletions upon completing make
 .PRECIOUS: %/
 %/:
@@ -102,8 +116,11 @@ ifneq (1, $(words $(filter -DMLIP_INTEL_MKL, $(CXXFLAGS))))
   OBJ_INTERFACE += $(OBJ_BLAS_SERIAL)
 endif
 
-$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_SERIAL) $(OBJ_INTERFACE) $(PREREQ) | $(LIB_DIR)/
-	$(AR) -rs $@ $^
+# depends on make/config.mk: serial and MPI builds write the same archive, so a
+# reconfigure must rebuild it even if the other mode's objects are older
+$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_SERIAL) $(OBJ_INTERFACE) $(PREREQ) make/config.mk | $(LIB_DIR)/
+	$(RM) $@
+	$(AR) -rs $@ $(filter-out make/config.mk, $^)
 else
 .PHONY: libinterface
 libinterface: $(LIB_DIR)/lib_mlip_interface.a
@@ -113,8 +130,19 @@ ifneq (1, $(words $(filter -DMLIP_INTEL_MKL, $(CXXFLAGS))))
   OBJ_INTERFACE += $(OBJ_BLAS_MPI)
 endif
 
-$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_MPI) $(OBJ_INTERFACE) $(PREREQ) | $(LIB_DIR)/
-	$(AR) -rs $@ $^
+$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_MPI) $(OBJ_INTERFACE) $(PREREQ) make/config.mk | $(LIB_DIR)/
+	$(RM) $@
+	$(AR) -rs $@ $(filter-out make/config.mk, $^)
+endif
+
+# GPU interface library: same archive, but requires a CUDA-configured build. The GPU
+# objects are already in $(OBJ_SERIAL)/$(OBJ_MPI) when CUDA=1, so this guards + aliases.
+.PHONY: libinterface-gpu
+ifdef CUDA
+libinterface-gpu: $(LIB_DIR)/lib_mlip_interface.a
+else
+libinterface-gpu:
+	$(error libinterface-gpu requires GPU support: re-run ./configure --gpu)
 endif
 # -----------------   END libinterface   -----------------
 

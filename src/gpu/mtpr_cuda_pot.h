@@ -1,0 +1,55 @@
+/*   This software is called MLIP for Machine Learning Interatomic Potentials.
+ *   MLIP can only be used for non-commercial research and cannot be re-distributed.
+ *   See the LICENSE file for details.
+ *
+ *   Production GPU-backed MLMTPR. Reuses MLMTPR_flat's flat tables, uploads them to the
+ *   device once at construction (with cudaSetDevice(rank % deviceCount)), and overrides
+ *   CalcEFS to evaluate all neighborhoods of a configuration on the GPU. Neighbor vectors
+ *   are sent as (atom index, lattice shift) and rebuilt from positions on the device;
+ *   forces/stresses are scattered on the device. If some neighbor vector is not a lattice
+ *   translate of the position difference, that call uses explicit vectors instead.
+ *   Selected at runtime by the "mlip:gpu" setting; only compiled into libinterface-gpu.
+ */
+#ifndef MLIP_GPU_MTPR_CUDA_POT_H
+#define MLIP_GPU_MTPR_CUDA_POT_H
+
+#include "mtpr_flat.h"
+#include "mtpr_cuda.h"
+#include <string>
+#include <vector>
+
+class MLMTPR_cuda : public MLMTPR_flat
+{
+public:
+    explicit MLMTPR_cuda(const std::string& fnm);
+    ~MLMTPR_cuda() override;
+
+    void CalcEFS(Configuration& cfg) override;
+
+    //! Direct LAMMPS path (bypasses Configuration/Neighborhood construction): takes the
+    //! raw full neighbor list, filters by cutoff on the device and writes energy, forces
+    //! (added to f, local + ghost atoms), stresses and optionally site energies exactly
+    //! like MLIP_CalcCfgForLammps does. Returns false without touching the outputs if it
+    //! cannot handle the call (an atom type absent from the potential); the caller then
+    //! uses the regular path.
+    bool CalcLammps(int inum, int nall, const int* ilist, const int* numneigh,
+                    int* const* firstneigh, const double* lattice, double* const* x,
+                    const int* types, double** f, double& en, double* stresses,
+                    double* site_en);
+
+private:
+    //! Positions-mode evaluation; returns false (with nothing changed in cfg) if some
+    //! neighbor vector cannot be expressed as (pos[n] + lattice shift) - pos[c].
+    bool CalcEFS_positions(Configuration& cfg);
+    //! Explicit neighbor vectors, per-neighbor derivatives scattered on the host.
+    void CalcEFS_explicit(Configuration& cfg);
+
+    MtprCudaPot* dev_ = nullptr;
+    std::vector<int> atype_;        // relative type per atom, -1 if not in the potential
+    std::vector<int> ltype_map_;    // LAMMPS type - 1 -> relative type (-1 if absent)
+    bool warned_explicit_ = false;
+    int  chunks_ = 0;               // pipeline chunks per call; 0 = automatic
+    bool timing_ = false;           // MLIP_GPU_TIMING=1: per-call host timing on stderr
+};
+
+#endif // MLIP_GPU_MTPR_CUDA_POT_H

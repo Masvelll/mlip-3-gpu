@@ -77,6 +77,34 @@ You should then configure MLIP with
 ./configure --blas=openblas --blas-root=<OpenBLAS path>
 ```
 
+## BUILDING WITH GPU (CUDA) INFERENCE SUPPORT
+
+GPU inference (plain, non-magnetic MTP only; FP64; one GPU per MPI rank) can be
+enabled at configure time. It requires the CUDA toolkit (`nvcc`) in `PATH`
+(e.g. `module load cuda` or `module load nvhpc`):
+```bash
+./configure --gpu               # defaults to sm_80 (A100)
+./configure --gpu=sm_90         # H100, etc.
+./configure --gpu=sm_35,sm_80   # fat binary, e.g. K40 + A100 (sm_35 needs CUDA <= 11.8)
+make libinterface-gpu
+```
+Add `--no-mpi` for a serial library (serial LAMMPS) or omit it for an MPI one
+(MPI LAMMPS, one GPU per rank on each node). This builds the same
+`lib/lib_mlip_interface.a`, additionally containing the CUDA evaluator. The GPU path is selected at runtime by the `gpu=true` setting,
+e.g. in LAMMPS:
+```
+pair_style mlip load_from=pot.almtp gpu=true
+```
+Without `gpu=true` (or in a non-GPU build) the CPU path is used, so one binary
+serves both. See `gpu_cuda_inference.md` for design, parity tests and status.
+
+With the GPU, LAMMPS's own (CPU) neighbor-list rebuilds can become the dominant
+cost of an MD step; a larger skin usually helps, e.g.
+```
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+```
+
 ## BUILDING MLIP LIBRARY FOR INTERFACES WITH OTHER CODES (E.G. LAMMPS)
 
 ```bash

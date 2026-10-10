@@ -6,6 +6,7 @@
  *   Contributors: Evgeny Podryabinkin
  */
 
+#include <cstdlib>
 #include <sstream>
 
 #include "wrapper.h"
@@ -17,6 +18,9 @@
 #include "external_potential.h"
 #include "mtpr_trainer.h"
 #include "sw.h"
+#ifdef MLIP_CUDA
+#include "gpu/mtpr_cuda_pot.h"
+#endif
 
 
 using namespace std;
@@ -67,8 +71,21 @@ void Wrapper::SetUpMLIP(const Settings& settings)
         //cout << "mlip_fnm = " << mlip_fnm << endl;
         if (mlip_type == "MTP")
         {
-            Message("MLIP type is non-linear MTP");
-            p_mlip = p_mtpr = new MLMTPR(mlip_fnm);
+#ifdef MLIP_CUDA
+            if (enable_gpu)
+            {
+                Message("MLIP type is non-linear MTP (GPU/CUDA inference)");
+                p_mlip = p_mtpr = new MLMTPR_cuda(mlip_fnm);
+            }
+            else
+#else
+            if (enable_gpu)
+                Warning("gpu=true requested but MLIP was built without CUDA support (rebuild with make libinterface-gpu); falling back to CPU");
+#endif
+            {
+                Message("MLIP type is non-linear MTP");
+                p_mlip = p_mtpr = new MLMTPR(mlip_fnm);
+            }
         }
         else
             ERROR("unrecognized MLIP type \""+mlip_type+"\" detected in \""+mlip_fnm+"\"");
@@ -183,6 +200,15 @@ Wrapper::Wrapper(const Settings& settings)
 
     SetUpMLIP(settings);
 
+#ifdef MLIP_CUDA
+    // Plain EFS evaluation with the GPU MTP: LAMMPS may bypass Process() (see GpuDirect)
+    if (enable_gpu && enable_EFScalc && !enable_abinitio && !enable_lotf && !enable_learn &&
+        !enable_sampling && !enable_select && !enable_err_check && cfgs_fnm.empty())
+        p_gpu_direct = dynamic_cast<MLMTPR_cuda*>(p_mlip);
+    if (const char* d = std::getenv("MLIP_GPU_DIRECT"))      // testing: 0 forces Process()
+        if (std::atoi(d) == 0) p_gpu_direct = nullptr;
+#endif
+
     Message("Wrapper initialization complete");
 }
 
@@ -286,6 +312,21 @@ void Wrapper::Process(Configuration & cfg)
             << endl;
     MLP_LOG(tagname,logstrm1.str());
 }
+
+#ifdef MLIP_CUDA
+void Wrapper::CountGpuDirect()
+{
+    MTP_count++;
+    call_count++;
+    std::stringstream logstrm1;
+    logstrm1 << "MLIP: processed "  << call_count
+            << "\tAbinitio_calcs "  << abinitio_count
+            << "\tMTP_calcs "       << MTP_count
+            << "\tcfg_learned "     << learn_count
+            << endl;
+    MLP_LOG(tagname,logstrm1.str());
+}
+#endif
 
 // function that does work configured according settings file (for example may perform fitting, EFS calculation, error caclulation, LOTF, etc.)
 

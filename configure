@@ -18,6 +18,8 @@ selftest=1
 extra=
 heavytests=
 cxxflag=
+gpu=0
+gpu_arch=sm_80
 
 # halt
 Halt() { echo -e "Error: $*" 1>&2; exit 1; }
@@ -38,6 +40,9 @@ Options:
   --heavytests                 include heavy shell tests
   --enable-debug               include debug symbols [no]
   --compiler=[intel|gnu]       which compilers to use [autodetect]
+  --gpu[=sm_XX[,sm_YY...]]     enable GPU (CUDA) MTP inference; arch defaults to sm_80 (A100);
+                               a list builds a fat binary, e.g. --gpu=sm_35,sm_80 (K40 + A100,
+                               needs CUDA <= 11.8 for sm_35)
   --blas=NAME                  BLAS library [autodetect]
 BLAS option names:
   mkl                          Intel MKL library
@@ -83,6 +88,10 @@ for arg in "$@"; do
         blasroot=$(echo $arg | sed 's/--blas-root=//') ;;
     --heavytests )
         heavytests=1 ;;
+    --gpu )
+        gpu=1 ;;
+    --gpu=* )
+        gpu=1; gpu_arch=$(echo $arg | sed 's/--gpu=//') ;;
     --help )
         Usage ;;
 
@@ -238,6 +247,38 @@ case "${blas}" in
         ;;
     * ) Halt "unknown BLAS library name \"${blas}\"." ;;
 esac
+
+if [ "${gpu}" == 1 ]; then
+    nvcc=$(Check nvcc)
+    [ -z "${nvcc}" ] && Halt "--gpu requested but 'nvcc' not found in PATH (load a CUDA module, e.g. 'module load nvhpc')."
+    nvccdir=$(dirname "${nvcc}")
+    cudaroot=$(dirname "${nvccdir}")
+    # Standard CUDA toolkit layout, else NVIDIA HPC SDK layout (.../cuda/<ver>/targets/<arch>/lib)
+    if [ -e "${cudaroot}/lib64/libcudart.so" ]; then
+        cuda_libdir="${cudaroot}/lib64"
+    elif [ -e "${cudaroot}/lib/libcudart.so" ]; then          # conda (nvidia channel) layout
+        cuda_libdir="${cudaroot}/lib"
+    else
+        cuda_libdir=$(dirname "$(ls ${cudaroot}/../cuda/*/targets/*/lib/libcudart.so 2>/dev/null | sort -V | tail -1)")
+    fi
+    [ -z "${cuda_libdir}" -o ! -d "${cuda_libdir}" ] && Halt "could not locate libcudart.so near ${nvcc}."
+    cuda_incdir="$(dirname "${cuda_libdir}")/include"
+
+    echo "" >> ${MKFILE}
+    echo "# GPU (CUDA) support (--gpu=${gpu_arch})" >> ${MKFILE}
+    echo "CUDA = 1" >> ${MKFILE}
+    archflags=""
+    for a in $(echo ${gpu_arch} | tr ',' ' '); do
+        n=$(echo $a | sed 's/^sm_//')
+        archflags="${archflags} -gencode arch=compute_${n},code=sm_${n}"
+    done
+    echo "NVCC = ${nvcc}" >> ${MKFILE}
+    echo "NVCCFLAGS = -O3${archflags} -Wno-deprecated-gpu-targets --std=c++14 -Xcompiler -fPIC" >> ${MKFILE}
+    echo "CUDA_LIBDIR = ${cuda_libdir}" >> ${MKFILE}
+    echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> ${MKFILE}
+    echo "LDFLAGS += -L\$(CUDA_LIBDIR) -lcudart -Wl,-rpath,\$(CUDA_LIBDIR)" >> ${MKFILE}
+    echo "Configured GPU support: arch=${gpu_arch}, libcudart in ${cuda_libdir}"
+fi
 
 echo "" >> ${MKFILE}
 ## echo "# Extra variables" >> ${MKFILE}

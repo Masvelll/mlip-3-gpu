@@ -1,0 +1,1018 @@
+/*   This software is called MLIP for Machine Learning Interatomic Potentials.
+ *   MLIP can only be used for non-commercial research and cannot be re-distributed.
+ *   See the LICENSE file for details.
+ *
+ *   CUDA site evaluator (FP64, non-magnetic).
+ *
+ *   The default path is a block-per-neighborhood kernel (mtpr_block_kernel):
+ *     stage 0  threads over neighbors: neighbor vector/distance (rebuilt from atom
+ *              positions in positions mode) and radial functions per (mu, j) -> shared
+ *     stage 1  threads over basic moments i: moment_vals[i] = sum_j ... (no atomics,
+ *              same j order as the CPU code)
+ *     stage 2  alpha_index_times chain forward, site energy, chain backward. The chain is
+ *              level-scheduled (ChainSched): threads take distinct target moments of one
+ *              dependency level and apply that target's terms in the original order, so
+ *              results are bit-identical to the sequential chain. Falls back to a serial
+ *              chain on thread 0 if the table is not in dependency order.
+ *     stage 3  threads over neighbors: recompute the per-(i,j) jacobian on the fly and
+ *              contract it with dE/dmoment -> per-neighbor derivatives; in the production
+ *              path also scatter forces (atomicAdd, so the force sum order and hence the
+ *              last bits can vary run to run) and a per-site virial, which a second kernel
+ *              reduces in fixed order.
+ *   Recomputing the jacobian in stage 3 avoids an aib_count*count*3 global scratch
+ *   (hundreds of MB for large potentials). All buffers are persistent and grow-only.
+ *
+ *   Production path (mtpr_cuda_host/submit/finish) uses "positions mode": the host sends
+ *   atom positions + types once and, per neighbor, only its atom index and a packed
+ *   integer lattice shift (8 bytes instead of 40), in chunks that are copied on one
+ *   stream and computed on another while the host fills the next chunk.
+ *
+ *   The Phase 2 thread-per-site kernel (mtpr_site_kernel, which runs the shared
+ *   mtpr_flat_site core) is kept as a fallback when a neighborhood is too large for
+ *   shared memory or R / max power exceed MTPR_CUDA_MAX_R / MTPR_CUDA_MAX_POW.
+ *   Environment overrides (for testing/tuning):
+ *     MLIP_GPU_KERNEL=site       force the thread-per-site kernel
+ *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
+ *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
+ */
+#include "mtpr_cuda.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#define CUDA_CHECK(call) do {                                            \
+    cudaError_t _e = (call);                                             \
+    if (_e != cudaSuccess) {                                             \
+        std::fprintf(stderr, "CUDA error %s at %s:%d: %s\n",            \
+            #call, __FILE__, __LINE__, cudaGetErrorString(_e));         \
+        std::abort();                                                    \
+    } } while (0)
+
+//! Max Chebyshev basis size supported by the block kernel (per-thread register array).
+#define MTPR_CUDA_MAX_R 32
+//! Max 1 + (ax+ay+az) supported by the block kernel (per-thread power tables).
+#define MTPR_CUDA_MAX_POW 16
+
+//! Level schedule of the alpha_index_times chain (device pointers).
+//! Forward: targets f_tgt[f_lvl[L] .. f_lvl[L+1]) of level L are independent; target t
+//! gets f_ent[f_es[t] .. f_es[t+1]) = (x, y, c, -) in original order: mom[w] += c*x*y.
+//! Backward: targets b_tgt[...] grouped by descending level; target t gets
+//! b_ent[...] = (other, w, c, -) in reverse-chain order: sed[t] += sed[w]*c*mom[other].
+struct ChainSched
+{
+    int valid = 0;
+    int nlev_f = 0, nlev_b = 0;
+    const int  *f_lvl = nullptr, *f_tgt = nullptr, *f_es = nullptr;
+    const int4 *f_ent = nullptr;
+    const int  *b_lvl = nullptr, *b_tgt = nullptr, *b_es = nullptr;
+    const int4 *b_ent = nullptr;
+};
+
+//! Device-side view of a batch of sites. Either explicit neighbor vectors (tc, vx..ntype)
+//! or positions mode (pos != nullptr: center, nbr, shift, atype, pos, lat).
+struct SiteBatch
+{
+    const int* off = nullptr;               //!< [nsites+1] CSR offsets into neighbor arrays
+    // explicit mode
+    const int* tc = nullptr;
+    const double *vx = nullptr, *vy = nullptr, *vz = nullptr, *dists = nullptr;
+    const int* ntype = nullptr;
+    // positions mode
+    const int* center = nullptr;            //!< [nsites] central atom index
+    const int* nbr = nullptr;               //!< [total] neighbor atom index
+    const int* shift = nullptr;             //!< [total] packed lattice shift
+    const int* atype = nullptr;             //!< [natoms] relative type
+    const double* pos = nullptr;            //!< [natoms*3]
+    double lat[9];                          //!< lattice vectors in rows
+    double cutoff = 0.0;                    //!< > 0: skip neighbors with dist >= cutoff
+                                            //!< (raw LAMMPS lists); then shift == nullptr
+                                            //!< and nbr carries LAMMPS flag bits
+};
+
+//! LAMMPS neighbor-list index mask (special-bond bits live above it).
+#define MTPR_CUDA_NEIGHMASK 0x3FFFFFFF
+
+//! Grow-only device buffer.
+struct DevBuf
+{
+    void*  p = nullptr;
+    size_t cap = 0;
+    template <class T> T* get(size_t n)
+    {
+        const size_t bytes = n * sizeof(T);
+        if (bytes > cap) {
+            if (p) CUDA_CHECK(cudaFree(p));
+            cap = bytes + bytes / 4 + 256;     // slack so slowly growing nbh counts don't realloc each step
+            CUDA_CHECK(cudaMalloc(&p, cap));
+        }
+        return static_cast<T*>(p);
+    }
+    void release() { if (p) cudaFree(p); p = nullptr; cap = 0; }
+};
+
+//! Grow-only pinned host buffer.
+struct PinnedBuf
+{
+    void*  p = nullptr;
+    size_t cap = 0;
+    void* get(size_t bytes)
+    {
+        if (bytes > cap) {
+            if (p) CUDA_CHECK(cudaFreeHost(p));
+            cap = bytes + bytes / 4 + 256;
+            CUDA_CHECK(cudaMallocHost(&p, cap));
+        }
+        return p;
+    }
+    void release() { if (p) cudaFreeHost(p); p = nullptr; cap = 0; }
+};
+
+//! Byte offsets of the arrays inside the input / output slabs (identical on host and
+//! device, so a range of an array is copied with one memcpy).
+struct SlabLayout
+{
+    int nsites = 0, total = 0, natoms = 0;
+    size_t off, center, nbr, shift, atype, pos, in_bytes;
+    size_t site_e, force, virial, out_bytes;
+
+    void set(int ns, int nt, int na)
+    {
+        nsites = ns; total = nt; natoms = na;
+        size_t b = 0;
+        off    = b; b += sizeof(int) * (ns + 1);
+        center = b; b += sizeof(int) * ns;
+        nbr    = b; b += sizeof(int) * nt;
+        shift  = b; b += sizeof(int) * nt;
+        atype  = b; b += sizeof(int) * na;
+        b = (b + 7) & ~(size_t)7;
+        pos    = b; b += sizeof(double) * 3 * (size_t)na;
+        in_bytes = b;
+        b = 0;
+        site_e = b; b += sizeof(double) * ns;
+        force  = b; b += sizeof(double) * 3 * (size_t)na;
+        virial = b; b += sizeof(double) * 9;
+        out_bytes = b;
+    }
+};
+
+template <class T> static T* at(void* base, size_t off)
+{
+    return reinterpret_cast<T*>(static_cast<char*>(base) + off);
+}
+
+//! Persistent device tables + a copy of the scalar potential params + per-call workspace.
+struct MtprCudaPot
+{
+    MtprFlatPot Pd;          // same struct, but the pointer members reference device memory
+    double* d_coeffs = nullptr;
+    int*    d_aib = nullptr;
+    int*    d_ait = nullptr;
+    int*    d_amm = nullptr;
+    ChainSched chain;
+    int*    d_chain = nullptr;
+
+    // production path: pinned host slabs mirrored by device slabs, + per-site virials
+    SlabLayout L;
+    double lat[9];
+    double cutoff = 0.0;      // > 0: raw LAMMPS lists (see SiteBatch::cutoff)
+    PinnedBuf h_in, h_out;
+    DevBuf    d_in, d_out, vir_site;
+    // mtpr_cuda_eval() path (explicit vectors, per-neighbor derivatives)
+    DevBuf count, tc, off, ntype, vx, vy, vz, dists, e, dx, dy, dz;
+    // scratch for the fallback thread-per-site kernel
+    DevBuf rb_vals, rb_ders, dpow, cpow, mom, seders, jac;
+
+    // pipelining: H2D chunks on `cs`; chunk kernels round-robin over the compute streams
+    // ks[] so consecutive chunks overlap on the device; ks[0] also does the force memset
+    // (other streams wait for it) and, after joining the others, the virial + D2H.
+    static const int NKS = 4;
+    cudaStream_t cs = nullptr, ks[NKS] = {};
+    std::vector<cudaEvent_t> ev;          // per chunk: its H2D copy is done
+    cudaEvent_t ev_zero = nullptr;        // force memset done
+    cudaEvent_t ev_join[NKS] = {};        // compute stream k done
+    int  nsub = 0;            // chunks submitted in the current batch
+    int  sub_end = 0;         // sites submitted so far
+    bool fallback = false;    // some chunk cannot use the block kernel -> redo on finish
+
+    bool force_site_kernel = false;
+    int  tpb = 128;
+    bool tpb_env = false;     // block size set by MLIP_GPU_TPB
+    int  max_shmem = 48 * 1024;   // opt-in dynamic shared memory limit of the device
+    int  shmem_set = 48 * 1024;   // currently configured limit on mtpr_block_kernel
+};
+
+// ---------------------------------------------------------------------------------------
+// Kernels
+// ---------------------------------------------------------------------------------------
+
+//! Shared memory needed by mtpr_block_kernel for a neighborhood of `cnt`.
+static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt)
+{
+    return sizeof(double) * ((size_t)(4 + 2 * P.K) * cnt + 2 * (size_t)P.alpha_moments_count + 12)
+         + sizeof(int) * 2 * (size_t)cnt;
+}
+
+//! Double atomicAdd: native on sm_60+, compare-and-swap loop on older GPUs (Kepler K40).
+__device__ inline void atomic_add_f64(double* addr, double v)
+{
+#if __CUDA_ARCH__ >= 600
+    atomicAdd(addr, v);
+#else
+    unsigned long long* p = reinterpret_cast<unsigned long long*>(addr);
+    unsigned long long old = *p, assumed;
+    do {
+        assumed = old;
+        old = atomicCAS(p, assumed, __double_as_longlong(__longlong_as_double(assumed) + v));
+    } while (assumed != old);
+#endif
+}
+
+//! Neighbor vector from positions: (pos[n] + shift) - pos[c]. With a zero shift this is
+//! exactly pos[n] - pos[c] (what the LAMMPS interface computes).
+__device__ inline void nbr_vec(const SiteBatch& B, int c, int n, int sh,
+                               double& x, double& y, double& z)
+{
+    const double* pc = B.pos + 3 * (size_t)c;
+    const double* pn = B.pos + 3 * (size_t)n;
+    if (sh == MTPR_CUDA_SHIFT0) {
+        x = pn[0] - pc[0]; y = pn[1] - pc[1]; z = pn[2] - pc[2];
+    } else {
+        const double i = (sh & 1023) - 512, j = ((sh >> 10) & 1023) - 512, k = ((sh >> 20) & 1023) - 512;
+        x = (pn[0] + (i * B.lat[0] + j * B.lat[3] + k * B.lat[6])) - pc[0];
+        y = (pn[1] + (i * B.lat[1] + j * B.lat[4] + k * B.lat[7])) - pc[1];
+        z = (pn[2] + (i * B.lat[2] + j * B.lat[5] + k * B.lat[8])) - pc[2];
+    }
+}
+
+//! One block == one site. Writes per-neighbor derivatives if out_derx != nullptr and
+//! scatters forces / per-site virials if force != nullptr (positions mode only).
+__global__ void mtpr_block_kernel(MtprFlatPot P, ChainSched CS, SiteBatch B, int s0,
+    double* out_energy, double* out_derx, double* out_dery, double* out_derz,
+    double* force, double* vir_site)
+{
+    extern __shared__ double sh[];
+    __shared__ int warp_tot[32];
+
+    const int s   = s0 + blockIdx.x;
+    const int tid = threadIdx.x;
+    const int nt  = blockDim.x;
+    const int off = B.off[s];
+    const int cap = B.off[s + 1] - off;      // neighbors in the list (>= kept neighbors)
+    const bool posmode = B.pos != nullptr;
+    const int cen  = posmode ? B.center[s] : -1;
+    const int tcen = posmode ? B.atype[cen] : B.tc[s];
+    const int K = P.K, R = P.R, C = P.C;
+    const int aib_count = P.aib_count;
+    const int amc = P.alpha_moments_count;
+
+    // shared layout (SoA over neighbors, stride cap)
+    double* sd  = sh;                  // [cap] distance
+    double* sx  = sd + cap;            // [cap]
+    double* sy  = sx + cap;
+    double* sz  = sy + cap;
+    double* rv  = sz + cap;            // [K][cap] scaled radial function values
+    double* rd  = rv + K * cap;        // [K][cap] scaled radial function derivatives
+    double* mom = rd + K * cap;        // [amc] moment values
+    double* sed = mom + amc;           // [amc] d(site energy)/d(moment)
+    double* red = sed + amc;           // [12] block sums: central-atom force (3) + virial (9)
+    int*    sn  = reinterpret_cast<int*>(red + 12);   // [cap] neighbor atom index
+    int*    stn = sn + cap;                           // [cap] neighbor relative type
+
+    // ---- stage 0a: neighbor geometry; with a cutoff, keep d < cutoff preserving order ----
+    int cnt = 0;                       // kept neighbors (uniform across the block)
+    for (int base = 0; base < cap; base += nt) {
+        const int j = base + tid;
+        double x = 0.0, y = 0.0, z = 0.0, d = 0.0;
+        int n = -1, tn = 0;
+        bool keep = false;
+        if (j < cap) {
+            if (posmode) {
+                n = B.nbr[off + j] & MTPR_CUDA_NEIGHMASK;
+                nbr_vec(B, cen, n, B.shift ? B.shift[off + j] : MTPR_CUDA_SHIFT0, x, y, z);
+                // no FMA contraction, to reproduce the host's sqrt(x*x + y*y + z*z)
+                d = sqrt(__dadd_rn(__dadd_rn(__dmul_rn(x, x), __dmul_rn(y, y)), __dmul_rn(z, z)));
+                tn = B.atype[n];
+            } else {
+                x = B.vx[off + j]; y = B.vy[off + j]; z = B.vz[off + j];
+                d = B.dists[off + j];
+                tn = B.ntype[off + j];
+            }
+            keep = !(B.cutoff > 0.0) || d < B.cutoff;
+        }
+        const unsigned bal = __ballot_sync(0xffffffffu, keep);
+        const int lane = tid & 31, warp = tid >> 5;
+        if (lane == 0) warp_tot[warp] = __popc(bal);
+        __syncthreads();
+        int pos_ = cnt + __popc(bal & ((1u << lane) - 1u));
+        int tile = 0;
+        for (int w = 0; w < (nt >> 5); w++) {
+            if (w < warp) pos_ += warp_tot[w];
+            tile += warp_tot[w];
+        }
+        if (keep) {
+            sd[pos_] = d; sx[pos_] = x; sy[pos_] = y; sz[pos_] = z;
+            sn[pos_] = n; stn[pos_] = tn;
+        }
+        cnt += tile;
+        __syncthreads();
+    }
+
+    // ---- stage 0b: radial functions per (mu, j) ----
+    for (int j = tid; j < cnt; j += nt) {
+        double rbv[MTPR_CUDA_MAX_R], rbd[MTPR_CUDA_MAX_R];
+        mtpr_flat_radial(P, sd[j], rbv, rbd);
+        for (int xi = 0; xi < R; xi++) { rbv[xi] *= P.scaling; rbd[xi] *= P.scaling; }
+
+        const int pair_base = (tcen * C + stn[j]) * K * R;
+        for (int mu = 0; mu < K; mu++) {
+            const double* c = P.coeffs + pair_base + mu * R;
+            double v = 0.0, dv = 0.0;
+            for (int xi = 0; xi < R; xi++) {
+                const double cc = __ldg(c + xi);
+                v  += cc * rbv[xi];
+                dv += cc * rbd[xi];
+            }
+            rv[mu * cap + j] = v;
+            rd[mu * cap + j] = dv;
+        }
+    }
+    for (int m = aib_count + tid; m < amc; m += nt) mom[m] = 0.0;
+    for (int m = tid; m < amc; m += nt) sed[m] = 0.0;
+    if (tid < 12) red[tid] = 0.0;
+    __syncthreads();
+
+    // ---- stage 1: basic moments, one thread per moment, summing neighbors in order ----
+    for (int i = tid; i < aib_count; i += nt) {
+        const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
+        const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
+        const int k  = ax + ay + az;
+        const double* rvm = rv + mu * cap;
+        double m = 0.0;
+        for (int j = 0; j < cnt; j++) {
+            const double d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
+            double dk = 1.0, p0 = 1.0, p1 = 1.0, p2 = 1.0;
+            for (int q = 0; q < k;  q++) dk *= d;
+            for (int q = 0; q < ax; q++) p0 *= v0;
+            for (int q = 0; q < ay; q++) p1 *= v1;
+            for (int q = 0; q < az; q++) p2 *= v2;
+            const double val = rvm[j] * (1.0 / dk);
+            m += val * (p0 * p1 * p2);
+        }
+        mom[i] = m;
+    }
+    __syncthreads();
+
+    // ---- stage 2: times chain (order-dependent), energy, backprop ----
+    if (CS.valid) {
+        for (int L = 0; L < CS.nlev_f; L++) {
+            for (int t = CS.f_lvl[L] + tid; t < CS.f_lvl[L + 1]; t += nt) {
+                const int w = CS.f_tgt[t];
+                double m = mom[w];
+                for (int e = CS.f_es[t]; e < CS.f_es[t + 1]; e++) {
+                    const int4 a = CS.f_ent[e];
+                    m += a.z * mom[a.x] * mom[a.y];
+                }
+                mom[w] = m;
+            }
+            __syncthreads();
+        }
+    } else if (tid == 0) {
+        for (int i = 0; i < P.ait_count; i++) {
+            const int4 a = reinterpret_cast<const int4*>(P.ait)[i];
+            mom[a.w] += a.z * mom[a.x] * mom[a.y];
+        }
+    }
+
+    if (tid == 0) {
+        double site_energy = 0.0;
+        if (P.repuls) {
+            for (int j = 0; j < cnt; j++) {
+                const double d = sd[j];
+                if (d < P.rb_min)
+                    site_energy += 10000.0 * (exp(-10.0*(d-1.0)) - exp(-10.0*(P.rb_min-1.0)));
+            }
+        }
+        const int lin = P.Rsize;
+        site_energy += __ldg(P.coeffs + lin + tcen);
+        for (int i = 0; i < P.alpha_scalar_moments; i++) {
+            const double c = __ldg(P.coeffs + lin + C + i);
+            const int    a = __ldg(P.amm + i);
+            site_energy += c * mom[a];
+            sed[a] = c;
+        }
+        out_energy[s] = site_energy;
+
+        if (!CS.valid)
+            for (int i = P.ait_count - 1; i >= 0; i--) {
+                const int4 a = reinterpret_cast<const int4*>(P.ait)[i];
+                const double g = sed[a.w] * a.z;
+                sed[a.y] += g * mom[a.x];
+                sed[a.x] += g * mom[a.y];
+            }
+    }
+    __syncthreads();
+
+    if (CS.valid) {
+        for (int L = 0; L < CS.nlev_b; L++) {
+            for (int t = CS.b_lvl[L] + tid; t < CS.b_lvl[L + 1]; t += nt) {
+                const int x = CS.b_tgt[t];
+                double g = sed[x];
+                for (int e = CS.b_es[t]; e < CS.b_es[t + 1]; e++) {
+                    const int4 a = CS.b_ent[e];
+                    g += sed[a.y] * a.z * mom[a.x];
+                }
+                sed[x] = g;
+            }
+            __syncthreads();
+        }
+    }
+
+    // ---- stage 3: per-neighbor derivatives (jacobian recomputed, contracted with sed) ----
+    double acc[12] = {0.0};            // central force (3) + virial (9) from this thread
+    for (int j = tid; j < cnt; j += nt) {
+        const double d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
+        double gx = 0.0, gy = 0.0, gz = 0.0;
+
+        if (P.repuls && d < P.rb_min) {
+            const double f = -10.0 * 10000.0 * (exp(-10.0*(d-1.0)) / d);
+            gx += f * v0; gy += f * v1; gz += f * v2;
+        }
+
+        // per-neighbor power tables, built like the CPU dpow/cpow tables
+        double ipk[MTPR_CUDA_MAX_POW], c0[MTPR_CUDA_MAX_POW], c1[MTPR_CUDA_MAX_POW], c2[MTPR_CUDA_MAX_POW];
+        {
+            double dk = 1.0;
+            ipk[0] = 1.0; c0[0] = c1[0] = c2[0] = 1.0;
+            for (int q = 1; q < P.max_aib_pow; q++) {
+                dk *= d;
+                ipk[q] = 1.0 / dk;
+                c0[q] = c0[q-1] * v0; c1[q] = c1[q-1] * v1; c2[q] = c2[q-1] * v2;
+            }
+        }
+        const double inv_d = 1.0 / d;
+
+        for (int i = 0; i < aib_count; i++) {
+            const double sdi = sed[i];
+            const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
+            const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
+            const int k  = ax + ay + az;
+
+            const double p0 = c0[ax], p1 = c1[ay], p2 = c2[az];
+            const double val = rv[mu * cap + j] * ipk[k];
+            const double der = rd[mu * cap + j] * ipk[k] - k * val * inv_d;
+
+            const double mult0 = p0 * p1 * p2 * (der * inv_d);
+            double j0 = mult0 * v0, j1 = mult0 * v1, j2 = mult0 * v2;
+            if (ax != 0) j0 += val * ax * c0[ax-1] * p1 * p2;
+            if (ay != 0) j1 += val * ay * p0 * c1[ay-1] * p2;
+            if (az != 0) j2 += val * az * p0 * p1 * c2[az-1];
+
+            gx += sdi * j0; gy += sdi * j1; gz += sdi * j2;
+        }
+        if (out_derx) {                // explicit mode: no filtering, kept index == list index
+            out_derx[off + j] = gx;
+            out_dery[off + j] = gy;
+            out_derz[off + j] = gz;
+        }
+        if (force) {
+            const int n = sn[j];
+            atomic_add_f64(force + 3*n + 0, -gx);
+            atomic_add_f64(force + 3*n + 1, -gy);
+            atomic_add_f64(force + 3*n + 2, -gz);
+            const double g[3] = {gx, gy, gz}, v[3] = {v0, v1, v2};
+            acc[0] += gx; acc[1] += gy; acc[2] += gz;
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    acc[3 + a*3 + b] -= g[a] * v[b];
+        }
+    }
+
+    if (force) {                       // uniform across the block
+        for (int q = 0; q < 12; q++)
+            for (int o = 16; o > 0; o >>= 1)
+                acc[q] += __shfl_down_sync(0xffffffffu, acc[q], o);
+        if ((tid & 31) == 0)
+            for (int q = 0; q < 12; q++) atomic_add_f64(red + q, acc[q]);
+        __syncthreads();
+        if (tid < 3)
+            atomic_add_f64(force + 3*cen + tid, red[tid]);
+        else if (tid < 12)
+            vir_site[(size_t)s*9 + tid - 3] = red[tid];
+    }
+}
+
+//! Fixed-order reduction of per-site virials: block b sums component b.
+__global__ void mtpr_virial_reduce(const double* vir_site, int nsites, double* virial)
+{
+    __shared__ double buf[256];
+    const int c = blockIdx.x, tid = threadIdx.x;
+    double v = 0.0;
+    for (int s = tid; s < nsites; s += blockDim.x) v += vir_site[(size_t)s*9 + c];
+    buf[tid] = v;
+    __syncthreads();
+    for (int w = blockDim.x / 2; w > 0; w >>= 1) {
+        if (tid < w) buf[tid] += buf[tid + w];
+        __syncthreads();
+    }
+    if (tid == 0) virial[c] = buf[0];
+}
+
+//! One thread == one site (Phase 2 kernel; fallback).
+__global__ void mtpr_site_kernel(
+    MtprFlatPot P, int nsites,
+    const int* count, const int* type_central, const int* site_off,
+    const double* vx, const double* vy, const double* vz,
+    const double* dists, const int* ntype,
+    double* out_energy, double* out_derx, double* out_dery, double* out_derz,
+    // per-site scratch bases (pre-sized to config maxima)
+    double* g_rb_vals, double* g_rb_ders, double* g_dpow, double* g_cpow,
+    double* g_mom, double* g_seders, double* g_jac,
+    int R, int max_pow, int amc, int aib_count)
+{
+    int s = blockIdx.x * blockDim.x + threadIdx.x;
+    if (s >= nsites) return;
+
+    const int off = site_off[s];
+    const int cnt = count[s];
+
+    MtprFlatScratch S;
+    S.rb_vals     = g_rb_vals + (size_t)s * R;
+    S.rb_ders     = g_rb_ders + (size_t)s * R;
+    S.dpow        = g_dpow    + (size_t)s * max_pow;
+    S.cpow        = g_cpow    + (size_t)s * 3 * max_pow;
+    S.moment_vals = g_mom     + (size_t)s * amc;
+    S.se_ders     = g_seders  + (size_t)s * amc;
+    S.jac         = g_jac     + (size_t)aib_count * 3 * off;   // count_s * aib_count * 3 slice
+
+    double energy = 0.0;
+    mtpr_flat_site(P, S, cnt, type_central[s],
+                   vx + off, vy + off, vz + off, dists + off, ntype + off,
+                   &energy,
+                   out_derx + off, out_dery + off, out_derz + off);
+    out_energy[s] = energy;
+}
+
+// ---------------------------------------------------------------------------------------
+// Potential upload
+// ---------------------------------------------------------------------------------------
+
+//! Build the level schedule of the chain (see ChainSched) as one int array:
+//! [f_ent (4*nf)] [b_ent (4*nb)] [f_lvl] [f_tgt] [f_es] [b_lvl] [b_tgt] [b_es].
+//! Returns false unless every moment is fully written before it is first read (then the
+//! level order reproduces the sequential chain exactly).
+static bool build_chain_sched(const MtprFlatPot& Ph, std::vector<int>& buf, int off[8],
+                              int* nlev)
+{
+    const int n = Ph.ait_count, amc = Ph.alpha_moments_count;
+    const int* A = Ph.ait;
+    std::vector<int> last_write(amc, -1), lvl(amc, 0);
+    for (int i = 0; i < n; i++) {
+        if (A[4*i] == A[4*i+3] || A[4*i+1] == A[4*i+3]) return false;
+        last_write[A[4*i+3]] = i;
+    }
+    for (int i = 0; i < n; i++) {
+        const int x = A[4*i], y = A[4*i+1], w = A[4*i+3];
+        if (last_write[x] > i || last_write[y] > i) return false;
+        lvl[w] = std::max(lvl[w], 1 + std::max(lvl[x], lvl[y]));
+    }
+    int maxl = 0;
+    for (int m = 0; m < amc; m++) maxl = std::max(maxl, lvl[m]);
+
+    // forward: per target, entries in ascending order; targets grouped by level 1..maxl
+    std::vector<std::vector<int>> fw(amc);
+    for (int i = 0; i < n; i++) fw[A[4*i+3]].push_back(i);
+    std::vector<int> f_lvl, f_tgt, f_es, f_ent;
+    for (int L = 1; L <= maxl; L++) {
+        f_lvl.push_back((int)f_tgt.size());
+        for (int m = 0; m < amc; m++)
+            if (lvl[m] == L && !fw[m].empty()) {
+                f_tgt.push_back(m);
+                f_es.push_back((int)f_ent.size() / 4);
+                for (int i : fw[m]) { f_ent.push_back(A[4*i]); f_ent.push_back(A[4*i+1]);
+                                      f_ent.push_back(A[4*i+2]); f_ent.push_back(0); }
+            }
+    }
+    f_lvl.push_back((int)f_tgt.size());
+    f_es.push_back((int)f_ent.size() / 4);
+
+    // backward: contributions to sed[t] in reverse-chain order (y before x per entry,
+    // as in the sequential code); targets grouped by descending level
+    std::vector<std::vector<int>> bw(amc);      // packed (other, w, c) triples
+    for (int i = n - 1; i >= 0; i--) {
+        const int x = A[4*i], y = A[4*i+1], c = A[4*i+2], w = A[4*i+3];
+        bw[y].insert(bw[y].end(), {x, w, c});
+        bw[x].insert(bw[x].end(), {y, w, c});
+    }
+    std::vector<int> b_lvl, b_tgt, b_es, b_ent;
+    for (int L = maxl - 1; L >= 0; L--) {
+        b_lvl.push_back((int)b_tgt.size());
+        for (int m = 0; m < amc; m++)
+            if (lvl[m] == L && !bw[m].empty()) {
+                b_tgt.push_back(m);
+                b_es.push_back((int)b_ent.size() / 4);
+                for (size_t k = 0; k < bw[m].size(); k += 3) {
+                    b_ent.push_back(bw[m][k]); b_ent.push_back(bw[m][k+1]);
+                    b_ent.push_back(bw[m][k+2]); b_ent.push_back(0);
+                }
+            }
+    }
+    b_lvl.push_back((int)b_tgt.size());
+    b_es.push_back((int)b_ent.size() / 4);
+
+    const std::vector<int>* parts[8] = {&f_ent, &b_ent, &f_lvl, &f_tgt, &f_es, &b_lvl, &b_tgt, &b_es};
+    buf.clear();
+    for (int k = 0; k < 8; k++) {
+        off[k] = (int)buf.size();               // int4 parts come first -> 16B aligned
+        buf.insert(buf.end(), parts[k]->begin(), parts[k]->end());
+    }
+    *nlev = maxl;
+    return true;
+}
+
+MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
+{
+    MtprCudaPot* P = new MtprCudaPot();
+    P->Pd = Ph;              // copies scalar fields; pointers overwritten below
+
+    const int coeff_count = Ph.Rsize + Ph.C + Ph.alpha_scalar_moments; // radial + linear
+    CUDA_CHECK(cudaMalloc(&P->d_coeffs, sizeof(double) * coeff_count));
+    CUDA_CHECK(cudaMalloc(&P->d_aib,    sizeof(int) * 4 * Ph.aib_count));
+    CUDA_CHECK(cudaMalloc(&P->d_ait,    sizeof(int) * 4 * (Ph.ait_count > 0 ? Ph.ait_count : 1)));
+    CUDA_CHECK(cudaMalloc(&P->d_amm,    sizeof(int) * Ph.alpha_scalar_moments));
+
+    CUDA_CHECK(cudaMemcpy(P->d_coeffs, Ph.coeffs, sizeof(double)*coeff_count, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(P->d_aib, Ph.aib, sizeof(int)*4*Ph.aib_count, cudaMemcpyHostToDevice));
+    if (Ph.ait_count > 0)
+        CUDA_CHECK(cudaMemcpy(P->d_ait, Ph.ait, sizeof(int)*4*Ph.ait_count, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(P->d_amm, Ph.amm, sizeof(int)*Ph.alpha_scalar_moments, cudaMemcpyHostToDevice));
+
+    P->Pd.coeffs = P->d_coeffs;
+    P->Pd.aib = P->d_aib;
+    P->Pd.ait = P->d_ait;
+    P->Pd.amm = P->d_amm;
+
+    std::vector<int> cbuf;
+    int coff[8], nlev = 0;
+    const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
+    if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0) &&
+        build_chain_sched(Ph, cbuf, coff, &nlev)) {
+        CUDA_CHECK(cudaMalloc(&P->d_chain, sizeof(int) * cbuf.size()));
+        CUDA_CHECK(cudaMemcpy(P->d_chain, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
+        ChainSched& c = P->chain;
+        c.valid = 1; c.nlev_f = nlev; c.nlev_b = nlev;
+        c.f_ent = reinterpret_cast<const int4*>(P->d_chain + coff[0]);
+        c.b_ent = reinterpret_cast<const int4*>(P->d_chain + coff[1]);
+        c.f_lvl = P->d_chain + coff[2]; c.f_tgt = P->d_chain + coff[3]; c.f_es = P->d_chain + coff[4];
+        c.b_lvl = P->d_chain + coff[5]; c.b_tgt = P->d_chain + coff[6]; c.b_es = P->d_chain + coff[7];
+    }
+
+    const char* k = std::getenv("MLIP_GPU_KERNEL");
+    P->force_site_kernel = (k && std::strcmp(k, "site") == 0) || Ph.R > MTPR_CUDA_MAX_R ||
+                           Ph.max_aib_pow > MTPR_CUDA_MAX_POW;
+    const char* t = std::getenv("MLIP_GPU_TPB");
+    if (t) {
+        const int v = std::atoi(t);
+        if (v >= 32 && v <= 1024 && v % 32 == 0) { P->tpb = v; P->tpb_env = true; }
+    }
+
+    CUDA_CHECK(cudaStreamCreate(&P->cs));
+    for (int k = 0; k < MtprCudaPot::NKS; k++) {
+        CUDA_CHECK(cudaStreamCreate(&P->ks[k]));
+        CUDA_CHECK(cudaEventCreateWithFlags(&P->ev_join[k], cudaEventDisableTiming));
+    }
+    CUDA_CHECK(cudaEventCreateWithFlags(&P->ev_zero, cudaEventDisableTiming));
+
+    int dev = 0, cc_major = 0;
+    CUDA_CHECK(cudaGetDevice(&dev));
+    CUDA_CHECK(cudaDeviceGetAttribute(&P->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
+    CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+    // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
+    // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
+    if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
+    return P;
+}
+
+void mtpr_cuda_free(MtprCudaPot* P)
+{
+    if (!P) return;
+    cudaFree(P->d_coeffs); cudaFree(P->d_aib); cudaFree(P->d_ait); cudaFree(P->d_amm);
+    if (P->d_chain) cudaFree(P->d_chain);
+    for (cudaEvent_t e : P->ev) cudaEventDestroy(e);
+    if (P->cs) cudaStreamDestroy(P->cs);
+    for (int k = 0; k < MtprCudaPot::NKS; k++) {
+        if (P->ks[k]) cudaStreamDestroy(P->ks[k]);
+        if (P->ev_join[k]) cudaEventDestroy(P->ev_join[k]);
+    }
+    if (P->ev_zero) cudaEventDestroy(P->ev_zero);
+    DevBuf* bufs[] = { &P->count, &P->tc, &P->off, &P->ntype, &P->vx, &P->vy, &P->vz,
+                       &P->dists, &P->e, &P->dx, &P->dy, &P->dz,
+                       &P->rb_vals, &P->rb_ders, &P->dpow, &P->cpow, &P->mom,
+                       &P->seders, &P->jac, &P->d_in, &P->d_out, &P->vir_site };
+    for (DevBuf* b : bufs) b->release();
+    P->h_in.release(); P->h_out.release();
+    delete P;
+}
+
+//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets
+//! *shmem and raises the kernel's dynamic shared memory limit when needed.
+static bool block_kernel_ok(MtprCudaPot* P, const int* off, int n, size_t* shmem)
+{
+    int max_cnt = 0;
+    for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
+    *shmem = block_shmem_bytes(P->Pd, max_cnt);
+    if (P->force_site_kernel || *shmem > (size_t)P->max_shmem) return false;
+    if ((int)*shmem > P->shmem_set) {
+        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
+                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)*shmem));
+        P->shmem_set = (int)*shmem;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------
+// Explicit-vector path (per-neighbor derivatives)
+// ---------------------------------------------------------------------------------------
+
+void mtpr_cuda_eval(MtprCudaPot* P,
+                    int nsites, int total_nbrs,
+                    const int* count, const int* type_central, const int* site_off,
+                    const double* vx, const double* vy, const double* vz,
+                    const double* dists, const int* ntype,
+                    double* out_energy,
+                    double* out_derx, double* out_dery, double* out_derz)
+{
+    if (nsites <= 0) return;
+    const MtprFlatPot& Ph = P->Pd;
+    const int R = Ph.R, max_pow = Ph.max_aib_pow, amc = Ph.alpha_moments_count, aib = Ph.aib_count;
+    const size_t nn = total_nbrs > 0 ? (size_t)total_nbrs : 1;
+
+    int*    d_count = P->count.get<int>(nsites);
+    int*    d_tc    = P->tc.get<int>(nsites);
+    int*    d_off   = P->off.get<int>(nsites + 1);
+    int*    d_ntype = P->ntype.get<int>(nn);
+    double* d_vx    = P->vx.get<double>(nn);
+    double* d_vy    = P->vy.get<double>(nn);
+    double* d_vz    = P->vz.get<double>(nn);
+    double* d_dists = P->dists.get<double>(nn);
+    double* d_e     = P->e.get<double>(nsites);
+    double* d_dx    = P->dx.get<double>(nn);
+    double* d_dy    = P->dy.get<double>(nn);
+    double* d_dz    = P->dz.get<double>(nn);
+
+    CUDA_CHECK(cudaMemcpy(d_count, count, sizeof(int)*nsites, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_tc, type_central, sizeof(int)*nsites, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_off, site_off, sizeof(int)*(nsites+1), cudaMemcpyHostToDevice));
+    if (total_nbrs > 0) {
+        CUDA_CHECK(cudaMemcpy(d_ntype, ntype, sizeof(int)*total_nbrs, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(d_vx, vx, sizeof(double)*total_nbrs, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(d_vy, vy, sizeof(double)*total_nbrs, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(d_vz, vz, sizeof(double)*total_nbrs, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(d_dists, dists, sizeof(double)*total_nbrs, cudaMemcpyHostToDevice));
+    }
+
+    size_t shmem = 0;
+    if (block_kernel_ok(P, site_off, nsites, &shmem)) {
+        SiteBatch B;
+        B.off = d_off; B.tc = d_tc; B.ntype = d_ntype;
+        B.vx = d_vx; B.vy = d_vy; B.vz = d_vz; B.dists = d_dists;
+        mtpr_block_kernel<<<nsites, P->tpb, shmem>>>(Ph, P->chain, B, 0,
+            d_e, d_dx, d_dy, d_dz, nullptr, nullptr);
+    } else {
+        double* g_rb_vals = P->rb_vals.get<double>((size_t)nsites*R);
+        double* g_rb_ders = P->rb_ders.get<double>((size_t)nsites*R);
+        double* g_dpow    = P->dpow.get<double>((size_t)nsites*max_pow);
+        double* g_cpow    = P->cpow.get<double>((size_t)nsites*3*max_pow);
+        double* g_mom     = P->mom.get<double>((size_t)nsites*amc);
+        double* g_seders  = P->seders.get<double>((size_t)nsites*amc);
+        double* g_jac     = P->jac.get<double>((size_t)aib*3*nn);
+        const int TPB = 128;
+        const int blocks = (nsites + TPB - 1) / TPB;
+        mtpr_site_kernel<<<blocks, TPB>>>(
+            Ph, nsites, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
+            d_e, d_dx, d_dy, d_dz,
+            g_rb_vals, g_rb_ders, g_dpow, g_cpow, g_mom, g_seders, g_jac,
+            R, max_pow, amc, aib);
+    }
+    CUDA_CHECK(cudaGetLastError());
+
+    // blocking copies on the default stream also synchronize with the kernel
+    CUDA_CHECK(cudaMemcpy(out_energy, d_e, sizeof(double)*nsites, cudaMemcpyDeviceToHost));
+    if (total_nbrs > 0) {
+        CUDA_CHECK(cudaMemcpy(out_derx, d_dx, sizeof(double)*total_nbrs, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(out_dery, d_dy, sizeof(double)*total_nbrs, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(out_derz, d_dz, sizeof(double)*total_nbrs, cudaMemcpyDeviceToHost));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Production path (positions mode, pipelined, device scatter)
+// ---------------------------------------------------------------------------------------
+
+MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
+                            const double lattice[9], double filter_cutoff)
+{
+    SlabLayout& L = P->L;
+    L.set(nsites, total_nbrs, natoms);
+    std::memcpy(P->lat, lattice, sizeof(P->lat));
+    P->cutoff = filter_cutoff;
+    void* in  = P->h_in.get(L.in_bytes);
+    void* out = P->h_out.get(L.out_bytes);
+    // size device buffers now so submits never reallocate while work is in flight
+    P->d_in.get<char>(L.in_bytes);
+    P->d_out.get<char>(L.out_bytes);
+    P->vir_site.get<double>((size_t)std::max(nsites, 1) * 9);
+    P->nsub = 0;
+    P->sub_end = 0;
+    P->fallback = false;
+
+    MtprCudaHost H;
+    H.off    = at<int>(in, L.off);
+    H.center = at<int>(in, L.center);
+    H.nbr    = at<int>(in, L.nbr);
+    H.shift  = at<int>(in, L.shift);
+    H.atype  = at<int>(in, L.atype);
+    H.pos    = at<double>(in, L.pos);
+    H.site_e = at<double>(out, L.site_e);
+    H.force  = at<double>(out, L.force);
+    H.virial = at<double>(out, L.virial);
+    return H;
+}
+
+void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
+{
+    const SlabLayout& L = P->L;
+    if (e <= b) return;
+    if (b != P->sub_end || e > L.nsites) {
+        std::fprintf(stderr, "mtpr_cuda_submit: sites must be submitted in order\n");
+        std::abort();
+    }
+    P->sub_end = e;
+    if (P->fallback) return;
+
+    char* h_in  = static_cast<char*>(P->h_in.p);
+    char* d_in  = static_cast<char*>(P->d_in.p);
+    char* d_out = static_cast<char*>(P->d_out.p);
+    const int* off = at<int>(h_in, L.off);
+
+    size_t shmem = 0;
+    if (!block_kernel_ok(P, off + b, e - b, &shmem)) {
+        P->fallback = true;
+        return;
+    }
+
+    auto copy = [&](size_t base, size_t elem, size_t first, size_t n) {
+        if (n == 0) return;
+        const size_t o = base + elem * first;
+        CUDA_CHECK(cudaMemcpyAsync(d_in + o, h_in + o, elem * n, cudaMemcpyHostToDevice, P->cs));
+    };
+    if (P->nsub == 0) {
+        CUDA_CHECK(cudaMemsetAsync(d_out + L.force, 0, sizeof(double) * 3 * (size_t)L.natoms, P->ks[0]));
+        CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
+        for (int k = 1; k < MtprCudaPot::NKS; k++)
+            CUDA_CHECK(cudaStreamWaitEvent(P->ks[k], P->ev_zero, 0));
+        copy(L.atype, sizeof(int), 0, L.natoms);
+        copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
+    }
+    const size_t nb0 = off[b], nn = off[e] - off[b];
+    copy(L.off,    sizeof(int), b, e - b + 1);
+    copy(L.center, sizeof(int), b, e - b);
+    copy(L.nbr,    sizeof(int), nb0, nn);
+    if (P->cutoff <= 0.0)
+        copy(L.shift, sizeof(int), nb0, nn);
+
+    if ((int)P->ev.size() <= P->nsub) {
+        cudaEvent_t ev;
+        CUDA_CHECK(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming));
+        P->ev.push_back(ev);
+    }
+    CUDA_CHECK(cudaEventRecord(P->ev[P->nsub], P->cs));
+    cudaStream_t ks = P->ks[P->nsub % MtprCudaPot::NKS];
+    CUDA_CHECK(cudaStreamWaitEvent(ks, P->ev[P->nsub], 0));
+    P->nsub++;
+
+    SiteBatch B;
+    B.off = at<int>(d_in, L.off);
+    B.center = at<int>(d_in, L.center);
+    B.nbr = at<int>(d_in, L.nbr);
+    B.shift = P->cutoff > 0.0 ? nullptr : at<int>(d_in, L.shift);
+    B.atype = at<int>(d_in, L.atype);
+    B.pos = at<double>(d_in, L.pos);
+    std::memcpy(B.lat, P->lat, sizeof(B.lat));
+    B.cutoff = P->cutoff;
+    mtpr_block_kernel<<<e - b, P->tpb, shmem, ks>>>(P->Pd, P->chain, B, b,
+        at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
+        at<double>(d_out, L.force), static_cast<double*>(P->vir_site.p));
+    CUDA_CHECK(cudaGetLastError());
+}
+
+//! Host fallback for mtpr_cuda_finish: rebuild explicit vectors from the staging slab,
+//! evaluate with mtpr_cuda_eval (thread-per-site kernel if needed), scatter on the host.
+static void finish_fallback(MtprCudaPot* P)
+{
+    const SlabLayout& L = P->L;
+    const int ns = L.nsites, na = L.natoms;
+    void* h_in  = P->h_in.p;
+    void* h_out = P->h_out.p;
+    const int* off    = at<int>(h_in, L.off);
+    const int* center = at<int>(h_in, L.center);
+    const int* nbr    = at<int>(h_in, L.nbr);
+    const int* shift  = at<int>(h_in, L.shift);
+    const int* atype  = at<int>(h_in, L.atype);
+    const double* pos = at<double>(h_in, L.pos);
+    const double* lat = P->lat;
+    const bool raw = P->cutoff > 0.0;
+
+    // explicit neighbor vectors of the kept neighbors
+    std::vector<int> count(ns), tc(ns), eoff(ns + 1, 0), ntype, enbr;
+    std::vector<double> vx, vy, vz, dists;
+    for (int s = 0; s < ns; s++) {
+        tc[s] = atype[center[s]];
+        const double* pc = pos + 3 * (size_t)center[s];
+        for (int k = off[s]; k < off[s + 1]; k++) {
+            const int n = raw ? (nbr[k] & MTPR_CUDA_NEIGHMASK) : nbr[k];
+            const double* pn = pos + 3 * (size_t)n;
+            double v[3];
+            if (raw || shift[k] == MTPR_CUDA_SHIFT0) {
+                for (int a = 0; a < 3; a++) v[a] = pn[a] - pc[a];
+            } else {
+                const int sh = shift[k];
+                const double i = (sh & 1023) - 512, j = ((sh >> 10) & 1023) - 512, m = ((sh >> 20) & 1023) - 512;
+                for (int a = 0; a < 3; a++)
+                    v[a] = (pn[a] + (i * lat[a] + j * lat[3 + a] + m * lat[6 + a])) - pc[a];
+            }
+            const double d = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+            if (raw && !(d < P->cutoff)) continue;
+            vx.push_back(v[0]); vy.push_back(v[1]); vz.push_back(v[2]);
+            dists.push_back(d);
+            ntype.push_back(atype[n]);
+            enbr.push_back(n);
+        }
+        eoff[s + 1] = (int)vx.size();
+        count[s] = eoff[s + 1] - eoff[s];
+    }
+    const int nt = eoff[ns];
+    std::vector<double> dx(nt), dy(nt), dz(nt);
+    double* site_e = at<double>(h_out, L.site_e);
+    mtpr_cuda_eval(P, ns, nt, count.data(), tc.data(), eoff.data(), vx.data(), vy.data(), vz.data(),
+                   dists.data(), ntype.data(), site_e, dx.data(), dy.data(), dz.data());
+
+    double* f = at<double>(h_out, L.force);
+    double* w = at<double>(h_out, L.virial);
+    std::memset(f, 0, sizeof(double) * 3 * (size_t)na);
+    std::memset(w, 0, sizeof(double) * 9);
+    for (int s = 0; s < ns; s++)
+        for (int k = eoff[s]; k < eoff[s + 1]; k++) {
+            const double g[3] = {dx[k], dy[k], dz[k]}, v[3] = {vx[k], vy[k], vz[k]};
+            for (int a = 0; a < 3; a++) {
+                f[3*center[s] + a] += g[a];
+                f[3*enbr[k] + a]   -= g[a];
+                for (int b = 0; b < 3; b++) w[a*3 + b] -= g[a] * v[b];
+            }
+        }
+}
+
+static void sync_all(MtprCudaPot* P)
+{
+    CUDA_CHECK(cudaStreamSynchronize(P->cs));
+    for (int k = 0; k < MtprCudaPot::NKS; k++)
+        CUDA_CHECK(cudaStreamSynchronize(P->ks[k]));
+}
+
+void mtpr_cuda_cancel(MtprCudaPot* P)
+{
+    sync_all(P);
+    P->nsub = 0;
+    P->sub_end = 0;
+    P->fallback = false;
+}
+
+void mtpr_cuda_finish(MtprCudaPot* P)
+{
+    const SlabLayout& L = P->L;
+    const int ns = L.nsites;
+    if (ns <= 0) {
+        std::memset(P->h_out.p, 0, L.out_bytes);
+        return;
+    }
+    if (P->sub_end < ns) mtpr_cuda_submit(P, P->sub_end, ns);
+
+    if (P->fallback) {
+        sync_all(P);
+        finish_fallback(P);
+        return;
+    }
+    char* d_out = static_cast<char*>(P->d_out.p);
+    for (int k = 1; k < MtprCudaPot::NKS; k++) {
+        CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
+        CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
+    }
+    mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(static_cast<double*>(P->vir_site.p), ns,
+                                             at<double>(d_out, L.virial));
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
+    CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
+}

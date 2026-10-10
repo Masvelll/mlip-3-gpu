@@ -17,6 +17,10 @@
 
 
 // Class that allows working with MLIP in multiple regimes (e.g. fitting, EFS calculating, active learning, fitting error calculation, etc.)
+#ifdef MLIP_CUDA
+class MLMTPR_cuda;
+#endif
+
 class Wrapper : protected InitBySettings //, public LogWriting
 {
   protected:
@@ -26,6 +30,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     std::string mlip_type = "";             // MLIP type
     std::string mlip_fnm = "";              // file name, MLIP will be loaded from. MLIP is not required if empty
     bool enable_mlip = false;
+    bool enable_gpu = false;                // if true MLMTPR inference runs on GPU (CUDA); requires build with -DMLIP_CUDA
     bool enable_EFScalc = false;            // if true MLIP will calculate EFS
     bool enable_sampling = false;           // turns sampling on of true
     bool enable_select = false;             // turns selection on of true
@@ -49,8 +54,9 @@ class Wrapper : protected InitBySettings //, public LogWriting
 
     void InitSettings()                        // Sets correspondence between variables and setting names in settings file
     {
-        MakeSetting(enable_mlip,            "mlip");                 
-        MakeSetting(mlip_fnm,               "mlip:load_from");       
+        MakeSetting(enable_mlip,            "mlip");
+        MakeSetting(mlip_fnm,               "mlip:load_from");
+        MakeSetting(enable_gpu,             "gpu");
         MakeSetting(enable_EFScalc,         "calculate_efs");        
         MakeSetting(enable_learn,           "fit");                  
         MakeSetting(enable_sampling,        "extrapolation_control");
@@ -63,6 +69,9 @@ class Wrapper : protected InitBySettings //, public LogWriting
         MakeSetting(enable_abinitio,        "abinitio");                  
     };
     void SetUpMLIP(const Settings&);    // Initialize object state according to settings
+#ifdef MLIP_CUDA
+    MLMTPR_cuda* p_gpu_direct = nullptr;    // set if LAMMPS calls may bypass Process() (see GpuDirect)
+#endif
 
   public:
     AnyPotential* p_abinitio = nullptr;        // pointer to abinitio potential
@@ -71,6 +80,14 @@ class Wrapper : protected InitBySettings //, public LogWriting
     AnyTrainer* p_learner = nullptr;        // pointer to training object
     CfgSelection* p_selector = nullptr;    // pointer to selecting object
     CfgSampling* p_sampler = nullptr;    // pointer to selecting object
+#ifdef MLIP_CUDA
+    //! Non-null if this wrapper only calculates EFS with the GPU MTP (no ab initio, fitting,
+    //! sampling, selection, error checking, LOTF or cfg writing), so the LAMMPS interface
+    //! may call MLMTPR_cuda::CalcLammps directly instead of building a Configuration.
+    MLMTPR_cuda* GpuDirect() const { return p_gpu_direct; }
+    //! Bookkeeping and log line that Process() does, for a direct GPU call.
+    void CountGpuDirect();
+#endif
     LOTF* p_lotf = nullptr;                    // pointer to LOTF object
     std::vector<Configuration> training_set;// training set (for pure training regime)
     ErrorMonitor* p_errmon = nullptr;                    // error monitoring object
