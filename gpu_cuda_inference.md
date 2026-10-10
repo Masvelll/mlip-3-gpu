@@ -495,3 +495,39 @@ syncing host/device every step. Not tested: their thread variant with chunks ≥
   steps/s vs 2920 for one run (2.1×); 8 runs give no further gain. Without MPS, concurrent
   processes time-slice and are slower than one run (0.64×). Not tested on the K40, where
   the kernel already keeps the GPU busy.
+
+## 16. CPU-side headroom in the original MLIP-3 code (2026-10-10)
+
+Single core (E5-2695 v2), level-16 MTP, `CalcEFS` (scratch code in `bench/cpu_opt/`):
+
+| evaluator | 4096 atoms | vs MLMTPR |
+|---|---:|---:|
+| `MLMTPR::CalcSiteEnergyDers` (original) | 2720 ms | 1× |
+| `MLMTPR_flat` (non-magnetic flat arrays, already in `src/gpu/`, bit-exact) | 1526 ms | 1.78× |
+| flat + radial sums hoisted out of the basic-moment loop (per mu, not per moment) | 836 ms | 3.25× |
+
+Energy identical, forces within 4e-14 (bit-exact if `/d` is kept instead of `*inv_d`).
+Not applied to the repo yet. Other visible inefficiencies, unmeasured: magnetic accumulators
+and Jacobians filled for non-magnetic potentials; `GetRBTypeString() == "..."` per neighbor;
+per-site resize/zero of the stored Jacobian; `interface.cpp` rebuilding a `Configuration`
+(per-neighbor `emplace_back`, `std::set` of ghosts) every step; `SiteEnergy()` recomputed
+per atom when LAMMPS asks for per-atom energy (doubles the cost).
+
+## 17. CPU side of a GPU run: several MPI ranks sharing one GPU (2026-10-10)
+
+In a GPU run the remaining CPU work is LAMMPS's (neighbor lists, integration, comm). On the
+A100 it is 34–62 % of a large run; on the K40 < 4 % (kernel-bound). Without touching code,
+`lmp_mpi_gpu` with N ranks on ONE A100 under CUDA MPS parallelises that CPU work (all ranks
+map to GPU 0). Loop time in s (C/N: 200 steps at 13825, 100 at 64001; Au: 2000 steps):
+
+| ranks on 1 A100 | 13825, skin 1.0 | 13825, skin 0.3 | 64001, skin 1.0 | Au slab 802 |
+|---|---:|---:|---:|---:|
+| 1 (no MPS) | 2.31 | 3.93 | 4.91 | 0.67 |
+| 2 (MPS) | 1.80 | 2.60 | 3.92 | 0.65 |
+| 4 (MPS) | 1.57 | 1.98 | 3.42 | 0.65 |
+| 8 (MPS) | 1.46 (1.6×) | 1.65 (2.4×) | 3.19 (1.5×) | 0.68 |
+
+Launch: start MPS (see §15), then `mpiexec.hydra -bootstrap fork -n 8 lmp_mpi_gpu ...` in a
+job with 8 CPUs and one GPU. No gain for the 802-atom slab (already latency-bound). The
+installed binaries lack LAMMPS's OPENMP package, so threaded neighbor builds
+(`-sf omp -pk omp N`) were not tested.
