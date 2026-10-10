@@ -1,0 +1,66 @@
+LAMMPS (23 Jun 2022 - Update 1)
+# Initialization
+units           metal
+boundary        p p f
+atom_style      atomic
+processors      * * 1
+variable T equal 670.0
+# System and atom definition
+read_data       Cu_1621.data
+Reading data file ...
+  orthogonal box = (0 0 0) to (39.571507 38.0777 40.436125)
+  3 by 1 by 1 MPI processor grid
+  reading atoms ...
+  1621 atoms
+  read_data CPU = 0.008 seconds
+variable        tdamp equal 0.1
+variable        seed index 826626413
+# Potential
+
+pair_style       mlip load_from=pot.almtp extrapolation_control=true extrapolation_control:threshold_break=10 extrapolation_control:threshold_save=2 extrapolation_control:save_extrapolative_to=out/preselected.cfg
+pair_coeff       * *
+
+group           bottom id 1:540
+540 atoms in group bottom
+group           top id 1081:1620
+540 atoms in group top
+group           middle id 541:1080
+540 atoms in group middle
+group           addatom id 1621
+1 atoms in group addatom
+neighbor        3 bin
+neigh_modify    every 1 delay 5 check yes
+timestep        0.001
+velocity        addatom set -0.033 0.05 -13  #Angstroms/picosecond  100m/s
+velocity        top create ${T} ${seed} dist gaussian
+velocity        top create 670 ${seed} dist gaussian
+velocity        top create 670 826626413 dist gaussian
+fix             1 addatom nve
+fix             2 top nve
+fix             freeze bottom setforce 0.0 0.0 0.0
+fix             5 top wall/reflect zhi EDGE#wall reflection
+fix             6 middle nvt temp ${T} ${T} ${tdamp}
+fix             6 middle nvt temp 670 ${T} ${tdamp}
+fix             6 middle nvt temp 670 670 ${tdamp}
+fix             6 middle nvt temp 670 670 0.1
+fix             7 all wall/reflect zlo EDGE#wall reflection
+thermo_style    custom step temp
+thermo_modify   lost error
+thermo          100
+dump            1 all custom 1000 dump.trj id type x y z
+run             5000
+Neighbor list info ...
+  update every 1 steps, delay 5 steps, check yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 8
+  ghost atom cutoff = 8
+  binsize = 4, bins = 10 10 11
+  1 neighbor lists, perpetual/occasional/extra = 1 0 0
+  (1) pair mlip, perpetual
+      attributes: full, newton on
+      pair build: full/bin/atomonly
+      stencil: full/bin/3d
+      bin: standard
+Per MPI rank memory allocation (min/avg/max) = 4.37 | 4.37 | 4.37 Mbytes
+   Step          Temp     
+         0   225.57766    
