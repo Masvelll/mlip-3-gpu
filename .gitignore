@@ -71,3 +71,6 @@ test/mpi/examples/10.Relax_train/relaxation.log_0
 # LAMMPS interface build outputs
 interface-lammps/lmp_*
 interface-lammps/lib_mlip_interface*.a
+
+# local benchmark inputs/outputs (contain private potentials)
+bench/
