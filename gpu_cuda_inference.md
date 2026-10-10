@@ -243,7 +243,7 @@ Paste something like this into Claude Code on the login node:
 ## 9. Status checklist
 
 - [x] Phase 1: flat CPU evaluator + parity test passing (~1e-12)
-      — `src/gpu/mtpr_flat_core.h` + `mtpr_flat.h` + `parity_test.cpp`; **bit-exact (0.0)**
+      — `src/gpu/mtpr_flat_core.h` + `mtpr_flat.h` + `parity_test.cpp` (since §18: `src/mtpr_flat_core.h`, `src/tools/parity_test.cpp`); **bit-exact (0.0)**
       vs `CalcEFS` on 1/2/3-species potentials incl. `RBChebyshev_repuls` (462 cfgs).
 - [x] Phase 2: CUDA kernel, host-side scatter, parity passing on GPU
       — `src/gpu/mtpr_cuda.{h,cu}` + `parity_test_gpu.cpp`; A100 (sm_80) parity
@@ -531,3 +531,47 @@ Launch: start MPS (see §15), then `mpiexec.hydra -bootstrap fork -n 8 lmp_mpi_g
 job with 8 CPUs and one GPU. No gain for the 802-atom slab (already latency-bound). The
 installed binaries lack LAMMPS's OPENMP package, so threaded neighbor builds
 (`-sf omp -pk omp N`) were not tested.
+
+## 18. CPU fast path in `MLMTPR` (2026-10-10)
+
+The headroom of §16 is now in the CPU code. `MLMTPR::CalcSiteEnergyDers` runs the flat core
+(`src/mtpr_flat_core.h`, shared with the GPU fallback kernel) for non-magnetic
+potentials with the `RBChebyshev` / `RBChebyshev_repuls` radial basis; magnetic potentials
+and other bases keep the general loop. The radial part of a basic moment depends only on
+(mu, k = ax+ay+az), so it is tabulated once per neighbor (K × max power entries) instead
+of once per basic moment, with the divisions of the general loop kept, so results are
+bit-identical. `MLMTPR::fast_site_energy = false` forces the general loop (the parity tests
+use it as the reference). `MLMTPR_flat` is now only the table holder for the GPU code and
+rejects potentials the flat evaluators do not cover.
+
+Layout: the shared core moved from `src/gpu/` to `src/mtpr_flat_core.h` and the CPU parity
+test to `src/tools/parity_test.cpp` (a standalone program, kept outside the directories the
+Makefile compiles into the library), so `src/gpu/` holds only CUDA code and a build without
+`--gpu` reads nothing from it. Build the test with
+`g++ -O3 -std=c++11 -Iblas/cblas -Isrc src/tools/parity_test.cpp lib/lib_mlip_interface.a lib/lib_mlip_cblas.a -lgfortran -o bin/parity_test`
+(serial library).
+
+Fixed on the way: `mtpr_flat_radial` did not freeze the `RBChebyshev_repuls` basis at
+`min_val` (values clamped, zero derivatives), so the flat and GPU paths were wrong for
+pairs closer than `min_val`; `parity_test <pot> <cfgs> [tol] [scale]` now compresses the
+configurations to reach that branch (the GPU parity test does not, so the GPU side of this
+fix is verified only through the shared routine).
+
+Checks: `parity_test` 0.0 on E, F and stress for the four pairs of §5 phase 1, PdAg at
+scale 0.7 and 0.5, and `al_fe_mag`; `mlp test` 75/75 with an unchanged log;
+`parity_test_gpu` on the A100 passes with the block and the `site` kernel (K40 not rerun).
+
+Speed, 1 core, `CalcEFS`, 4096-atom C/N diamond, level 16: 2716 → 720 ms (3.78×).
+
+LAMMPS, Au slab of §12 (802 atoms, `bench/cpu_vs_gpu/cpu_fast.sbatch`, `mpi` nodes, all
+three binaries launched the same way with `srun`), timesteps/s:
+
+| cores | MLIP-2 production | MLIP-3 before | MLIP-3 fast path | vs MLIP-2 | vs MLIP-3 before |
+|---|---:|---:|---:|---:|---:|
+| 1 | 10.3 | 7.26 | 25.7 | 2.5× | 3.5× |
+| 24 (1 node) | 220 | 155 | 525 | 2.4× | 3.4× |
+| 48 (2 nodes) | 363 | 258 | 770 | 2.1× | 3.0× |
+
+Thermo output at 1 rank is identical in all printed digits for the three binaries. At 48
+ranks Pair is still 65 % of the loop and Comm 27 % (16–17 atoms per rank). MLIP-3 before the
+change was 30 % slower than MLIP-2 on this system.

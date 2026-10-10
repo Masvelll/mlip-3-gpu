@@ -26,6 +26,7 @@ int main(int argc, char** argv)
     const double tol = (argc > 3) ? std::stod(argv[3]) : 1e-9;
 
     MLMTPR      ref(pot_fnm);
+    ref.fast_site_energy = false;              // general CPU loop as the ground truth
     MLMTPR_flat flat(pot_fnm);                 // only for flat tables + type_from_atomic_number
     MtprCudaPot* gpu = mtpr_cuda_upload(flat.flat_pot());
     MLMTPR_cuda  prod(pot_fnm);

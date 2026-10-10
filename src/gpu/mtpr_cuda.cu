@@ -184,7 +184,7 @@ struct MtprCudaPot
     // mtpr_cuda_eval() path (explicit vectors, per-neighbor derivatives)
     DevBuf count, tc, off, ntype, vx, vy, vz, dists, e, dx, dy, dz;
     // scratch for the fallback thread-per-site kernel
-    DevBuf rb_vals, rb_ders, dpow, cpow, mom, seders, jac;
+    DevBuf rb_vals, rb_ders, dpow, cpow, rad, mom, seders, jac;
 
     // pipelining: H2D chunks on `cs`; chunk kernels round-robin over the compute streams
     // ks[] so consecutive chunks overlap on the device; ks[0] also does the force memset
@@ -529,7 +529,7 @@ __global__ void mtpr_site_kernel(
     const double* dists, const int* ntype,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
     // per-site scratch bases (pre-sized to config maxima)
-    double* g_rb_vals, double* g_rb_ders, double* g_dpow, double* g_cpow,
+    double* g_rb_vals, double* g_rb_ders, double* g_dpow, double* g_cpow, double* g_rad,
     double* g_mom, double* g_seders, double* g_jac,
     int R, int max_pow, int amc, int aib_count)
 {
@@ -544,6 +544,7 @@ __global__ void mtpr_site_kernel(
     S.rb_ders     = g_rb_ders + (size_t)s * R;
     S.dpow        = g_dpow    + (size_t)s * max_pow;
     S.cpow        = g_cpow    + (size_t)s * 3 * max_pow;
+    S.rad         = g_rad     + (size_t)s * 2 * P.K * max_pow;
     S.moment_vals = g_mom     + (size_t)s * amc;
     S.se_ders     = g_seders  + (size_t)s * amc;
     S.jac         = g_jac     + (size_t)aib_count * 3 * off;   // count_s * aib_count * 3 slice
@@ -710,7 +711,7 @@ void mtpr_cuda_free(MtprCudaPot* P)
     if (P->ev_zero) cudaEventDestroy(P->ev_zero);
     DevBuf* bufs[] = { &P->count, &P->tc, &P->off, &P->ntype, &P->vx, &P->vy, &P->vz,
                        &P->dists, &P->e, &P->dx, &P->dy, &P->dz,
-                       &P->rb_vals, &P->rb_ders, &P->dpow, &P->cpow, &P->mom,
+                       &P->rb_vals, &P->rb_ders, &P->dpow, &P->cpow, &P->rad, &P->mom,
                        &P->seders, &P->jac, &P->d_in, &P->d_out, &P->vir_site };
     for (DevBuf* b : bufs) b->release();
     P->h_in.release(); P->h_out.release();
@@ -786,6 +787,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
         double* g_rb_ders = P->rb_ders.get<double>((size_t)nsites*R);
         double* g_dpow    = P->dpow.get<double>((size_t)nsites*max_pow);
         double* g_cpow    = P->cpow.get<double>((size_t)nsites*3*max_pow);
+        double* g_rad     = P->rad.get<double>((size_t)nsites*2*Ph.K*max_pow);
         double* g_mom     = P->mom.get<double>((size_t)nsites*amc);
         double* g_seders  = P->seders.get<double>((size_t)nsites*amc);
         double* g_jac     = P->jac.get<double>((size_t)aib*3*nn);
@@ -794,7 +796,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
         mtpr_site_kernel<<<blocks, TPB>>>(
             Ph, nsites, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
             d_e, d_dx, d_dy, d_dz,
-            g_rb_vals, g_rb_ders, g_dpow, g_cpow, g_mom, g_seders, g_jac,
+            g_rb_vals, g_rb_ders, g_dpow, g_cpow, g_rad, g_mom, g_seders, g_jac,
             R, max_pow, amc, aib);
     }
     CUDA_CHECK(cudaGetLastError());

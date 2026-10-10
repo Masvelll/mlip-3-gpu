@@ -3,13 +3,13 @@
  *   The use of MLIP must be acknowledged by citing approriate references.
  *   See the LICENSE file for details.
  *
- *   GPU (CUDA) inference for MLIP-3 — device-agnostic core of the per-neighborhood
- *   MLMTPR site-energy/derivative evaluation, flattened to SoA / raw pointers so the
- *   exact same source compiles both as host C++ (Phase 1 parity) and as a CUDA
- *   __device__ routine (Phase 2). Non-magnetic (plain MTP, M=1) only.
+ *   Core of the per-neighborhood MLMTPR site-energy/derivative evaluation for
+ *   non-magnetic potentials (plain MTP, M=1), flattened to SoA / raw pointers so the
+ *   exact same source is used on the CPU (MLMTPR::CalcSiteEnergyDers, mtpr.cpp) and
+ *   compiles as a CUDA __device__ routine (gpu/mtpr_cuda.cu).
  */
-#ifndef MLIP_GPU_MTPR_FLAT_CORE_H
-#define MLIP_GPU_MTPR_FLAT_CORE_H
+#ifndef MLIP_MTPR_FLAT_CORE_H
+#define MLIP_MTPR_FLAT_CORE_H
 
 // Compile as CUDA when __CUDACC__ is defined; otherwise these expand to nothing
 // and the routine is ordinary host code.
@@ -21,8 +21,8 @@
 
 #include <cmath>
 
-//! Read-only, per-potential flat data. All pointers reference contiguous host (Phase 1)
-//! or device (Phase 2) memory. Nothing here changes between compute() calls.
+//! Read-only, per-potential flat data. All pointers reference contiguous host or
+//! device memory. Nothing here changes between compute() calls.
 struct MtprFlatPot
 {
     const double* coeffs;   //!< regression_coeffs: [0, Rsize) radial block, then linear block
@@ -49,22 +49,29 @@ struct MtprFlatPot
 
 //! Per-neighborhood scratch, pre-sized to config maxima (no allocation in the hot path).
 //! Sizes: rb_vals/rb_ders [R]; dpow [max_aib_pow]; cpow [3*max_aib_pow];
-//! moment_vals/se_ders [alpha_moments_count]; jac [aib_count * count * 3].
+//! rad [2 * K * max_aib_pow]; moment_vals/se_ders [alpha_moments_count];
+//! jac [aib_count * count * 3].
 struct MtprFlatScratch
 {
     double* rb_vals;
     double* rb_ders;
-    double* dpow;
+    double* dpow;       // 1 / d^k
     double* cpow;       // laid out [k*3 + a]
+    double* rad;        // radial part per (mu, k): [(mu*max_aib_pow + k)*2 + {val, der/d}]
     double* moment_vals;
     double* se_ders;    // site_energy_ders_wrt_moments
     double* jac;        // [(i*count + j)*3 + a]
 };
 
-//! Reproduces RB_Chebyshev::CalcDers exactly (src/basis.cpp:355-392), writing R values.
+//! Reproduces RB_Chebyshev::CalcDers / RB_Chebyshev_repuls::CalcDers exactly
+//! (src/basis.cpp), writing R values.
 MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
                                      double* vals, double* ders)
 {
+    // the repulsive basis is frozen at min_val below it: values clamped, zero derivatives
+    const bool frozen = P.repuls && d <= P.rb_min;
+    if (frozen) d = P.rb_min;
+
     const double mult = 2.0 / (P.rb_max - P.rb_min);
     const double ksi  = (2.0 * d - (P.rb_min + P.rb_max)) / (P.rb_max - P.rb_min);
     const double dm   = d - P.rb_max;
@@ -79,10 +86,13 @@ MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
     if (P.R > 1) ders[1] = s * (mult * dm * dm + 2.0 * ksi * dm);
     for (int i = 2; i < P.R; i++)
         ders[i] = 2.0 * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
+
+    if (frozen)
+        for (int i = 0; i < P.R; i++) ders[i] = 0.0;
 }
 
 //! Compute one neighborhood's site energy and its derivatives w.r.t. each neighbor.
-//! Mirrors MLMTPR::CalcSiteEnergyDers (src/mtpr.cpp:832) with magnetics off (M=1).
+//! Mirrors the general loop of MLMTPR::CalcSiteEnergyDers (mtpr.cpp) with magnetics off (M=1).
 //! Inputs are SoA arrays for the `count` neighbors.  Outputs: *out_energy (scalar) and
 //! out_der{x,y,z}[j] (derivative of the site energy w.r.t. neighbor j's position vec).
 MLIP_HD inline void mtpr_flat_site(
@@ -98,6 +108,7 @@ MLIP_HD inline void mtpr_flat_site(
 {
     const int C = P.C, K = P.K, R = P.R;
     const int aib_count = P.aib_count;
+    const int max_pow = P.max_aib_pow;
 
     double site_energy = 0.0;
 
@@ -115,10 +126,12 @@ MLIP_HD inline void mtpr_flat_site(
         for (int xi = 0; xi < R; xi++) { S.rb_vals[xi] *= P.scaling; S.rb_ders[xi] *= P.scaling; }
 
         // power tables
+        double dk = 1.0;
         S.dpow[0] = 1.0;
         S.cpow[0] = 1.0; S.cpow[1] = 1.0; S.cpow[2] = 1.0;
-        for (int k = 1; k < P.max_aib_pow; k++) {
-            S.dpow[k] = S.dpow[k - 1] * d;
+        for (int k = 1; k < max_pow; k++) {
+            dk *= d;
+            S.dpow[k] = 1.0 / dk;
             S.cpow[k*3 + 0] = S.cpow[(k-1)*3 + 0] * v0;
             S.cpow[k*3 + 1] = S.cpow[(k-1)*3 + 1] * v1;
             S.cpow[k*3 + 2] = S.cpow[(k-1)*3 + 2] * v2;
@@ -127,24 +140,35 @@ MLIP_HD inline void mtpr_flat_site(
         const int type_outer = nbr_type[j];
         const int coeff_pair_base = (type_central * C + type_outer) * K * R;
 
+        // The radial part of a basic moment depends only on (mu, k = ax+ay+az), so it is
+        // evaluated once per pair instead of once per basic moment. Same operations in
+        // the same order as the reference loop, hence bit-identical results.
+        for (int mu = 0; mu < K; mu++) {
+            double v = 0.0, dv = 0.0;
+            const int cbase = coeff_pair_base + mu * R;
+            for (int xi = 0; xi < R; xi++) {
+                const double c = P.coeffs[cbase + xi];
+                v += c * S.rb_vals[xi];
+                dv += c * S.rb_ders[xi];
+            }
+            double* rt = &S.rad[mu * max_pow * 2];
+            for (int k = 0; k < max_pow; k++) {
+                const double powk = S.dpow[k];
+                const double val = v * powk;
+                const double der = dv * powk - k * val / d;
+                rt[k*2 + 0] = val;
+                rt[k*2 + 1] = der / d;
+            }
+        }
+
         for (int i = 0; i < aib_count; i++) {
             const int mu = P.aib[i*4 + 0];
             const int ax = P.aib[i*4 + 1];
             const int ay = P.aib[i*4 + 2];
             const int az = P.aib[i*4 + 3];
 
-            double val = 0.0, der = 0.0;
-            const int cbase = coeff_pair_base + mu * R;
-            for (int xi = 0; xi < R; xi++) {
-                const double c = P.coeffs[cbase + xi];
-                val += c * S.rb_vals[xi];
-                der += c * S.rb_ders[xi];
-            }
-
-            const int k = ax + ay + az;
-            const double powk = 1.0 / S.dpow[k];
-            val *= powk;
-            der = der * powk - k * val / d;
+            const double* rt = &S.rad[(mu * max_pow + ax + ay + az) * 2];
+            const double val = rt[0];
 
             const double pow0 = S.cpow[ax*3 + 0];
             const double pow1 = S.cpow[ay*3 + 1];
@@ -154,7 +178,7 @@ MLIP_HD inline void mtpr_flat_site(
             S.moment_vals[i] += val * mult0;
 
             double* jr = &S.jac[(i*count + j)*3];
-            mult0 *= der / d;
+            mult0 *= rt[1];
             jr[0] += mult0 * v0;
             jr[1] += mult0 * v1;
             jr[2] += mult0 * v2;
@@ -213,4 +237,4 @@ MLIP_HD inline void mtpr_flat_site(
     }
 }
 
-#endif // MLIP_GPU_MTPR_FLAT_CORE_H
+#endif // MLIP_MTPR_FLAT_CORE_H

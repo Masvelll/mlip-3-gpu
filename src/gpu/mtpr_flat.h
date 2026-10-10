@@ -3,17 +3,16 @@
  *   The use of MLIP must be acknowledged by citing approriate references.
  *   See the LICENSE file for details.
  *
- *   Phase 1: MLMTPR-derived evaluator that reproduces CalcSiteEnergyDers from flat
- *   SoA arrays (see mtpr_flat_core.h). Only CalcSiteEnergyDers is overridden, so the
- *   inherited CalcEFS drives ResetEFS / InitNbhs / force+stress scatter identically to
- *   the reference path — isolating the numerics we will move to CUDA.
+ *   MLMTPR plus the read-only flat (SoA) tables of the potential that the CUDA code
+ *   uploads to the device (see ../mtpr_flat_core.h). The CPU evaluation itself is the
+ *   inherited MLMTPR::CalcSiteEnergyDers, which runs the same flat core.
  *   Non-magnetic (plain MTP) only.
  */
 #ifndef MLIP_GPU_MTPR_FLAT_H
 #define MLIP_GPU_MTPR_FLAT_H
 
 #include "../mtpr.h"
-#include "mtpr_flat_core.h"
+#include "../mtpr_flat_core.h"
 #include <vector>
 #include <string>
 #include <algorithm>
@@ -26,6 +25,12 @@ public:
     //! Build the read-only flat tables once from the loaded potential.
     void PrepareFlat()
     {
+        // the flat evaluators (CPU core and CUDA kernels) cover exactly this case
+        const std::string rb_type = p_RadialBasis->GetRBTypeString();
+        if (mbasis_size != 1 || (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls"))
+            ERROR("GPU MTP supports only non-magnetic potentials with RBChebyshev or "
+                  "RBChebyshev_repuls radial basis");
+
         const int R = p_RadialBasis->size;
         const int C = species_count;
         const int K = radial_func_count;
@@ -61,74 +66,14 @@ public:
         P_.rb_min     = p_RadialBasis->min_val;
         P_.rb_max     = p_RadialBasis->max_val;
         P_.rb_scaling = p_RadialBasis->scaling;
-        P_.repuls     = (p_RadialBasis->GetRBTypeString() == "RBChebyshev_repuls") ? 1 : 0;
-
-        rb_vals_.resize(R);
-        rb_ders_.resize(R);
-        dpow_.resize(P_.max_aib_pow);
-        cpow_.resize(3 * P_.max_aib_pow);
-        moment_vals_.resize(alpha_moments_count);
-        se_ders_.resize(alpha_moments_count);
+        P_.repuls     = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
     }
 
     const MtprFlatPot& flat_pot() const { return P_; }
 
-protected:
-    void CalcSiteEnergyDers(const Neighborhood& nbh) override
-    {
-        const int count = nbh.count;
-        ensure_scratch(count);
-
-        const int type_central = type_from_atomic_number(nbh.my_type);
-        for (int j = 0; j < count; j++) {
-            vx_[j] = nbh.vecs[j][0];
-            vy_[j] = nbh.vecs[j][1];
-            vz_[j] = nbh.vecs[j][2];
-            dists_[j] = nbh.dists[j];
-            ntype_[j] = type_from_atomic_number(nbh.types[j]);
-        }
-
-        MtprFlatScratch S;
-        S.rb_vals = rb_vals_.data();
-        S.rb_ders = rb_ders_.data();
-        S.dpow = dpow_.data();
-        S.cpow = cpow_.data();
-        S.moment_vals = moment_vals_.data();
-        S.se_ders = se_ders_.data();
-        S.jac = jac_.data();
-
-        double energy = 0.0;
-        mtpr_flat_site(P_, S, count, type_central,
-                       vx_.data(), vy_.data(), vz_.data(), dists_.data(), ntype_.data(),
-                       &energy, derx_.data(), dery_.data(), derz_.data());
-
-        buff_site_energy_ = energy;
-        buff_site_energy_ders_.resize(count);
-        for (int j = 0; j < count; j++)
-            buff_site_energy_ders_[j] = Vector3(derx_[j], dery_[j], derz_[j]);
-
-        // non-magnetic: keep magmom buffers well-defined
-        buff_se_ders_wrt_magmom_neigh_.assign(count, 0.0);
-        buff_se_ders_wrt_magmom_central_ = 0.0;
-    }
-
 private:
-    void ensure_scratch(int count)
-    {
-        if (count <= max_count_) return;
-        max_count_ = count;
-        vx_.resize(count); vy_.resize(count); vz_.resize(count);
-        dists_.resize(count); ntype_.resize(count);
-        derx_.resize(count); dery_.resize(count); derz_.resize(count);
-        jac_.resize((size_t)alpha_index_basic_count * count * 3);
-    }
-
     MtprFlatPot P_{};
     std::vector<int> aib_flat_, ait_flat_, amm_flat_;
-    std::vector<double> rb_vals_, rb_ders_, dpow_, cpow_, moment_vals_, se_ders_, jac_;
-    std::vector<double> vx_, vy_, vz_, dists_, derx_, dery_, derz_;
-    std::vector<int> ntype_;
-    int max_count_ = 0;
 };
 
 #endif // MLIP_GPU_MTPR_FLAT_H

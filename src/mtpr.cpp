@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <random>
 #include "mtpr.h"
+#include "mtpr_flat_core.h"
 
 
 using namespace std;
@@ -829,8 +830,96 @@ MLMTPR::~MLMTPR()
     delete p_RadialBasis;
 }
 
+// Site energy and its derivatives for a non-magnetic MTP with the RBChebyshev[_repuls] radial basis.
+// Runs the flat evaluator shared with the GPU code (mtpr_flat_core.h), which performs the same
+// operations as the general loop below but evaluates the radial functions once per neighbor
+// instead of once per basic moment, and skips the magnetic part.
+bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
+{
+    if (mbasis_size != 1 || cfg_magnetic_basis_val.size2 > 1)
+        return false;
+    const std::string rb_type = p_RadialBasis->GetRBTypeString();
+    if (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls")
+        return false;
+
+    const int count = nbh.count;
+
+    int max_alpha_index_basic = 0;
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        max_alpha_index_basic = max(max_alpha_index_basic,
+            alpha_index_basic[i][1] + alpha_index_basic[i][2] + alpha_index_basic[i][3]);
+    max_alpha_index_basic++;
+
+    MtprFlatPot P;
+    P.coeffs = regression_coeffs.data();
+    P.aib = &alpha_index_basic[0][0];
+    P.ait = &alpha_index_times[0][0];
+    P.amm = alpha_moment_mapping;
+    P.Rsize = Rsize();
+    P.C = species_count;
+    P.K = radial_func_count;
+    P.R = p_RadialBasis->size;
+    P.aib_count = alpha_index_basic_count;
+    P.ait_count = alpha_index_times_count;
+    P.alpha_scalar_moments = alpha_scalar_moments;
+    P.alpha_moments_count = alpha_moments_count;
+    P.max_aib_pow = max_alpha_index_basic;
+    P.scaling = scaling;
+    P.rb_min = p_RadialBasis->min_val;
+    P.rb_max = p_RadialBasis->max_val;
+    P.rb_scaling = p_RadialBasis->scaling;
+    P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
+
+    // one buffer for all the work arrays: [rb_vals | rb_ders | dpow | cpow | rad | vecs (SoA) | ders (SoA) | jacobian]
+    const size_t n_fixed = 2 * (size_t)P.R + 4 * (size_t)P.max_aib_pow + 2 * (size_t)P.K * P.max_aib_pow;
+    const size_t n_total = n_fixed + 6 * (size_t)count + 3 * (size_t)alpha_index_basic_count * count;
+    if (flat_scratch_.size() < n_total)
+        flat_scratch_.resize(n_total);
+    if ((int)flat_types_.size() < count)
+        flat_types_.resize(count);
+
+    MtprFlatScratch S;
+    S.rb_vals = flat_scratch_.data();
+    S.rb_ders = S.rb_vals + P.R;
+    S.dpow = S.rb_ders + P.R;
+    S.cpow = S.dpow + P.max_aib_pow;
+    S.rad = S.cpow + 3 * P.max_aib_pow;
+    S.moment_vals = moment_vals.data();
+    S.se_ders = site_energy_ders_wrt_moments_.data();
+    double* vx = flat_scratch_.data() + n_fixed;
+    double* vy = vx + count;
+    double* vz = vy + count;
+    double* derx = vz + count;
+    double* dery = derx + count;
+    double* derz = dery + count;
+    S.jac = derz + count;
+
+    const int type_central = type_from_atomic_number(nbh.my_type);
+    for (int j = 0; j < count; j++) {
+        vx[j] = nbh.vecs[j][0];
+        vy[j] = nbh.vecs[j][1];
+        vz[j] = nbh.vecs[j][2];
+        flat_types_[j] = type_from_atomic_number(nbh.types[j]);
+    }
+
+    mtpr_flat_site(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
+                   &buff_site_energy_, derx, dery, derz);
+
+    buff_site_energy_ders_.resize(count);
+    for (int j = 0; j < count; j++)
+        buff_site_energy_ders_[j] = Vector3(derx[j], dery[j], derz[j]);
+
+    buff_se_ders_wrt_magmom_neigh_.assign(count, 0.0);
+    buff_se_ders_wrt_magmom_central_ = 0;
+
+    return true;
+}
+
 void MLMTPR::CalcSiteEnergyDers(const Neighborhood& nbh)
 {
+    if (fast_site_energy && CalcSiteEnergyDersFlat(nbh))
+        return;
+
     bool magmom_treating = (cfg_magnetic_basis_val.size2 > 1); // switches off magnetic staff if false
 
     buff_site_energy_ = 0.0;

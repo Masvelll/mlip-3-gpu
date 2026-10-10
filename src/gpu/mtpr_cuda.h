@@ -20,7 +20,7 @@
 #ifndef MLIP_GPU_MTPR_CUDA_H
 #define MLIP_GPU_MTPR_CUDA_H
 
-#include "mtpr_flat_core.h"
+#include "../mtpr_flat_core.h"
 
 //! Lattice shift (i, j, k) of a neighbor image, |i|,|j|,|k| <= MTPR_CUDA_SHIFT_MAX, packed
 //! in one int. The shift vector is i*lat[0] + j*lat[1] + k*lat[2] (lattice rows).

@@ -2,14 +2,16 @@
  *   MLIP can only be used for non-commercial research and cannot be re-distributed.
  *   See the LICENSE file for details.
  *
- *   Phase 1 parity test: compares the reference MLMTPR::CalcEFS against the flat
- *   evaluator (MLMTPR_flat) on a set of configurations, reporting max abs errors on
- *   energy, every force component, and every stress component.
+ *   CPU parity test: compares the general MLMTPR site-energy loop (fast_site_energy
+ *   = false) against the default fast path (flat evaluator, mtpr_flat_core.h) on a set
+ *   of configurations, reporting max abs errors on energy, every force component, and
+ *   every stress component.
  *
- *   Usage:  parity_test <potential.mtp> <configs.cfg> [tol]
- *   Exit 0 if all errors < tol (default 1e-9), else 1.
+ *   Usage:  parity_test <potential.mtp> <configs.cfg> [tol] [scale]
+ *   Exit 0 if all errors < tol (default 1e-9), else 1. scale (default 1) deforms every
+ *   configuration isotropically, e.g. 0.7 to reach distances below min_dist.
  */
-#include "mtpr_flat.h"
+#include "../mtpr.h"
 #include "../configuration.h"
 
 #include <cstdio>
@@ -20,15 +22,17 @@
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::printf("usage: %s <potential> <configs> [tol]\n", argv[0]);
+        std::printf("usage: %s <potential> <configs> [tol] [scale]\n", argv[0]);
         return 2;
     }
     const std::string pot_fnm = argv[1];
     const std::string cfg_fnm = argv[2];
     const double tol = (argc > 3) ? std::stod(argv[3]) : 1e-9;
+    const double scale = (argc > 4) ? std::stod(argv[4]) : 1.0;
 
-    MLMTPR      ref(pot_fnm);
-    MLMTPR_flat flat(pot_fnm);
+    MLMTPR ref(pot_fnm);
+    ref.fast_site_energy = false;
+    MLMTPR flat(pot_fnm);
 
     std::vector<Configuration> cfgs = LoadCfgs(cfg_fnm);
     std::printf("Loaded %zu configuration(s) from %s\n", cfgs.size(), cfg_fnm.c_str());
@@ -38,6 +42,8 @@ int main(int argc, char** argv)
     int worst_cfg = -1;
 
     for (size_t ic = 0; ic < cfgs.size(); ic++) {
+        if (scale != 1.0)
+            cfgs[ic].Deform(Matrix3(scale, 0, 0, 0, scale, 0, 0, 0, scale));
         Configuration a = cfgs[ic];
         Configuration b = cfgs[ic];
 

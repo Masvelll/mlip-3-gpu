@@ -34,6 +34,10 @@ protected:
     std::vector<Vector3> coords_powers_;                                    //Temporary vector for site_energy calculation
     void CalcSiteEnergyDers(const Neighborhood& nbh) override;              //Site_energy calculation
 
+    std::vector<double> flat_scratch_;                                      //Work arrays of the non-magnetic fast path
+    std::vector<int> flat_types_;                                           //Relative types of the neighbors (non-magnetic fast path)
+    bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
+
     Array2D moment_jacobian_wrt_magmom_neigh; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of neighboring atoms  
     Array1D moment_jacobian_wrt_magmom_central; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of central atom
 
@@ -43,6 +47,7 @@ public:
     std::vector<double> regression_coeffs;          //Regression coefficients
     Array3D radial_coeffs;                          //Array of radial coefficients found by BFGS
     int mbasis_size = 1;
+    bool fast_site_energy = true;                   //Use the fast site energy calculation where it applies (non-magnetic MTP with RBChebyshev[_repuls] radial basis). The results are identical; false forces the general loop
 
     bool inited = false;                                //Whether potential has already been trained
 
