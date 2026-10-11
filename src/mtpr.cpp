@@ -832,8 +832,9 @@ MLMTPR::~MLMTPR()
 
 // Site energy and its derivatives for a non-magnetic MTP with the RBChebyshev[_repuls] radial basis.
 // Runs the flat evaluator shared with the GPU code (mtpr_flat_core.h), which performs the same
-// operations as the general loop below but evaluates the radial functions once per neighbor
-// instead of once per basic moment, and skips the magnetic part.
+// operations as the general loop below, arranged so that the radial functions are evaluated once per
+// neighbor instead of once per basic moment and the inner loops run over the neighbors (vectorized),
+// and skips the magnetic part.
 bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
 {
     if (mbasis_size != 1 || cfg_magnetic_basis_val.size2 > 1)
@@ -870,9 +871,9 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     P.rb_scaling = p_RadialBasis->scaling;
     P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
 
-    // one buffer for all the work arrays: [rb_vals | rb_ders | dpow | cpow | rad | vecs (SoA) | ders (SoA) | jacobian]
-    const size_t n_fixed = 2 * (size_t)P.R + 4 * (size_t)P.max_aib_pow + 2 * (size_t)P.K * P.max_aib_pow;
-    const size_t n_total = n_fixed + 6 * (size_t)count + 3 * (size_t)alpha_index_basic_count * count;
+    // one buffer for all the work arrays: [rb_vals | rb_ders | vecs (SoA) | ders (SoA) | per-neighbor tables]
+    const size_t n_fixed = 2 * (size_t)P.R;
+    const size_t n_total = n_fixed + (6 + (size_t)mtpr_flat_nbr_scratch(P)) * count;
     if (flat_scratch_.size() < n_total)
         flat_scratch_.resize(n_total);
     if ((int)flat_types_.size() < count)
@@ -881,9 +882,6 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     MtprFlatScratch S;
     S.rb_vals = flat_scratch_.data();
     S.rb_ders = S.rb_vals + P.R;
-    S.dpow = S.rb_ders + P.R;
-    S.cpow = S.dpow + P.max_aib_pow;
-    S.rad = S.cpow + 3 * P.max_aib_pow;
     S.moment_vals = moment_vals.data();
     S.se_ders = site_energy_ders_wrt_moments_.data();
     double* vx = flat_scratch_.data() + n_fixed;
@@ -892,7 +890,7 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     double* derx = vz + count;
     double* dery = derx + count;
     double* derz = dery + count;
-    S.jac = derz + count;
+    S.nbr = derz + count;
 
     const int type_central = type_from_atomic_number(nbh.my_type);
     for (int j = 0; j < count; j++) {

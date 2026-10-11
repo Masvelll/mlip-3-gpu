@@ -610,3 +610,48 @@ Au slab (`bench/cpu_vs_gpu/cpu_fast3.sbatch`), timesteps/s:
 | 48 (2 nodes) | 358 | 776 | 862 | 2.4× |
 
 Of the 1-rank gain (+14 %), about 9 % is the Jacobian zeroing and 4 % the interface.
+
+## 20. Vectorized two-pass CPU kernel (2026-10-11)
+
+`mtpr_flat_site` (`src/mtpr_flat_core.h`) is rearranged; every value is still obtained by
+the same operations in the same order, so results stay bit-identical.
+
+- All per-neighbor quantities (coordinate powers, radial functions, the radial table per
+  (mu, k)) are stored as columns over the neighbors. Basic moments are the outer loop and
+  neighbors the inner one, so the inner loops run over contiguous arrays and the compiler
+  vectorizes them, including the divisions of the radial table.
+- Moments are summed in neighbor order (products vectorized into a temporary, then a
+  scalar sum), which keeps the reference rounding.
+- The derivatives are accumulated in a second pass after the chain backpropagation, so the
+  moment Jacobian (130 × neighbors × 3 doubles per site here) is no longer stored. The
+  scratch is `mtpr_flat_nbr_scratch(P)` doubles per neighbor (65 for this potential); the
+  GPU fallback kernel allocates the same.
+
+What was tried (1 core, 4096-atom C/N diamond `CalcEFS`, prototypes in `bench/cpu_opt/twopass/`):
+
+| variant | time |
+|---|---:|
+| §19 kernel | 638 ms |
+| two passes, tables per neighbor (no stored Jacobian only) | 666 ms |
+| two passes, tables as columns over neighbors | 478 ms |
+| + radial table built column-wise (adopted) | 419 ms |
+| adopted, `mtpr.cpp` compiled with `-mavx` | 394 ms |
+
+Dropping the Jacobian alone does not help; the gain is from vectorization. The build still
+uses plain `-O3` (SSE2); AVX is worth about 6 % more on E5-2695 v2 and is not enabled.
+
+Checks: `parity_test` 0.0 on the seven cases of §18; `mlp test` 75/75 with an unchanged log;
+`parity_test_gpu` on the A100 passes with both kernels; the `%.17g` LAMMPS dump of forces
+and per-atom energies is byte-identical to the §19 one on the direct and `Process()` paths.
+
+Au slab (`bench/cpu_vs_gpu/cpu_fast4.sbatch`), timesteps/s:
+
+| cores | MLIP-2 production | §19 | §20 | §20 vs MLIP-2 |
+|---|---:|---:|---:|---:|
+| 1 | 10.3 | 28.9 | 38.9 | 3.8× |
+| 24 (1 node) | 220 | 610 | 798 | 3.6× |
+| 48 (2 nodes) | 361 | 864 | 1029–1179 | 2.9–3.3× |
+
+The two 48-rank runs differ by 15 % (the earlier builds repeated within 2 %); at 1.0–1.2 ms
+per step and 16–17 atoms per rank the run is dominated by communication and its noise
+(Pair is 55 % of the loop).

@@ -47,21 +47,23 @@ struct MtprFlatPot
     int    repuls;          //!< 1 if RBChebyshev_repuls (adds repulsive term below min_val)
 };
 
-//! Per-neighborhood scratch, pre-sized to config maxima (no allocation in the hot path).
-//! Sizes: rb_vals/rb_ders [R]; dpow [max_aib_pow]; cpow [3*max_aib_pow];
-//! rad [2 * K * max_aib_pow]; moment_vals/se_ders [alpha_moments_count];
-//! jac [aib_count * count * 3].
+//! Per-neighborhood scratch (no allocation in the hot path).
+//! Sizes: rb_vals/rb_ders [R]; moment_vals/se_ders [alpha_moments_count];
+//! nbr [mtpr_flat_nbr_scratch(P) * count].
 struct MtprFlatScratch
 {
     double* rb_vals;
     double* rb_ders;
-    double* dpow;       // 1 / d^k
-    double* cpow;       // laid out [k*3 + a]
-    double* rad;        // radial part per (mu, k): [(mu*max_aib_pow + k)*2 + {val, der/d}]
     double* moment_vals;
     double* se_ders;    // site_energy_ders_wrt_moments
-    double* jac;        // [(i*count + j)*3 + a]
+    double* nbr;        // tables stored as columns over the neighbors, see mtpr_flat_site
 };
+
+//! Number of doubles of MtprFlatScratch::nbr needed per neighbor.
+MLIP_HD inline int mtpr_flat_nbr_scratch(const MtprFlatPot& P)
+{
+    return 3 * P.max_aib_pow + 2 * P.K * P.max_aib_pow + 2 * P.K + 2;
+}
 
 //! Reproduces RB_Chebyshev::CalcDers / RB_Chebyshev_repuls::CalcDers exactly
 //! (src/basis.cpp), writing R values.
@@ -92,7 +94,13 @@ MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
 }
 
 //! Compute one neighborhood's site energy and its derivatives w.r.t. each neighbor.
-//! Mirrors the general loop of MLMTPR::CalcSiteEnergyDers (mtpr.cpp) with magnetics off (M=1).
+//! Gives the same result, bit for bit, as the general loop of MLMTPR::CalcSiteEnergyDers
+//! (mtpr.cpp) with magnetics off (M=1): every value is obtained by the same operations in
+//! the same order. The work is arranged differently, though. All per-neighbor quantities
+//! are kept as columns over the neighbors, the basic moments are the outer loop and the
+//! neighbors the inner one, so the inner loops run over contiguous arrays and vectorize.
+//! The derivatives are accumulated in a second pass after the backpropagation through
+//! the chain, so the moment Jacobian is never stored.
 //! Inputs are SoA arrays for the `count` neighbors.  Outputs: *out_energy (scalar) and
 //! out_der{x,y,z}[j] (derivative of the site energy w.r.t. neighbor j's position vec).
 MLIP_HD inline void mtpr_flat_site(
@@ -112,11 +120,16 @@ MLIP_HD inline void mtpr_flat_site(
 
     double site_energy = 0.0;
 
-    // zero outputs and moment accumulators (the Jacobian is fully overwritten below)
+    // zero outputs and moment accumulators
     for (int j = 0; j < count; j++) { out_derx[j] = out_dery[j] = out_derz[j] = 0.0; }
     for (int m = 0; m < P.alpha_moments_count; m++) S.moment_vals[m] = 0.0;
 
-    // ---- Moment accumulation (mtpr.cpp:873-984) ----
+    // ---- Pass 1: tables stored as columns over the neighbors, then moments ----
+    const size_t n = (size_t)count;
+    double* const cpow = S.nbr;                       // [(a*max_pow + k)*n + j] = v_a^k of neighbor j
+    double* const rad  = cpow + 3 * max_pow * n;      // [((mu*max_pow + k)*2 + {0: val, 1: der/d})*n + j]
+    double* const rsum = rad + 2 * K * max_pow * n;   // [(mu*2 + {0: val, 1: der})*n + j] radial functions
+    double* const tmp  = rsum + 2 * K * n;            // [2*n]
     for (int j = 0; j < count; j++) {
         const double d = dists[j];
         const double v0 = vx[j], v1 = vy[j], v2 = vz[j];
@@ -124,24 +137,19 @@ MLIP_HD inline void mtpr_flat_site(
         mtpr_flat_radial(P, d, S.rb_vals, S.rb_ders);
         for (int xi = 0; xi < R; xi++) { S.rb_vals[xi] *= P.scaling; S.rb_ders[xi] *= P.scaling; }
 
-        // power tables
-        double dk = 1.0;
-        S.dpow[0] = 1.0;
-        S.cpow[0] = 1.0; S.cpow[1] = 1.0; S.cpow[2] = 1.0;
+        double c0 = 1.0, c1 = 1.0, c2 = 1.0;
+        cpow[(0*max_pow)*n + j] = 1.0; cpow[(1*max_pow)*n + j] = 1.0; cpow[(2*max_pow)*n + j] = 1.0;
         for (int k = 1; k < max_pow; k++) {
-            dk *= d;
-            S.dpow[k] = 1.0 / dk;
-            S.cpow[k*3 + 0] = S.cpow[(k-1)*3 + 0] * v0;
-            S.cpow[k*3 + 1] = S.cpow[(k-1)*3 + 1] * v1;
-            S.cpow[k*3 + 2] = S.cpow[(k-1)*3 + 2] * v2;
+            c0 *= v0; c1 *= v1; c2 *= v2;
+            cpow[(0*max_pow + k)*n + j] = c0;
+            cpow[(1*max_pow + k)*n + j] = c1;
+            cpow[(2*max_pow + k)*n + j] = c2;
         }
 
         const int type_outer = nbr_type[j];
         const int coeff_pair_base = (type_central * C + type_outer) * K * R;
 
-        // The radial part of a basic moment depends only on (mu, k = ax+ay+az), so it is
-        // evaluated once per pair instead of once per basic moment. Same operations in
-        // the same order as the reference loop, hence bit-identical results.
+        // radial functions and their derivatives
         for (int mu = 0; mu < K; mu++) {
             double v = 0.0, dv = 0.0;
             const int cbase = coeff_pair_base + mu * R;
@@ -150,50 +158,58 @@ MLIP_HD inline void mtpr_flat_site(
                 v += c * S.rb_vals[xi];
                 dv += c * S.rb_ders[xi];
             }
-            double* rt = &S.rad[mu * max_pow * 2];
-            for (int k = 0; k < max_pow; k++) {
-                const double powk = S.dpow[k];
-                const double val = v * powk;
-                const double der = dv * powk - k * val / d;
-                rt[k*2 + 0] = val;
-                rt[k*2 + 1] = der / d;
-            }
+            rsum[(mu*2 + 0)*n + j] = v;
+            rsum[(mu*2 + 1)*n + j] = dv;
         }
 
-        for (int i = 0; i < aib_count; i++) {
-            const int mu = P.aib[i*4 + 0];
-            const int ax = P.aib[i*4 + 1];
-            const int ay = P.aib[i*4 + 2];
-            const int az = P.aib[i*4 + 3];
-
-            const double* rt = &S.rad[(mu * max_pow + ax + ay + az) * 2];
-            const double val = rt[0];
-
-            const double pow0 = S.cpow[ax*3 + 0];
-            const double pow1 = S.cpow[ay*3 + 1];
-            const double pow2 = S.cpow[az*3 + 2];
-            double mult0 = pow0 * pow1 * pow2;
-
-            S.moment_vals[i] += val * mult0;
-
-            double* jr = &S.jac[(i*count + j)*3];
-            mult0 *= rt[1];
-            jr[0] = mult0 * v0;     // every (i, j) entry is written here exactly once: no zeroing pass
-            jr[1] = mult0 * v1;
-            jr[2] = mult0 * v2;
-
-            if (ax != 0) jr[0] += val * ax * S.cpow[(ax-1)*3 + 0] * pow1 * pow2;
-            if (ay != 0) jr[1] += val * ay * pow0 * S.cpow[(ay-1)*3 + 1] * pow2;
-            if (az != 0) jr[2] += val * az * pow0 * pow1 * S.cpow[(az-1)*3 + 2];
-        }
-
-        // Repulsive term (mtpr.cpp:976-983), only for RBChebyshev_repuls basis
+        // Repulsive term, only for RBChebyshev_repuls basis
         if (P.repuls && d < P.rb_min) {
             const double m = 10000.0;
             site_energy += m * (exp(-10.0*(d-1.0)) - exp(-10.0*(P.rb_min-1.0)));
             const double f = -10.0 * m * (exp(-10.0*(d-1.0)) / d);
             out_derx[j] += f * v0; out_dery[j] += f * v1; out_derz[j] += f * v2;
         }
+    }
+
+    // radial part per (mu, k), a column over the neighbors at a time
+    {
+        double* __restrict__ dk = tmp;            // d^k
+        double* __restrict__ ipk = tmp + n;       // 1 / d^k
+        for (int j = 0; j < count; j++) dk[j] = 1.0;
+        for (int k = 0; k < max_pow; k++) {
+            if (k > 0) for (int j = 0; j < count; j++) dk[j] *= dists[j];
+            if (k > 0) for (int j = 0; j < count; j++) ipk[j] = 1.0 / dk[j];
+            else       for (int j = 0; j < count; j++) ipk[j] = 1.0;
+            for (int mu = 0; mu < K; mu++) {
+                const double* __restrict__ v  = rsum + (mu*2 + 0)*n;
+                const double* __restrict__ dv = rsum + (mu*2 + 1)*n;
+                double* __restrict__ val = rad + ((mu*max_pow + k)*2 + 0)*n;
+                double* __restrict__ dod = rad + ((mu*max_pow + k)*2 + 1)*n;
+                for (int j = 0; j < count; j++) {
+                    const double vl = v[j] * ipk[j];
+                    const double der = dv[j] * ipk[j] - k * vl / dists[j];
+                    val[j] = vl;
+                    dod[j] = der / dists[j];
+                }
+            }
+        }
+    }
+
+    for (int i = 0; i < aib_count; i++) {
+        const int mu = P.aib[i*4 + 0];
+        const int ax = P.aib[i*4 + 1];
+        const int ay = P.aib[i*4 + 2];
+        const int az = P.aib[i*4 + 3];
+        const double* __restrict__ val = rad + ((mu*max_pow + ax + ay + az)*2)*n;
+        const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
+        const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
+        const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
+        double* __restrict__ t = tmp;
+        for (int j = 0; j < count; j++)
+            t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
+        double m = 0.0;                         // summed in neighbor order, as the reference does
+        for (int j = 0; j < count; j++) m += t[j];
+        S.moment_vals[i] = m;
     }
 
     // ---- Non-elementary moments (times chain forward, mtpr.cpp:987-992) ----
@@ -225,14 +241,46 @@ MLIP_HD inline void mtpr_flat_site(
         S.se_ders[i0] += S.se_ders[i3] * c2 * a1;
     }
 
+    // ---- Pass 2: derivatives w.r.t. each neighbor, one basic moment at a time ----
     for (int i = 0; i < aib_count; i++) {
+        const int mu = P.aib[i*4 + 0];
+        const int ax = P.aib[i*4 + 1];
+        const int ay = P.aib[i*4 + 2];
+        const int az = P.aib[i*4 + 3];
         const double sd = S.se_ders[i];
-        for (int j = 0; j < count; j++) {
-            const double* jr = &S.jac[(i*count + j)*3];
-            out_derx[j] += sd * jr[0];
-            out_dery[j] += sd * jr[1];
-            out_derz[j] += sd * jr[2];
-        }
+        const double* __restrict__ val = rad + ((mu*max_pow + ax + ay + az)*2)*n;
+        const double* __restrict__ dod = val + n;
+        const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
+        const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
+        const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
+        double* __restrict__ m0 = tmp;
+        double* __restrict__ gx = out_derx;
+        double* __restrict__ gy = out_dery;
+        double* __restrict__ gz = out_derz;
+
+        for (int j = 0; j < count; j++)
+            m0[j] = p0[j] * p1[j] * p2[j] * dod[j];
+
+        if (ax != 0) {
+            const double* __restrict__ q = cpow + (0*max_pow + ax - 1)*n;
+            for (int j = 0; j < count; j++)
+                gx[j] += sd * (m0[j] * vx[j] + val[j] * ax * q[j] * p1[j] * p2[j]);
+        } else
+            for (int j = 0; j < count; j++) gx[j] += sd * (m0[j] * vx[j]);
+
+        if (ay != 0) {
+            const double* __restrict__ q = cpow + (1*max_pow + ay - 1)*n;
+            for (int j = 0; j < count; j++)
+                gy[j] += sd * (m0[j] * vy[j] + val[j] * ay * p0[j] * q[j] * p2[j]);
+        } else
+            for (int j = 0; j < count; j++) gy[j] += sd * (m0[j] * vy[j]);
+
+        if (az != 0) {
+            const double* __restrict__ q = cpow + (2*max_pow + az - 1)*n;
+            for (int j = 0; j < count; j++)
+                gz[j] += sd * (m0[j] * vz[j] + val[j] * az * p0[j] * p1[j] * q[j]);
+        } else
+            for (int j = 0; j < count; j++) gz[j] += sd * (m0[j] * vz[j]);
     }
 }
 
