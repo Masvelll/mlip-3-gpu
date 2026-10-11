@@ -655,3 +655,36 @@ Au slab (`bench/cpu_vs_gpu/cpu_fast4.sbatch`), timesteps/s:
 The two 48-rank runs differ by 15 % (the earlier builds repeated within 2 %); at 1.0–1.2 ms
 per step and 16–17 atoms per rank the run is dominated by communication and its noise
 (Pair is 55 % of the loop).
+
+## 21. Training: gradient routine (2026-10-11)
+
+Case: the Pd active-learning set (`bench/train_pd/`, copy of `/home/pmaslov/Pd_mtp/active`:
+1 species, level-16-size MTP with 130 basic moments, 2578 configurations of 16/32/96 atoms),
+`mlp train curr.mtp train.cfg --iteration_limit=100`.
+
+Profile before (1 core, 150 configurations, 5 iterations): `MLMTPR::AccumulateCombinationGrad`
+81 %, `CalcBasisFuncsDers` 6 %, `mtpr_flat_site` 3 %, `AddToSLAE` 2.5 %, `pow` 3 %. On one
+rank of a 48-rank run of the full set the gradient routine is also about 80 %; the linear
+solves, rescaling and selection are a few percent together.
+
+Change (`src/mtpr.cpp`, non-magnetic potentials only, magnetic ones keep the general loop):
+per neighbor, everything that does not depend on the basic moment is tabulated (radial
+values and derivatives times 1/d^k per (k, xi), the coefficient-weighted ones per
+(mu, k, xi), the radial sums per (mu, k)); the loop over the radial basis functions runs
+over contiguous arrays, with one branch-free instance per combination of zero powers
+(`GradRadialLoop`) so it vectorizes. Same operations in the same order: the fitted `.mtp`
+is byte-identical.
+
+| | before | after |
+|---|---:|---:|
+| 1 core, 150 cfgs, 5 iterations | 452 s | 254 s (1.78×) |
+| 48 cores, full set, 100 iterations | 785 s | 405 s (1.94×) |
+
+Checks: output potentials byte-identical in both runs; `mlp test` 75/75 with an unchanged
+log (includes the MTPR fitting and loss-gradient tests); `parity_test` 0.0 on seven cases.
+
+What limits the exact version: per (neighbor, basic moment, radial function) there is still
+a division and three dependent additions, i.e. count × 130 × 8 inner iterations per site.
+Regrouping the sums (contract the basic moments with the backpropagated derivatives first,
+then one pass over the radial functions per neighbor) removes the factor of the radial
+basis size, at the price of round-off-level differences in the gradient. Not done.

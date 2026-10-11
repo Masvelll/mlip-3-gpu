@@ -35,6 +35,7 @@ protected:
     void CalcSiteEnergyDers(const Neighborhood& nbh) override;              //Site_energy calculation
 
     std::vector<double> flat_scratch_;                                      //Work arrays of the non-magnetic fast path
+    std::vector<double> grad_tab_;                                          //Per-neighbor tables of the non-magnetic path of AccumulateCombinationGrad
     std::vector<int> flat_types_;                                           //Relative types of the neighbors (non-magnetic fast path)
     bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
 
