@@ -688,3 +688,52 @@ a division and three dependent additions, i.e. count × 130 × 8 inner iteration
 Regrouping the sums (contract the basic moments with the backpropagated derivatives first,
 then one pass over the radial functions per neighbor) removes the factor of the radial
 basis size, at the price of round-off-level differences in the gradient. Not done.
+
+## 22. Training: regrouped gradient (2026-10-11)
+
+`MLMTPR::AccumulateCombinationGradFlat` (`src/mtpr.cpp`) replaces the tabulated path of §21
+for non-magnetic potentials (any radial basis); magnetic ones keep the general loop, and
+`fast_site_energy = false` forces the general loop everywhere.
+
+The general loop keeps, for every basic moment, its derivatives w.r.t. all radial
+coefficients (neighbors × basic moments × radial basis size of work, plus the per-site
+tables) and contracts them with the backpropagated derivatives at the end. Now:
+
+1. tables as columns over the neighbors (as in §20) and a first pass giving the moments and
+   the weighted sums of their position derivatives;
+2. the chain: forward, backward, and the forward/backward passes of the force term, as before;
+3. a second pass that contracts the basic moments, per neighbor and radial function index
+   mu, into four numbers (and gives the site energy derivatives);
+4. only those are multiplied by the R radial basis values and derivatives of the neighbor.
+
+The inner work is neighbors × basic moments + neighbors × K × R instead of neighbors ×
+basic moments × R. The summation order differs from the general loop, so gradients agree
+to round-off, not bit for bit.
+
+Checks: `src/tools/grad_parity_test.cpp` (random combination of energy, forces and stresses,
+general loop vs regrouped): max relative difference 4e-16 … 3e-14 on five potential/cfg
+pairs and the Pd potential, 0 for the magnetic pair; `mlp test` 75/75 with an unchanged log.
+
+Pd set, 100 BFGS iterations (see §21 for the case):
+
+| | original | §21 (bit-exact) | regrouped |
+|---|---:|---:|---:|
+| 1 core, 150 cfgs, 5 iterations | 452 s | 254 s | 127 s |
+| 48 cores, full set | 784 s | 405 s | 136–142 s (5.6–5.8×) |
+| 24 cores, full set | – | – | 284 s |
+
+How much the fit changes (48 ranks, 100 iterations, final loss 0.00661316 vs 0.00661317
+for the original code):
+
+| compared with regrouped on 48 ranks | loss difference at iteration 50 / 70 / 99 | largest relative change of a linear coefficient |
+|---|---|---:|
+| same binary, 48 ranks again | 0 / 0 / 0 | 0 |
+| original code, 48 ranks | 0 / 4e-8 / 2e-6 | 2.5 % |
+| same binary, 24 ranks | 0 / 9e-7 / 1e-7 | 52 % |
+| same binary, 47 ranks | 3e-3 / 3e-3 / 3e-3 | 55 % |
+
+So a run is reproducible for a fixed rank count, the regrouping moves the result less than
+going from 48 to 24 ranks does, and the trajectories separate only after about 60
+iterations (round-off amplified by the optimizer and the linear solve at step 70). The
+47-rank run already differs by 0.3 % in the loss at iteration 50; not investigated, and
+not checked with the original code.

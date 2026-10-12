@@ -35,8 +35,12 @@ protected:
     void CalcSiteEnergyDers(const Neighborhood& nbh) override;              //Site_energy calculation
 
     std::vector<double> flat_scratch_;                                      //Work arrays of the non-magnetic fast path
-    std::vector<double> grad_tab_;                                          //Per-neighbor tables of the non-magnetic path of AccumulateCombinationGrad
+    std::vector<double> grad_scratch_;                                      //Work arrays of AccumulateCombinationGradFlat
     std::vector<int> flat_types_;                                           //Relative types of the neighbors (non-magnetic fast path)
+    bool AccumulateCombinationGradFlat(const Neighborhood& nbh,             //Non-magnetic fast path of AccumulateCombinationGrad; returns false if not applicable
+                                       std::vector<double>& out_grad_accumulator,
+                                       const double se_weight,
+                                       const Vector3* se_ders_weights);
     bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
 
     Array2D moment_jacobian_wrt_magmom_neigh; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of neighboring atoms  
@@ -48,7 +52,7 @@ public:
     std::vector<double> regression_coeffs;          //Regression coefficients
     Array3D radial_coeffs;                          //Array of radial coefficients found by BFGS
     int mbasis_size = 1;
-    bool fast_site_energy = true;                   //Use the fast site energy calculation where it applies (non-magnetic MTP with RBChebyshev[_repuls] radial basis). The results are identical; false forces the general loop
+    bool fast_site_energy = true;                   //Use the fast paths where they apply: site energy and derivatives (non-magnetic MTP with RBChebyshev[_repuls] radial basis; identical results) and gradients w.r.t. coefficients (non-magnetic MTP; results equal up to round-off). false forces the general loops
 
     bool inited = false;                                //Whether potential has already been trained
 

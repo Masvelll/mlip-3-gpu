@@ -1120,30 +1120,338 @@ void MLMTPR::CalcSiteEnergyDers(const Neighborhood& nbh)
     }
 }
 
-// Inner loop of the non-magnetic path of MLMTPR::AccumulateCombinationGrad over the radial basis functions:
-// accumulates into dl the weighted derivatives w.r.t. the position of one neighbor of one basic moment's
-// derivatives w.r.t. the radial coefficients. HX, HY, HZ tell whether the moment has a nonzero power of x, y, z.
-template <bool HX, bool HY, bool HZ>
-static inline void GradRadialLoop(int R, const double* __restrict__ t1, const double* __restrict__ t2,
-                                  const double* __restrict__ t3, double* __restrict__ dl,
-                                  double mult0, double d, double vxd, double vyd, double vzd,
-                                  double w0, double w1, double w2, double fx, double fy, double fz,
-                                  double cxa, double cya, double cza, double pow0, double pow1, double pow2)
+// Gradient of se_weight * site_energy + sum_j (se_ders_weights[j], site_energy_ders[j]) w.r.t. the
+// coefficients for a non-magnetic MTP. Mathematically the same as the general loop of
+// AccumulateCombinationGrad below, with the sums regrouped: the general loop keeps, for every basic
+// moment, its derivatives w.r.t. all radial coefficients (a neighbors x basic moments x radial basis
+// size amount of work) and contracts them with the backpropagated derivatives at the end. Here the
+// backpropagation is done first (after a pass over the neighbors that gives the moments), a second pass
+// contracts the basic moments with it into a few numbers per neighbor and radial function, and only
+// those are multiplied by the radial basis functions. The order of summation differs from the general
+// loop, so the results agree up to round-off, not bit for bit.
+// All per-neighbor quantities are stored as columns over the neighbors (as in mtpr_flat_core.h), so the
+// inner loops run over contiguous arrays.
+bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
+                                           std::vector<double>& out_grad_accumulator,
+                                           const double se_weight,
+                                           const Vector3* se_ders_weights)
 {
-    for (int xi = 0; xi < R; xi++) {
-        const double t = t1[xi] * mult0 - t2[xi] * mult0 / d;
-        double derx = vxd * t;
-        double dery = vyd * t;
-        double derz = vzd * t;
-        if (HX) derx += t3[xi] * fx * cxa * pow1 * pow2;
-        if (HY) dery += t3[xi] * fy * pow0 * cya * pow2;
-        if (HZ) derz += t3[xi] * fz * pow0 * pow1 * cza;
-        double acc = dl[xi];
-        acc += w0 * derx;
-        acc += w1 * dery;
-        acc += w2 * derz;
-        dl[xi] = acc;
+    if (mbasis_size != 1 || cfg_magnetic_basis_val.size2 > 1)
+        return false;
+
+    const int C = species_count;
+    const int K = radial_func_count;
+    const int R = p_RadialBasis->size;
+    const int count = nbh.count;
+    const size_t n = (size_t)count;
+    const int amc = alpha_moments_count;
+    const int coeff_count = C*C*R*K;
+    const bool wts = (se_ders_weights != nullptr);
+
+    int max_pow = 0;
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        max_pow = max(max_pow, alpha_index_basic[i][1] + alpha_index_basic[i][2] + alpha_index_basic[i][3]);
+    max_pow++;
+
+    out_grad_accumulator.resize(CoeffCount());
+    buff_site_energy_ = 0.0;
+    buff_site_energy_ders_.resize(count);
+
+    // work arrays, columns over the neighbors unless noted
+    const size_t n_cols = 2 * (size_t)R             // radial basis values and derivatives [j*R + xi]
+                        + 3 * (size_t)max_pow       // powers of the coordinates [(a*max_pow + k)*n + j]
+                        + (size_t)max_pow           // 1 / dist^k [k*n + j]
+                        + 2 * (size_t)K * max_pow   // radial part per (mu, k): value and derivative / dist
+                        + 4 * (size_t)K             // per (mu): the contracted sums of pass 2
+                        + 16;                       // vecs, weights, ders, 1/dist, (w, v), temporaries
+    grad_scratch_.resize(n_cols * n + 2 * (size_t)amc);
+    if ((int)flat_types_.size() < count)
+        flat_types_.resize(count);
+
+    double* const rv   = grad_scratch_.data();
+    double* const rd   = rv + (size_t)R * n;
+    double* const cpow = rd + (size_t)R * n;
+    double* const ipk  = cpow + 3 * (size_t)max_pow * n;
+    double* const rad  = ipk + (size_t)max_pow * n;
+    double* const acc  = rad + 2 * (size_t)K * max_pow * n;     // [(mu*4 + {0..3})*n + j]
+    double* const vx = acc + 4 * (size_t)K * n;
+    double* const vy = vx + n;
+    double* const vz = vy + n;
+    double* const wx = vz + n;
+    double* const wy = wx + n;
+    double* const wz = wy + n;
+    double* const gx = wz + n;
+    double* const gy = gx + n;
+    double* const gz = gy + n;
+    double* const invd = gz + n;
+    double* const wv = invd + n;                                // (weight, vec)
+    double* const tP = wv + n;                                  // product of the coordinate powers
+    double* const tA = tP + n;
+    double* const tB = tA + n;
+    double* const tC = tB + n;
+    double* const tD = tC + n;
+    double* const dloss_dsenders = tD + n;                      // [amc]
+    double* const dloss_dmom = dloss_dsenders + amc;            // [amc]
+
+    const int type_central = type_from_atomic_number(nbh.my_type);
+    const bool repuls = (p_RadialBasis->GetRBTypeString() == "RBChebyshev_repuls");
+
+    for (size_t t = 0; t < 4 * (size_t)K * n; t++) acc[t] = 0.0;
+
+    // ---- tables ----
+    for (int j = 0; j < count; j++) {
+        const double d = nbh.dists[j];
+        const double v0 = nbh.vecs[j][0], v1 = nbh.vecs[j][1], v2 = nbh.vecs[j][2];
+        const double id = 1.0 / d;
+        vx[j] = v0; vy[j] = v1; vz[j] = v2;
+        invd[j] = id;
+        gx[j] = 0.0; gy[j] = 0.0; gz[j] = 0.0;
+        if (wts) {
+            wx[j] = se_ders_weights[j][0];
+            wy[j] = se_ders_weights[j][1];
+            wz[j] = se_ders_weights[j][2];
+            wv[j] = wx[j]*v0 + wy[j]*v1 + wz[j]*v2;
+        }
+
+        p_RadialBasis->CalcDers(d);
+        for (int xi = 0; xi < R; xi++) {
+            rv[(size_t)j*R + xi] = p_RadialBasis->vals[xi] * scaling;
+            rd[(size_t)j*R + xi] = p_RadialBasis->ders[xi] * scaling;
+        }
+
+        double c0 = 1.0, c1 = 1.0, c2 = 1.0, ip = 1.0;
+        for (int k = 0; k < max_pow; k++) {
+            cpow[(0*max_pow + k)*n + j] = c0;
+            cpow[(1*max_pow + k)*n + j] = c1;
+            cpow[(2*max_pow + k)*n + j] = c2;
+            ipk[k*n + j] = ip;
+            c0 *= v0; c1 *= v1; c2 *= v2; ip *= id;
+        }
+
+        const int type_outer = flat_types_[j] = type_from_atomic_number(nbh.types[j]);
+        const double* cf = &regression_coeffs[(type_central*C + type_outer)*K*R];
+        for (int mu = 0; mu < K; mu++) {
+            double f = 0.0, g = 0.0;
+            for (int xi = 0; xi < R; xi++) {
+                f += cf[mu*R + xi] * rv[(size_t)j*R + xi];
+                g += cf[mu*R + xi] * rd[(size_t)j*R + xi];
+            }
+            for (int k = 0; k < max_pow; k++) {
+                const double val = f * ipk[k*n + j];
+                const double der = g * ipk[k*n + j] - k * val * id;
+                rad[((mu*max_pow + k)*2 + 0)*n + j] = val;
+                rad[((mu*max_pow + k)*2 + 1)*n + j] = der * id;
+            }
+        }
+
+        //Repulsive term. Creates an artificial force (and energy) contribution moving the atoms towards mindist, if they stay closer.
+        if (repuls && d < p_RadialBasis->min_val)
+        {
+            double multiplier = 10000;
+            buff_site_energy_ += multiplier*(exp(-10 * (d - 1)) - exp(-10 * (p_RadialBasis->min_val - 1)));
+            const double fr = -10 * multiplier*(exp(-10 * (d - 1)) * id);
+            gx[j] += fr * v0; gy[j] += fr * v1; gz[j] += fr * v2;
+        }
     }
+
+    // ---- pass 1: basic moments and the weighted sums of their derivatives w.r.t. the positions ----
+    for (int i = 0; i < amc; i++) {
+        moment_vals[i] = 0.0;
+        dloss_dsenders[i] = 0.0;
+        dloss_dmom[i] = 0.0;
+    }
+    for (int i = 0; i < alpha_index_basic_count; i++) {
+        const int mu = alpha_index_basic[i][0];
+        const int ax = alpha_index_basic[i][1];
+        const int ay = alpha_index_basic[i][2];
+        const int az = alpha_index_basic[i][3];
+        const double* __restrict__ val = rad + ((mu*max_pow + ax + ay + az)*2)*n;
+        const double* __restrict__ dod = val + n;
+        const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
+        const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
+        const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
+        double* __restrict__ t = tA;
+
+        for (int j = 0; j < count; j++) t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
+        double m = 0.0;
+        for (int j = 0; j < count; j++) m += t[j];
+        moment_vals[i] = m;
+
+        if (wts) {
+            for (int j = 0; j < count; j++) t[j] = p0[j] * p1[j] * p2[j] * dod[j] * wv[j];
+            if (ax != 0) {
+                const double* __restrict__ q = cpow + (0*max_pow + ax - 1)*n;
+                for (int j = 0; j < count; j++) t[j] += val[j] * ax * q[j] * p1[j] * p2[j] * wx[j];
+            }
+            if (ay != 0) {
+                const double* __restrict__ q = cpow + (1*max_pow + ay - 1)*n;
+                for (int j = 0; j < count; j++) t[j] += val[j] * ay * p0[j] * q[j] * p2[j] * wy[j];
+            }
+            if (az != 0) {
+                const double* __restrict__ q = cpow + (2*max_pow + az - 1)*n;
+                for (int j = 0; j < count; j++) t[j] += val[j] * az * p0[j] * p1[j] * q[j] * wz[j];
+            }
+            double s = 0.0;
+            for (int j = 0; j < count; j++) s += t[j];
+            dloss_dsenders[i] = s;
+        }
+    }
+
+    // ---- the chain: moments, site energy, backpropagation (as in the general loop) ----
+    for (int i = 0; i < alpha_index_times_count; i++) {
+        double val0 = moment_vals[alpha_index_times[i][0]];
+        double val1 = moment_vals[alpha_index_times[i][1]];
+        double val2 = alpha_index_times[i][2];
+        moment_vals[alpha_index_times[i][3]] += val2 * val0 * val1;
+    }
+
+    buff_site_energy_ += linear_coeffs(type_central);
+    for (int i = 0; i < alpha_scalar_moments; i++)
+        buff_site_energy_ += linear_coeffs(species_count + i) * moment_vals[alpha_moment_mapping[i]];
+
+    memset(&site_energy_ders_wrt_moments_[0], 0, amc * sizeof(double));
+    for (int i = 0; i < alpha_scalar_moments; i++)
+        site_energy_ders_wrt_moments_[alpha_moment_mapping[i]] = linear_coeffs(species_count + i);
+
+    for (int i = alpha_index_times_count - 1; i >= 0; i--) {
+        double val0 = moment_vals[alpha_index_times[i][0]];
+        double val1 = moment_vals[alpha_index_times[i][1]];
+        double val2 = alpha_index_times[i][2];
+
+        site_energy_ders_wrt_moments_[alpha_index_times[i][1]] +=
+            site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2 * val0;
+        site_energy_ders_wrt_moments_[alpha_index_times[i][0]] +=
+            site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2 * val1;
+    }
+
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        dloss_dmom[i] = se_weight * site_energy_ders_wrt_moments_[i];
+
+    if (wts)
+    {
+        for (int i = 0; i < alpha_index_times_count; i++) {
+            double val0 = moment_vals[alpha_index_times[i][0]];
+            double val1 = moment_vals[alpha_index_times[i][1]];
+            double val2 = alpha_index_times[i][2];
+
+            dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][1]] * val2*val0;
+            dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][0]] * val2*val1;
+        }
+
+        for (int i = 0; i < alpha_index_times_count; i++) {
+            double val2 = alpha_index_times[i][2];
+
+            dloss_dmom[alpha_index_times[i][1]] += dloss_dsenders[alpha_index_times[i][0]] *
+                site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2;
+
+            dloss_dmom[alpha_index_times[i][0]] += dloss_dsenders[alpha_index_times[i][1]] *
+                site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2;
+        }
+
+        for (int i = alpha_index_times_count - 1; i >= 0; i--) {
+            double val0 = moment_vals[alpha_index_times[i][0]];
+            double val1 = moment_vals[alpha_index_times[i][1]];
+            double val2 = alpha_index_times[i][2];
+
+            dloss_dmom[alpha_index_times[i][0]] += dloss_dmom[alpha_index_times[i][3]] * val2*val1;
+            dloss_dmom[alpha_index_times[i][1]] += dloss_dmom[alpha_index_times[i][3]] * val2*val0;
+        }
+    }
+
+    // ---- pass 2: site energy derivatives, and the basic moments contracted per neighbor and mu ----
+    // With e = P / dist^k (P = product of the coordinate powers) of a basic moment and a neighbor:
+    //   acc0 = sum_i dloss_dmom_i * e,   acc1 = sum_i sed_i * e,   acc2 = sum_i sed_i * k_i * e,
+    //   acc3 = sum_i sed_i * (weight, grad P) / dist^k           (sed = site_energy_ders_wrt_moments_)
+    for (int i = 0; i < alpha_index_basic_count; i++) {
+        const int mu = alpha_index_basic[i][0];
+        const int ax = alpha_index_basic[i][1];
+        const int ay = alpha_index_basic[i][2];
+        const int az = alpha_index_basic[i][3];
+        const int k = ax + ay + az;
+        const double sd = site_energy_ders_wrt_moments_[i];
+        const double dm = dloss_dmom[i];
+        const double sdk = sd * k;
+        const double* __restrict__ val = rad + ((mu*max_pow + k)*2)*n;
+        const double* __restrict__ dod = val + n;
+        const double* __restrict__ ip = ipk + k*n;
+        const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
+        const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
+        const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
+        double* __restrict__ P = tP;
+        double* __restrict__ dPx = tB;      // derivatives of P w.r.t. the coordinates
+        double* __restrict__ dPy = tC;
+        double* __restrict__ dPz = tD;
+        double* __restrict__ a0 = acc + (mu*4 + 0)*n;
+        double* __restrict__ a1 = acc + (mu*4 + 1)*n;
+        double* __restrict__ a2 = acc + (mu*4 + 2)*n;
+        double* __restrict__ a3 = acc + (mu*4 + 3)*n;
+
+        for (int j = 0; j < count; j++) P[j] = p0[j] * p1[j] * p2[j];
+        if (ax != 0) {
+            const double* __restrict__ q = cpow + (0*max_pow + ax - 1)*n;
+            for (int j = 0; j < count; j++) dPx[j] = ax * q[j] * p1[j] * p2[j];
+        } else
+            for (int j = 0; j < count; j++) dPx[j] = 0.0;
+        if (ay != 0) {
+            const double* __restrict__ q = cpow + (1*max_pow + ay - 1)*n;
+            for (int j = 0; j < count; j++) dPy[j] = ay * p0[j] * q[j] * p2[j];
+        } else
+            for (int j = 0; j < count; j++) dPy[j] = 0.0;
+        if (az != 0) {
+            const double* __restrict__ q = cpow + (2*max_pow + az - 1)*n;
+            for (int j = 0; j < count; j++) dPz[j] = az * p0[j] * p1[j] * q[j];
+        } else
+            for (int j = 0; j < count; j++) dPz[j] = 0.0;
+
+        for (int j = 0; j < count; j++) {
+            const double m0 = P[j] * dod[j];
+            gx[j] += sd * (m0 * vx[j] + val[j] * dPx[j]);
+            gy[j] += sd * (m0 * vy[j] + val[j] * dPy[j]);
+            gz[j] += sd * (m0 * vz[j] + val[j] * dPz[j]);
+        }
+
+        for (int j = 0; j < count; j++) a0[j] += dm * (ip[j] * P[j]);
+        if (wts)
+            for (int j = 0; j < count; j++) {
+                const double e = ip[j] * P[j];
+                a1[j] += sd * e;
+                a2[j] += sdk * e;
+                a3[j] += sd * ip[j] * (wx[j] * dPx[j] + wy[j] * dPy[j] + wz[j] * dPz[j]);
+            }
+    }
+
+    for (int j = 0; j < count; j++)
+        buff_site_energy_ders_[j] = Vector3(gx[j], gy[j], gz[j]);
+
+    // ---- pass 3: gradient w.r.t. the radial coefficients ----
+    for (int j = 0; j < count; j++) {
+        double* grad = &out_grad_accumulator[(C*type_central + flat_types_[j])*R*K];
+        const double* rvj = rv + (size_t)j*R;
+        const double* rdj = rd + (size_t)j*R;
+        const double wvd = wts ? wv[j] * invd[j] : 0.0;
+        for (int mu = 0; mu < K; mu++) {
+            double a = acc[(mu*4 + 0)*n + j];                       //from basic moments
+            double b = 0.0;
+            if (wts) {                                              //from basic moment ders
+                a += acc[(mu*4 + 3)*n + j] - wvd * invd[j] * acc[(mu*4 + 2)*n + j];
+                b = wvd * acc[(mu*4 + 1)*n + j];
+            }
+            for (int xi = 0; xi < R; xi++)
+                grad[mu*R + xi] += rvj[xi] * a + rdj[xi] * b;
+        }
+    }
+
+    // ---- gradient w.r.t. the linear coefficients ----
+    out_grad_accumulator[coeff_count + type_central] += se_weight;
+    for (int i = 0; i < alpha_scalar_moments; i++)
+    {
+        out_grad_accumulator[i + coeff_count + species_count] += se_weight * moment_vals[alpha_moment_mapping[i]];      //from site energy
+
+        if (wts)
+            out_grad_accumulator[i + coeff_count + species_count] += dloss_dsenders[alpha_moment_mapping[i]];           //from site forces
+    }
+
+    return true;
 }
 
 void MLMTPR::AccumulateCombinationGrad( const Neighborhood& nbh,
@@ -1151,6 +1459,9 @@ void MLMTPR::AccumulateCombinationGrad( const Neighborhood& nbh,
                                         const double se_weight,
                                         const Vector3* se_ders_weights) 
 {
+    if (fast_site_energy && AccumulateCombinationGradFlat(nbh, out_grad_accumulator, se_weight, se_ders_weights))
+        return;
+
     int C = species_count;                      //number of different species in current potential
     int K = radial_func_count;                      //number of radial functions in current potential
     int R = p_RadialBasis->size;  //number of Chebyshev polynomials constituting one radial function
@@ -1208,10 +1519,6 @@ void MLMTPR::AccumulateCombinationGrad( const Neighborhood& nbh,
         std::vector<double> auto_dist_powers_(max_alpha_index_basic);
         std::vector<Vector3> auto_coords_powers_(max_alpha_index_basic);
 
-        const bool plain = (M == 1 && !magmom_treating);     // non-magnetic case, see the neighbor loop
-        if (plain)
-            grad_tab_.resize((3 + K) * max_alpha_index_basic * R + K * max_alpha_index_basic + K);
-
         int type_central = type_from_atomic_number(nbh.my_type);
 
         if (type_central>=species_count)
@@ -1237,120 +1544,6 @@ void MLMTPR::AccumulateCombinationGrad( const Neighborhood& nbh,
 
             int type_outer = type_from_atomic_number(nbh.types[j]); 
 
-            if (plain)
-            {
-                // Non-magnetic case: the same operations in the same order as in the general loop below
-                // (bit-identical results), but everything that does not depend on the basic moment is
-                // tabulated once per neighbor and the loops over the radial basis run over contiguous arrays
-                const double d = nbh.dists[j];
-                const double* rv = &p_RadialBasis->vals[0];
-                const double* rd = &p_RadialBasis->ders[0];
-                const int MP = max_alpha_index_basic;
-                double* T1 = &grad_tab_[0];             // [k*R + xi] rad_der * powk
-                double* T2 = T1 + MP*R;                 // [k*R + xi] rad_val * k * powk
-                double* T3 = T2 + MP*R;                 // [k*R + xi] rad_val * powk
-                double* U = T3 + MP*R;                  // [(mu*MP + k)*R + xi] coeff * rad_val * powk
-                double* valmk = U + K*MP*R;             // [mu*MP + k] sum over xi of U
-                double* dermu = valmk + K*MP;           // [mu] sum over xi of coeff * rad_der
-                const double* cf = &regression_coeffs[(type_central*C + type_outer)*K*R];
-
-                for (int k = 0; k < MP; k++) {
-                    const double powk = 1.0 / auto_dist_powers_[k];
-                    for (int xi = 0; xi < R; xi++) {
-                        T1[k*R + xi] = rd[xi] * powk;
-                        T2[k*R + xi] = rv[xi] * k * powk;
-                        T3[k*R + xi] = rv[xi] * powk;
-                    }
-                }
-                for (int mu = 0; mu < K; mu++) {
-                    double der = 0;
-                    for (int xi = 0; xi < R; xi++)
-                        der += cf[mu*R + xi] * rd[xi];
-                    dermu[mu] = der;
-                    for (int k = 0; k < MP; k++) {
-                        const double powk = 1.0 / auto_dist_powers_[k];
-                        double val = 0;
-                        for (int xi = 0; xi < R; xi++) {
-                            const double u = cf[mu*R + xi] * rv[xi] * powk;
-                            U[(mu*MP + k)*R + xi] = u;
-                            val += u;
-                        }
-                        valmk[mu*MP + k] = val;
-                    }
-                }
-
-                const double vxd = NeighbVect_j[0] / d;
-                const double vyd = NeighbVect_j[1] / d;
-                const double vzd = NeighbVect_j[2] / d;
-
-                for (int i = 0; i < alpha_index_basic_count; i++) {
-                    const int mu = alpha_index_basic[i][0];
-                    const int ax = alpha_index_basic[i][1];
-                    const int ay = alpha_index_basic[i][2];
-                    const int az = alpha_index_basic[i][3];
-                    const int k = ax + ay + az;
-
-                    const double pow0 = auto_coords_powers_[ax][0];
-                    const double pow1 = auto_coords_powers_[ay][1];
-                    const double pow2 = auto_coords_powers_[az][2];
-                    double mult0 = pow0*pow1*pow2;
-
-                    const double* __restrict__ u = U + (mu*MP + k)*R;
-                    const double* __restrict__ t1 = T1 + k*R;
-                    const double* __restrict__ t2 = T2 + k*R;
-                    const double* __restrict__ t3 = T3 + k*R;
-
-                    double mv = mom_val[i];
-                    for (int xi = 0; xi < R; xi++)
-                        mv += u[xi] * mult0;
-                    mom_val[i] = mv;
-
-                    double* __restrict__ mrj = &mom_rad_jacobian_(i, type_outer, mu*R);
-                    for (int xi = 0; xi < R; xi++)
-                        mrj[xi] += t3[xi] * mult0;
-
-                    if (se_ders_weights != nullptr)
-                    {
-                        double* __restrict__ dl = &dloss_dmom_rad_coord_jacobian_(i, type_outer, mu*R);
-                        const double w0 = se_ders_weights[j][0];
-                        const double w1 = se_ders_weights[j][1];
-                        const double w2 = se_ders_weights[j][2];
-                        const double cxa = (ax != 0) ? auto_coords_powers_[ax - 1][0] : 0.0;
-                        const double cya = (ay != 0) ? auto_coords_powers_[ay - 1][1] : 0.0;
-                        const double cza = (az != 0) ? auto_coords_powers_[az - 1][2] : 0.0;
-                        const double fx = ax, fy = ay, fz = az;
-                        // one loop per combination of zero powers, so that each has no branches inside and vectorizes
-                        switch ((ax != 0 ? 1 : 0) | (ay != 0 ? 2 : 0) | (az != 0 ? 4 : 0)) {
-#define MTPR_GRAD_XI_LOOP(HX, HY, HZ) \
-                            GradRadialLoop<HX, HY, HZ>(R, t1, t2, t3, dl, mult0, d, vxd, vyd, vzd, w0, w1, w2, \
-                                                       fx, fy, fz, cxa, cya, cza, pow0, pow1, pow2); break;
-                            case 0: MTPR_GRAD_XI_LOOP(false, false, false)
-                            case 1: MTPR_GRAD_XI_LOOP(true,  false, false)
-                            case 2: MTPR_GRAD_XI_LOOP(false, true,  false)
-                            case 3: MTPR_GRAD_XI_LOOP(true,  true,  false)
-                            case 4: MTPR_GRAD_XI_LOOP(false, false, true)
-                            case 5: MTPR_GRAD_XI_LOOP(true,  false, true)
-                            case 6: MTPR_GRAD_XI_LOOP(false, true,  true)
-                            case 7: MTPR_GRAD_XI_LOOP(true,  true,  true)
-#undef MTPR_GRAD_XI_LOOP
-                        }
-                    }
-
-                    const double val = valmk[mu*MP + k];
-                    const double powk = 1.0 / auto_dist_powers_[k];
-                    const double der = dermu[mu] * powk - k * val / d;
-                    mult0 *= der / d;
-
-                    mom_jacobian_(i, j, 0) += mult0 * NeighbVect_j[0];
-                    mom_jacobian_(i, j, 1) += mult0 * NeighbVect_j[1];
-                    mom_jacobian_(i, j, 2) += mult0 * NeighbVect_j[2];
-
-                    if (ax != 0) mom_jacobian_(i, j, 0) += val * ax * auto_coords_powers_[ax - 1][0] * pow1 * pow2;
-                    if (ay != 0) mom_jacobian_(i, j, 1) += val * ay * pow0 * auto_coords_powers_[ay - 1][1] * pow2;
-                    if (az != 0) mom_jacobian_(i, j, 2) += val * az * pow0 * pow1 * auto_coords_powers_[az - 1][2];
-                }
-            }
-            else
             for (int i = 0; i < alpha_index_basic_count; i++) {
 
                 double val = 0;
