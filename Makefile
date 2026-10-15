@@ -57,7 +57,7 @@ GPU_CU_OBJ  := $(OBJ_DIR)/gpu/mtpr_cuda.o
 OBJ_SERIAL += $(OBJ_DIR)/serial/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
 OBJ_MPI    += $(OBJ_DIR)/mpi/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
 
-$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/mtpr_flat_core.h | $$(dir $(OBJ_DIR)/gpu/mtpr_cuda.o)
+$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/mtpr_flat_core.h make/config.mk | $$(dir $(OBJ_DIR)/gpu/mtpr_cuda.o)
 	$(NVCC) $(NVCCFLAGS) -c $< -o $@
 endif
 
@@ -66,21 +66,23 @@ endif
 %/:
 	@mkdir -p $@
 
-$(OBJ_DIR)/mpi/%.cpp.o: %.cpp | $$(dir $(OBJ_DIR)/mpi/%)/
+# Objects depend on make/config.mk so that a reconfigure (--avx, --gpu, --enable-debug, ...)
+# recompiles them with the new flags.
+$(OBJ_DIR)/mpi/%.cpp.o: %.cpp make/config.mk | $$(dir $(OBJ_DIR)/mpi/%)/
 	$(CXX_MPI) $(CPPFLAGS) $(CPPFLAGS_MPI) $(CXXFLAGS) -c $< -o $@
-$(OBJ_DIR)/mpi/%.c.o: %.c | $$(dir $(OBJ_DIR)/mpi/%)/
+$(OBJ_DIR)/mpi/%.c.o: %.c make/config.mk | $$(dir $(OBJ_DIR)/mpi/%)/
 	$(CC_MPI) $(CPPFLAGS_MPI) $(CCFLAGS) -c $< -o $@
-$(OBJ_DIR)/mpi/%.f90.o: %.f90 | $$(dir $(OBJ_DIR)/mpi/%)/
+$(OBJ_DIR)/mpi/%.f90.o: %.f90 make/config.mk | $$(dir $(OBJ_DIR)/mpi/%)/
 	$(FC_MPI) $(FFLAGS) -c $< -o $@
-$(OBJ_DIR)/mpi/%.f.o: %.f | $$(dir $(OBJ_DIR)/mpi/%)/
+$(OBJ_DIR)/mpi/%.f.o: %.f make/config.mk | $$(dir $(OBJ_DIR)/mpi/%)/
 	$(FC_MPI) $(FFLAGS) -c $< -o $@
-$(OBJ_DIR)/serial/%.cpp.o: %.cpp | $$(dir $(OBJ_DIR)/serial/%)/
+$(OBJ_DIR)/serial/%.cpp.o: %.cpp make/config.mk | $$(dir $(OBJ_DIR)/serial/%)/
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(OBJ_DIR)/serial/%.c.o: %.c | $$(dir $(OBJ_DIR)/serial/%)/
+$(OBJ_DIR)/serial/%.c.o: %.c make/config.mk | $$(dir $(OBJ_DIR)/serial/%)/
 	$(CC) $(CPPFLAGS) $(CCFLAGS) -c $< -o $@
-$(OBJ_DIR)/serial/%.f90.o: %.f90 | $$(dir $(OBJ_DIR)/serial/%)/
+$(OBJ_DIR)/serial/%.f90.o: %.f90 make/config.mk | $$(dir $(OBJ_DIR)/serial/%)/
 	$(FC) $(FFLAGS) -c $< -o $@
-$(OBJ_DIR)/serial/%.f.o: %.f | $$(dir $(OBJ_DIR)/serial/%)/
+$(OBJ_DIR)/serial/%.f.o: %.f make/config.mk | $$(dir $(OBJ_DIR)/serial/%)/
 	$(FC) $(FFLAGS) -c $< -o $@
 
 # -----------------   BEGIN mlp   -----------------

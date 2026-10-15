@@ -638,7 +638,7 @@ What was tried (1 core, 4096-atom C/N diamond `CalcEFS`, prototypes in `bench/cp
 | adopted, `mtpr.cpp` compiled with `-mavx` | 394 ms |
 
 Dropping the Jacobian alone does not help; the gain is from vectorization. The build still
-uses plain `-O3` (SSE2); AVX is worth about 6 % more on E5-2695 v2 and is not enabled.
+uses plain `-O3` (SSE2) by default; AVX is opt-in with `./configure --avx` (§23).
 
 Checks: `parity_test` 0.0 on the seven cases of §18; `mlp test` 75/75 with an unchanged log;
 `parity_test_gpu` on the A100 passes with both kernels; the `%.17g` LAMMPS dump of forces
@@ -737,3 +737,40 @@ going from 48 to 24 ranks does, and the trajectories separate only after about 6
 iterations (round-off amplified by the optimizer and the linear solve at step 70). The
 47-rank run already differs by 0.3 % in the loss at iteration 50; not investigated, and
 not checked with the original code.
+
+## 23. Opt-in AVX build (2026-10-15)
+
+`./configure --avx` adds `-mavx` to `CXXFLAGS` (all C++ code; the embedded BLAS and the CUDA
+objects are unchanged) and warns if the configuring host has no AVX. The binaries then need
+AVX on every node that runs them. All objects now depend on `make/config.mk`, so any
+reconfigure (`--avx`, `--gpu`, `--enable-debug`, ...) recompiles them; before, objects
+built under the previous configuration were silently reused.
+
+No FMA is generated (`-mavx` alone, and E5-2695 v2 has none), so the results do not change:
+the `%a` dump of energies, forces and stresses from both the general loop and the fast path
+is byte-identical between a plain and an `--avx` serial build on the seven cases of §18
+plus `fitted16.mtp` + `diamond_512.cfg` and the Pd `curr.mtp` + `train150.cfg`;
+`parity_test` 0.0; `mlp test` 75/75; the fitted `.mtp` of the Pd training run below is
+byte-identical; LAMMPS thermo of the Au slab is identical at 1, 24 and 48 ranks.
+
+Timings on E5-2695 v2 (scripts in `bench/avx/`, `bench/cpu_vs_gpu/cpu_avx.sbatch`; LAMMPS
+binary `lmp_mpi_cpufast_avx` in interface-lammps-mlip-3):
+
+| case | plain | `--avx` | change |
+|---|---:|---:|---:|
+| 4096-atom C/N diamond `CalcEFS`, 1 core (3 rounds) | 414 ms | 379–382 ms | +9 % |
+| same system in LAMMPS, 1 rank, 20 steps (2 rounds) | 8.68 s | 8.15 s | +6 % |
+| Pd training, 150 cfgs, 5 iterations, 1 core | 127.5 s | 123.6 s | +3 % |
+| Au slab LAMMPS, 1 rank, steps/s (2 rounds) | 38.7–38.8 | 38.1–38.2 | −2 % |
+| Au slab, 24 ranks | 795–798 | 781–787 | −1 % |
+| Au slab, 48 ranks | 1310–1348 | 1345–1358 | +1–3 % (noise) |
+
+The gain depends on the neighbor count: about 157 neighbors per atom in the diamond, 35 in
+the Au slab. On the Au slab (1 rank, `perf stat`) the AVX build executes 13 % fewer
+instructions in the same number of cycles (IPC 2.44 → 2.12), with no AVX/SSE transition
+penalties (`OTHER_ASSISTS.AVX_TO_SSE` and `SSE_TO_AVX` both 0); `mtpr_flat_site` is 95 %
+of the time in both builds. Ivy Bridge executes 256-bit loads and divisions as two 128-bit
+halves, and with ~35 neighbors the vector loops are short, so the narrower instruction
+stream buys nothing there. Hence opt-in: worth it for dense systems or long cutoffs, not
+for the Au slab.
+
