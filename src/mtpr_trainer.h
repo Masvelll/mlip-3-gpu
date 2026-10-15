@@ -21,7 +21,9 @@ private:
     double lin_scalar;         // scalar of the quadratic optimization problem
     int lin_eqn_count;         // number of equation in the quadratic optimization problem
     std::vector<double> lin_matrix_mpi; // temporary container to add "lin_matrix" from different cores
-    std::vector<double> lin_vector_mpi; // temporary container to add "lin_vector" from different cores	
+    std::vector<double> lin_vector_mpi; // temporary container to add "lin_vector" from different cores
+    std::vector<double> slae_wgt_;      // work arrays of AddToSLAE: force weights and contiguous component rows
+    std::vector<double> slae_rows_;
 	
     MLMTPR* p_mlmtpr = nullptr;                         // Pointer to the instance of MTPR potential to be trained
     BFGS bfgs;                                          // Instance of BFGS object for optimization 

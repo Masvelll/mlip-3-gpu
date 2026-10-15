@@ -120,53 +120,102 @@ void MTPR_trainer::AddToSLAE(Configuration& cfg, double weight)
         for (int ind = 0; ind < cfg.nbhs.size(); ind++)
             avef += cfg.force(ind).NormSq() / cfg.nbhs.size();
 
+    // The weights are evaluated once per equation instead of once per matrix element, and
+    // the matrix is filled row by row over contiguous copies of the components. Every
+    // element still receives the same terms, computed by the same operations, in the same
+    // order (energy; forces by atom, then component; stresses by a, then b), so the SLAE
+    // is bit-identical to the element-by-element loops.
+    const double den = d + fn*avef;
+    const int N = cfg.nbhs.size();
+
     if (cfg.has_energy()) {
-        for (int i = 0; i < n; i++)
+        const double we = weight * wgt_energy(cfg);
+        const double* e = &p_mlmtpr->energy_cmpnts[0];
+
+        for (int i = 0; i < n; i++) {
+            double* row = &lin_matrix[i*n];
+            const double ci = we * e[i];
             for (int j = i; j < n; j++)
-                lin_matrix[i*n + j] += weight * wgt_energy(cfg) * p_mlmtpr->energy_cmpnts[i] * p_mlmtpr->energy_cmpnts[j] * d / (d + fn*avef);
+                row[j] += ci * e[j] * d / den;
+        }
 
         for (int i = 0; i < n; i++)
-            lin_vector[i] += weight * wgt_energy(cfg) * p_mlmtpr->energy_cmpnts[i] * cfg.energy*d / (d + fn*avef);
+            lin_vector[i] += we * e[i] * cfg.energy*d / den;
 
-        lin_scalar += weight * wgt_energy(cfg) * cfg.energy * cfg.energy *d / (d + fn*avef);
+        lin_scalar += we * cfg.energy * cfg.energy *d / den;
 
         lin_eqn_count += (weight > 0) ? 1 : ((weight < 0) ? -1 : 0);
     }
 
     if ((wgt_eqtn_forces > 0) && (cfg.has_forces())) {
-        for (int i = 0; i < n; i++)
-            for (int j = i; j < n; j++)
-                for (int ind = 0; ind < cfg.nbhs.size(); ind++)
-                    for (int a = 0; a < 3; a++)
-                        lin_matrix[i*n + j] += weight * wgt_forces(cfg, ind, a) * p_mlmtpr->forces_cmpnts(cfg.nbhs[ind].my_ind, i, a) * p_mlmtpr->forces_cmpnts(cfg.nbhs[ind].my_ind, j, a)*d / (d + fn*avef);
+        slae_wgt_.resize(3*N);
+        for (int ind = 0; ind < N; ind++)
+            for (int a = 0; a < 3; a++)
+                slae_wgt_[3*ind + a] = weight * wgt_forces(cfg, ind, a);
+
+        // blocks of atoms: their 3*B component rows stay in cache while each matrix row is updated
+        const int B = 8;
+        slae_rows_.resize(3*B*n);
+        for (int ind0 = 0; ind0 < N; ind0 += B) {
+            const int nr = 3 * std::min(B, N - ind0);
+            for (int r = 0; r < nr; r++) {
+                const int ind = ind0 + r/3;
+                const int a = r % 3;
+                for (int k = 0; k < n; k++)
+                    slae_rows_[r*n + k] = p_mlmtpr->forces_cmpnts(cfg.nbhs[ind].my_ind, k, a);
+            }
+            for (int i = 0; i < n; i++) {
+                double* row = &lin_matrix[i*n];
+                for (int r = 0; r < nr; r++) {
+                    const double* f = &slae_rows_[r*n];
+                    const double ci = slae_wgt_[3*ind0 + r] * f[i];
+                    for (int j = i; j < n; j++)
+                        row[j] += ci * f[j]*d / den;
+                }
+            }
+        }
 
         for (int ind = 0; ind < cfg.size(); ind++) {
             for (int i = 0; i < n; i++)
                 for (int a = 0; a < 3; a++)
-                    lin_vector[i] += weight * wgt_forces(cfg, ind, a) * p_mlmtpr->forces_cmpnts(cfg.nbhs[ind].my_ind, i, a) * cfg.force(cfg.nbhs[ind].my_ind, a)*d / (d + fn*avef);
+                    lin_vector[i] += slae_wgt_[3*ind + a] * p_mlmtpr->forces_cmpnts(cfg.nbhs[ind].my_ind, i, a) * cfg.force(cfg.nbhs[ind].my_ind, a)*d / den;
 
             for (int a = 0; a < 3; a++)
-                lin_scalar += weight * wgt_forces(cfg, ind, a) * cfg.force(ind, a) * cfg.force(ind, a) *d / (d + fn*avef);
+                lin_scalar += slae_wgt_[3*ind + a] * cfg.force(ind, a) * cfg.force(ind, a) *d / den;
 
             lin_eqn_count += 3 * ((weight > 0) ? 1 : ((weight < 0) ? -1 : 0));
         }
     }
 
     if ((wgt_eqtn_stress > 0) && (cfg.has_stresses())) {
-        for (int i = 0; i < n; i++)
-            for (int j = i; j < n; j++)
-                for (int a = 0; a < 3; a++)
-                    for (int b = 0; b < 3; b++)
-                        lin_matrix[i*n + j] += weight * wgt_stress(cfg, a, b) * p_mlmtpr->stress_cmpnts(i, a, b) * p_mlmtpr->stress_cmpnts(j, a, b);
+        double ws[9];
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++)
+                ws[3*a + b] = weight * wgt_stress(cfg, a, b);
+
+        slae_rows_.resize(9*n);
+        for (int ab = 0; ab < 9; ab++)
+            for (int k = 0; k < n; k++)
+                slae_rows_[ab*n + k] = p_mlmtpr->stress_cmpnts(k, ab/3, ab%3);
+
+        for (int i = 0; i < n; i++) {
+            double* row = &lin_matrix[i*n];
+            for (int ab = 0; ab < 9; ab++) {
+                const double* s = &slae_rows_[ab*n];
+                const double ci = ws[ab] * s[i];
+                for (int j = i; j < n; j++)
+                    row[j] += ci * s[j];
+            }
+        }
 
         for (int i = 0; i < n; i++)
             for (int a = 0; a < 3; a++)
                 for (int b = 0; b < 3; b++)
-                    lin_vector[i] += weight * wgt_stress(cfg, a, b) * p_mlmtpr->stress_cmpnts(i, a, b) * cfg.stresses[a][b];
+                    lin_vector[i] += ws[3*a + b] * p_mlmtpr->stress_cmpnts(i, a, b) * cfg.stresses[a][b];
 
         for (int a = 0; a < 3; a++)
             for (int b = 0; b < 3; b++)
-                lin_scalar += weight * wgt_stress(cfg, a, b) * cfg.stresses[a][b] * cfg.stresses[a][b];
+                lin_scalar += ws[3*a + b] * cfg.stresses[a][b] * cfg.stresses[a][b];
 
         lin_eqn_count += 6 * ((weight > 0) ? 1 : ((weight < 0) ? -1 : 0));
     }

@@ -774,3 +774,42 @@ halves, and with ~35 neighbors the vector loops are short, so the narrower instr
 stream buys nothing there. Hence opt-in: worth it for dense systems or long cutoffs, not
 for the Au slab.
 
+
+## 24. Training: least-squares step for the linear coefficients (2026-10-15)
+
+Case: the user's level-24 C/N potential (`~/diamond/mtp24CN/init_mymlp/init.mtp`: 2 species,
+581 basic moments, 36170 products in the moment chain, 864 scalar moments, so the SLAE has
+n = 866), 96 of the 476 configurations of `train_short.cfg` (~215 atoms, ~91 neighbors per
+atom), `bench/train_c24/`. Their own fits use `~/my_mlip-3` (upstream MLIP-3 plus their
+type-weighting options, Intel compiler + MKL) on 96–144 cores and took 10–22 h.
+
+48 ranks, before this change: one BFGS iteration 40 s with `my_mlip-3`, 5.35 s with this
+code (§22; same loss values). `LinOptimize` (`mtpr_trainer.cpp`) runs at BFGS steps 25, 70,
+100, 150, 250, 400, at the end, and six times per rescaling round (the user's fits had 1–6
+rounds, i.e. about 20–25 calls per fit); it took 27 s with `my_mlip-3` and 20 s here, about
+four BFGS iterations each. One-rank profile of a run dominated by it: `AddToSLAE` 27 %,
+`pow` 35 % (the force weight `wgt_forces`, which calls `pow`, was evaluated inside the
+n² × atoms × 3 loop), `CalcBasisFuncsDers` 30 %.
+
+Change (`AddToSLAE`): weights are evaluated once per equation; the matrix is filled row by
+row, over contiguous copies of the force components of blocks of 8 atoms, so the inner loop
+is stride-1. Each element still receives the same terms, computed by the same operations, in
+the same order, so the SLAE and the fitted potential are bit-identical.
+
+Checks (serial, fitted `.mtp` compared byte for byte with the unchanged build): Pd 22 cfgs,
+level-16 C/N 8 cfgs, `unlearned3.mtp` (pre-training, 85 rescaling trials), level-24 C/N
+2 cfgs (40 rescaling trials) — all identical; `mlp test` 75/75; the 48-rank level-24 run
+below gives a byte-identical `.mtp`.
+
+| | before | after |
+|---|---:|---:|
+| level-24 C/N, 2 cfgs, 1 iteration + 40 rescaling trials, 1 core | 847 s | 399 s |
+| one `LinOptimize`, 48 ranks, 96 cfgs | 20 s | 10 s |
+| 30 iterations + 14 `LinOptimize`, 48 ranks, 96 cfgs | 425 s | 293 s |
+
+Profile after: `CalcBasisFuncsDers` 66 %, `AddToSLAE` 21 % (now bound by the division in
+`x*d/(d + fn*avef)`, kept for bit-exactness; with the default `norm_by_forces = 0` it is
+`(x*0.1)/0.1`), `CalcEFSComponents` 5 %, `memset` 4 %. `CalcBasisFuncsDers` propagates the
+derivatives w.r.t. all 91 × 3 neighbor coordinates through the 36170 products: 11 MB per
+atom, streamed from L3/memory. In a full level-24 fit the least-squares steps are now about
+10 % of the time (about 17 % before); the rest is the BFGS gradient.
