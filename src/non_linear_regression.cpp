@@ -67,7 +67,7 @@ void NonLinearRegression::AddLossGrad(Configuration & orig)
     loss_grad_.resize(p_mlip->CoeffCount());
 
     Configuration cfg = orig;
-    p_mlip->CalcEFS(cfg);
+    p_mlip->CalcEFSForGrad(cfg);
 
     // the derivatives of loss_ wrt energy, forces and stresses
     double dLdE;

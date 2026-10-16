@@ -87,6 +87,10 @@ public:
     virtual void CalcE(Configuration& cfg);
     virtual void CalcEFS(Configuration &cfg);
 
+    //! Same as CalcEFS(). Called by the trainer right before AccumulateEFSCombinationGrad() on the
+    //! same configuration; a potential may keep per-site data for that call to reuse.
+    virtual void CalcEFSForGrad(Configuration& cfg) { CalcEFS(cfg); }
+
     //! Calculates EFS straight from a LAMMPS full neighbor list, without constructing a Configuration.
     //! The arguments are those of MLIP_CalcCfgForLammps (nall = number of local + ghost atoms) and the
     //! outputs are the same as CalcEFS() gives on the equivalent configuration: forces are added to f,
@@ -119,11 +123,11 @@ public:
 
 
     // Called by Trainer in case of nonlinear MLIP
-    void AccumulateEFSCombinationGrad(  Configuration &cfg,                                         // Calculates gradient w.r.t. coefficients of a linear combination of energy, forces and stresses via linear combination of gradients of site energies and site energy derivatives w.r.t. positions of neighboring atoms
-                                        double ene_weight,
-                                        const std::vector<Vector3>& frc_weights,
-                                        const Matrix3& str_weights,
-                                        Array1D& out_grads_accumulator);
+    virtual void AccumulateEFSCombinationGrad(  Configuration &cfg,                                        // Calculates gradient w.r.t. coefficients of a linear combination of energy, forces and stresses via linear combination of gradients of site energies and site energy derivatives w.r.t. positions of neighboring atoms
+                                                double ene_weight,
+                                                const std::vector<Vector3>& frc_weights,
+                                                const Matrix3& str_weights,
+                                                Array1D& out_grads_accumulator);
 };
 
 

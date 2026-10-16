@@ -910,7 +910,60 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     buff_se_ders_wrt_magmom_neigh_.assign(count, 0.0);
     buff_se_ders_wrt_magmom_central_ = 0;
 
+    if (grad_cache_fill_) {
+        const int s = nbh.my_ind;
+        if (s >= 0 && s < (int)grad_cache_count_.size()) {
+            double* c = &grad_cache_[(size_t)s * 2 * alpha_moments_count];
+            memcpy(c, S.moment_vals, alpha_moments_count * sizeof(double));
+            memcpy(c + alpha_moments_count, S.se_ders, alpha_moments_count * sizeof(double));
+            grad_cache_count_[s] = count;
+            grad_cache_d0_[s] = (count > 0) ? nbh.dists[0] : 0.0;
+        }
+    }
+
     return true;
+}
+
+void MLMTPR::CalcEFSForGrad(Configuration& cfg)
+{
+    if (cfg.nbh_cutoff != CutOff())
+        cfg.InitNbhs(CutOff());
+
+    const size_t sites = cfg.nbhs.size();
+    grad_cache_.resize(sites * 2 * alpha_moments_count);
+    grad_cache_count_.assign(sites, -1);
+    grad_cache_d0_.assign(sites, 0.0);
+    grad_cache_cfg_ = &cfg;
+
+    grad_cache_fill_ = true;
+    try {
+        CalcEFS(cfg);
+    } catch (...) {
+        grad_cache_fill_ = false;
+        grad_cache_cfg_ = nullptr;
+        throw;
+    }
+    grad_cache_fill_ = false;
+}
+
+void MLMTPR::AccumulateEFSCombinationGrad(Configuration& cfg,
+                                          double ene_weight,
+                                          const std::vector<Vector3>& frc_weights,
+                                          const Matrix3& str_weights,
+                                          Array1D& out_grads_accumulator)
+{
+    // the cache serves this call only
+    grad_training_ = true;
+    grad_cache_use_ = (grad_cache_cfg_ == &cfg && grad_cache_count_.size() == cfg.nbhs.size());
+    try {
+        AnyLocalMLIP::AccumulateEFSCombinationGrad(cfg, ene_weight, frc_weights, str_weights, out_grads_accumulator);
+    } catch (...) {
+        grad_training_ = grad_cache_use_ = false;
+        grad_cache_cfg_ = nullptr;
+        throw;
+    }
+    grad_training_ = grad_cache_use_ = false;
+    grad_cache_cfg_ = nullptr;
 }
 
 void MLMTPR::CalcSiteEnergyDers(const Neighborhood& nbh)
@@ -1147,6 +1200,16 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
     const int amc = alpha_moments_count;
     const int coeff_count = C*C*R*K;
     const bool wts = (se_ders_weights != nullptr);
+    const bool training = grad_training_;                   // the caller needs neither the site energy nor its derivatives
+
+    // moments and their site energy derivatives kept by CalcEFSForGrad, bit-identical to what is computed below
+    const double* cached = nullptr;
+    if (grad_cache_use_) {
+        const int s = nbh.my_ind;
+        if (s >= 0 && s < (int)grad_cache_count_.size() && grad_cache_count_[s] == count &&
+            (count == 0 || grad_cache_d0_[s] == nbh.dists[0]))
+            cached = &grad_cache_[(size_t)s * 2 * amc];
+    }
 
     int max_pow = 0;
     for (int i = 0; i < alpha_index_basic_count; i++)
@@ -1219,13 +1282,16 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             rd[(size_t)j*R + xi] = p_RadialBasis->ders[xi] * scaling;
         }
 
-        double c0 = 1.0, c1 = 1.0, c2 = 1.0, ip = 1.0;
+        // 1 / dist^k and the radial parts are formed as in mtpr_flat_site, so the moments below are
+        // bit-identical to those of the forward pass (and of the general loop)
+        double c0 = 1.0, c1 = 1.0, c2 = 1.0, dk = 1.0;
         for (int k = 0; k < max_pow; k++) {
             cpow[(0*max_pow + k)*n + j] = c0;
             cpow[(1*max_pow + k)*n + j] = c1;
             cpow[(2*max_pow + k)*n + j] = c2;
-            ipk[k*n + j] = ip;
-            c0 *= v0; c1 *= v1; c2 *= v2; ip *= id;
+            if (k > 0) dk *= d;
+            ipk[k*n + j] = (k > 0) ? 1.0 / dk : 1.0;
+            c0 *= v0; c1 *= v1; c2 *= v2;
         }
 
         const int type_outer = flat_types_[j] = type_from_atomic_number(nbh.types[j]);
@@ -1238,9 +1304,9 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             }
             for (int k = 0; k < max_pow; k++) {
                 const double val = f * ipk[k*n + j];
-                const double der = g * ipk[k*n + j] - k * val * id;
+                const double der = g * ipk[k*n + j] - k * val / d;
                 rad[((mu*max_pow + k)*2 + 0)*n + j] = val;
-                rad[((mu*max_pow + k)*2 + 1)*n + j] = der * id;
+                rad[((mu*max_pow + k)*2 + 1)*n + j] = der / d;
             }
         }
 
@@ -1254,12 +1320,19 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         }
     }
 
-    // ---- pass 1: basic moments and the weighted sums of their derivatives w.r.t. the positions ----
+    // ---- pass 1: basic moments (unless cached) and the weighted sums of their derivatives w.r.t. the positions ----
+    double* const mvw = moment_vals.data();
+    double* const sedw = site_energy_ders_wrt_moments_.data();
+    const double* const mv = cached ? cached : mvw;             // moments
+    const double* const sed = cached ? cached + amc : sedw;     // their site energy derivatives
+
     for (int i = 0; i < amc; i++) {
-        moment_vals[i] = 0.0;
         dloss_dsenders[i] = 0.0;
         dloss_dmom[i] = 0.0;
     }
+    if (!cached)
+        for (int i = 0; i < amc; i++)
+            mvw[i] = 0.0;
     for (int i = 0; i < alpha_index_basic_count; i++) {
         const int mu = alpha_index_basic[i][0];
         const int ax = alpha_index_basic[i][1];
@@ -1272,10 +1345,12 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
         double* __restrict__ t = tA;
 
-        for (int j = 0; j < count; j++) t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
-        double m = 0.0;
-        for (int j = 0; j < count; j++) m += t[j];
-        moment_vals[i] = m;
+        if (!cached) {
+            for (int j = 0; j < count; j++) t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
+            double m = 0.0;
+            for (int j = 0; j < count; j++) m += t[j];
+            mvw[i] = m;
+        }
 
         if (wts) {
             for (int j = 0; j < count; j++) t[j] = p0[j] * p1[j] * p2[j] * dod[j] * wv[j];
@@ -1297,41 +1372,43 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         }
     }
 
-    // ---- the chain: moments, site energy, backpropagation (as in the general loop) ----
-    for (int i = 0; i < alpha_index_times_count; i++) {
-        double val0 = moment_vals[alpha_index_times[i][0]];
-        double val1 = moment_vals[alpha_index_times[i][1]];
-        double val2 = alpha_index_times[i][2];
-        moment_vals[alpha_index_times[i][3]] += val2 * val0 * val1;
-    }
+    // ---- the chain: moments, site energy, backpropagation (as in the general loop), unless cached ----
+    if (!cached) {
+        for (int i = 0; i < alpha_index_times_count; i++) {
+            double val0 = mvw[alpha_index_times[i][0]];
+            double val1 = mvw[alpha_index_times[i][1]];
+            double val2 = alpha_index_times[i][2];
+            mvw[alpha_index_times[i][3]] += val2 * val0 * val1;
+        }
 
-    buff_site_energy_ += linear_coeffs(type_central);
-    for (int i = 0; i < alpha_scalar_moments; i++)
-        buff_site_energy_ += linear_coeffs(species_count + i) * moment_vals[alpha_moment_mapping[i]];
+        if (!training) {
+            buff_site_energy_ += linear_coeffs(type_central);
+            for (int i = 0; i < alpha_scalar_moments; i++)
+                buff_site_energy_ += linear_coeffs(species_count + i) * mvw[alpha_moment_mapping[i]];
+        }
 
-    memset(&site_energy_ders_wrt_moments_[0], 0, amc * sizeof(double));
-    for (int i = 0; i < alpha_scalar_moments; i++)
-        site_energy_ders_wrt_moments_[alpha_moment_mapping[i]] = linear_coeffs(species_count + i);
+        memset(sedw, 0, amc * sizeof(double));
+        for (int i = 0; i < alpha_scalar_moments; i++)
+            sedw[alpha_moment_mapping[i]] = linear_coeffs(species_count + i);
 
-    for (int i = alpha_index_times_count - 1; i >= 0; i--) {
-        double val0 = moment_vals[alpha_index_times[i][0]];
-        double val1 = moment_vals[alpha_index_times[i][1]];
-        double val2 = alpha_index_times[i][2];
+        for (int i = alpha_index_times_count - 1; i >= 0; i--) {
+            double val0 = mvw[alpha_index_times[i][0]];
+            double val1 = mvw[alpha_index_times[i][1]];
+            double val2 = alpha_index_times[i][2];
 
-        site_energy_ders_wrt_moments_[alpha_index_times[i][1]] +=
-            site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2 * val0;
-        site_energy_ders_wrt_moments_[alpha_index_times[i][0]] +=
-            site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2 * val1;
+            sedw[alpha_index_times[i][1]] += sedw[alpha_index_times[i][3]] * val2 * val0;
+            sedw[alpha_index_times[i][0]] += sedw[alpha_index_times[i][3]] * val2 * val1;
+        }
     }
 
     for (int i = 0; i < alpha_index_basic_count; i++)
-        dloss_dmom[i] = se_weight * site_energy_ders_wrt_moments_[i];
+        dloss_dmom[i] = se_weight * sed[i];
 
     if (wts)
     {
         for (int i = 0; i < alpha_index_times_count; i++) {
-            double val0 = moment_vals[alpha_index_times[i][0]];
-            double val1 = moment_vals[alpha_index_times[i][1]];
+            double val0 = mv[alpha_index_times[i][0]];
+            double val1 = mv[alpha_index_times[i][1]];
             double val2 = alpha_index_times[i][2];
 
             dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][1]] * val2*val0;
@@ -1342,15 +1419,15 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             double val2 = alpha_index_times[i][2];
 
             dloss_dmom[alpha_index_times[i][1]] += dloss_dsenders[alpha_index_times[i][0]] *
-                site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2;
+                sed[alpha_index_times[i][3]] * val2;
 
             dloss_dmom[alpha_index_times[i][0]] += dloss_dsenders[alpha_index_times[i][1]] *
-                site_energy_ders_wrt_moments_[alpha_index_times[i][3]] * val2;
+                sed[alpha_index_times[i][3]] * val2;
         }
 
         for (int i = alpha_index_times_count - 1; i >= 0; i--) {
-            double val0 = moment_vals[alpha_index_times[i][0]];
-            double val1 = moment_vals[alpha_index_times[i][1]];
+            double val0 = mv[alpha_index_times[i][0]];
+            double val1 = mv[alpha_index_times[i][1]];
             double val2 = alpha_index_times[i][2];
 
             dloss_dmom[alpha_index_times[i][0]] += dloss_dmom[alpha_index_times[i][3]] * val2*val1;
@@ -1358,7 +1435,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         }
     }
 
-    // ---- pass 2: site energy derivatives, and the basic moments contracted per neighbor and mu ----
+    // ---- pass 2: site energy derivatives (not needed in training), and the basic moments contracted per neighbor and mu ----
     // With e = P / dist^k (P = product of the coordinate powers) of a basic moment and a neighbor:
     //   acc0 = sum_i dloss_dmom_i * e,   acc1 = sum_i sed_i * e,   acc2 = sum_i sed_i * k_i * e,
     //   acc3 = sum_i sed_i * (weight, grad P) / dist^k           (sed = site_energy_ders_wrt_moments_)
@@ -1368,7 +1445,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         const int ay = alpha_index_basic[i][2];
         const int az = alpha_index_basic[i][3];
         const int k = ax + ay + az;
-        const double sd = site_energy_ders_wrt_moments_[i];
+        const double sd = sed[i];
         const double dm = dloss_dmom[i];
         const double sdk = sd * k;
         const double* __restrict__ val = rad + ((mu*max_pow + k)*2)*n;
@@ -1403,12 +1480,13 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         } else
             for (int j = 0; j < count; j++) dPz[j] = 0.0;
 
-        for (int j = 0; j < count; j++) {
-            const double m0 = P[j] * dod[j];
-            gx[j] += sd * (m0 * vx[j] + val[j] * dPx[j]);
-            gy[j] += sd * (m0 * vy[j] + val[j] * dPy[j]);
-            gz[j] += sd * (m0 * vz[j] + val[j] * dPz[j]);
-        }
+        if (!training)
+            for (int j = 0; j < count; j++) {
+                const double m0 = P[j] * dod[j];
+                gx[j] += sd * (m0 * vx[j] + val[j] * dPx[j]);
+                gy[j] += sd * (m0 * vy[j] + val[j] * dPy[j]);
+                gz[j] += sd * (m0 * vz[j] + val[j] * dPz[j]);
+            }
 
         for (int j = 0; j < count; j++) a0[j] += dm * (ip[j] * P[j]);
         if (wts)
@@ -1420,8 +1498,9 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             }
     }
 
-    for (int j = 0; j < count; j++)
-        buff_site_energy_ders_[j] = Vector3(gx[j], gy[j], gz[j]);
+    if (!training)
+        for (int j = 0; j < count; j++)
+            buff_site_energy_ders_[j] = Vector3(gx[j], gy[j], gz[j]);
 
     // ---- pass 3: gradient w.r.t. the radial coefficients ----
     for (int j = 0; j < count; j++) {
@@ -1445,7 +1524,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
     out_grad_accumulator[coeff_count + type_central] += se_weight;
     for (int i = 0; i < alpha_scalar_moments; i++)
     {
-        out_grad_accumulator[i + coeff_count + species_count] += se_weight * moment_vals[alpha_moment_mapping[i]];      //from site energy
+        out_grad_accumulator[i + coeff_count + species_count] += se_weight * mv[alpha_moment_mapping[i]];      //from site energy
 
         if (wts)
             out_grad_accumulator[i + coeff_count + species_count] += dloss_dsenders[alpha_moment_mapping[i]];           //from site forces

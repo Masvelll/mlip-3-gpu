@@ -43,6 +43,14 @@ protected:
                                        const Vector3* se_ders_weights);
     bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
 
+    std::vector<double> grad_cache_;                                        //Per site: moments and their site energy derivatives, kept by CalcEFSForGrad for the next AccumulateEFSCombinationGrad
+    std::vector<int> grad_cache_count_;                                     //Per site: neighbor count of the cached site, -1 if not cached
+    std::vector<double> grad_cache_d0_;                                     //Per site: its first neighbor distance (with the count, checks that the neighborhood is the same)
+    const Configuration* grad_cache_cfg_ = nullptr;                         //Configuration the cache belongs to
+    bool grad_cache_fill_ = false;                                          //CalcSiteEnergyDersFlat stores into the cache
+    bool grad_cache_use_ = false;                                           //AccumulateCombinationGradFlat may read the cache
+    bool grad_training_ = false;                                            //Called from AccumulateEFSCombinationGrad: buff_site_energy_ and buff_site_energy_ders_ are not needed
+
     Array2D moment_jacobian_wrt_magmom_neigh; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of neighboring atoms  
     Array1D moment_jacobian_wrt_magmom_central; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of central atom
 
@@ -71,6 +79,12 @@ public:
         AnyLocalMLIP::CalcEFS(cfg);
         cfg.features["EFS_by"] = "MultiMTP" + to_string(alpha_count);
     }
+    void CalcEFSForGrad(Configuration& cfg) override;                       //CalcEFS keeping the moments of each site for the next AccumulateEFSCombinationGrad
+    void AccumulateEFSCombinationGrad(Configuration& cfg,                   //Skips the site energies and their derivatives, and reuses the moments kept by CalcEFSForGrad
+                                      double ene_weight,
+                                      const std::vector<Vector3>& frc_weights,
+                                      const Matrix3& str_weights,
+                                      Array1D& out_grads_accumulator) override;
 
     bool CalcEFSLammps(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,     //EFS straight from a LAMMPS neighbor list (see AnyLocalMLIP)
                        double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en) override

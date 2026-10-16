@@ -813,3 +813,93 @@ Profile after: `CalcBasisFuncsDers` 66 %, `AddToSLAE` 21 % (now bound by the div
 derivatives w.r.t. all 91 × 3 neighbor coordinates through the 36170 products: 11 MB per
 atom, streamed from L3/memory. In a full level-24 fit the least-squares steps are now about
 10 % of the time (about 17 % before); the rest is the BFGS gradient.
+
+Not done (left for later): neighbor-tiled `CalcBasisFuncsDers` (bit-exact, maybe 1.5–2× on
+that part, about 3 % of a full fit); dropping the `(x*0.1)/0.1` division in `AddToSLAE`
+(about 20 % of `LinOptimize`, but 1 ulp per term, so not bit-exact).
+
+## 25. Training: profile of the BFGS gradient at level 24 (2026-10-15)
+
+Driver `bench/grad24/grad_bench.cpp` times `NonLinearRegression::CalcObjectiveFunctionGrad`
+(one loss + gradient evaluation, what each BFGS function evaluation does per rank); built with
+`-g`, profiled with `perf`, samples mapped to source lines with the devtoolset-11 `addr2line`
+(the system one cannot read gcc-9 debug info). Level-24 C/N potential, 4 configurations,
+863 atoms, 90 neighbors per atom, 1 core:
+
+| | ms per atom |
+|---|---:|
+| one evaluation (loss + gradient), level 24 | 2.06 |
+| of which `CalcEFS` (`mtpr_flat_site`: energy, forces) | 0.57 |
+| one evaluation, level-16 C/N, same configurations | 0.34 |
+
+A BFGS iteration costs 4.3 evaluations (43 for 10 iterations, counted with a gdb breakpoint;
+the line search alternates and reduces steps), which with 2 configurations per rank gives the
+5.35 s per iteration seen at 48 ranks.
+
+Share of one evaluation:
+
+| part | share |
+|---|---:|
+| forward pass `mtpr_flat_site`: pass 2 (derivatives per neighbor) | 11 % |
+| forward pass: pass 1 (tables, basic moments) | 7 % |
+| forward pass: chain forward + backward | 10 % |
+| gradient pass 2: P and its derivatives | 6 % |
+| gradient pass 2: site-energy derivatives (gx, gy, gz) | 10 % |
+| gradient pass 2: contractions acc0..acc3 | 10 % |
+| gradient pass 1: basic moments | 4 % |
+| gradient pass 1: weighted position derivatives | 10 % |
+| gradient chain: forward + backward (energy) | 8 % |
+| gradient chain: the three force-term sweeps | 16 % |
+| tables, radial-coefficient pass, rest | ~8 % |
+
+About 60 % is per (basic moment × neighbor) vector work and about 35 % the indirect scalar
+sweeps over the 36170 products. The gradient routine recomputes what the forward pass already
+had: tables, basic moments, chain forward and backward (~13 %), and the site-energy
+derivatives (~10 %), which no training caller reads (`AccumulateEFSCombinationGrad` ignores
+`buff_site_energy_ders_`; only the default `CalcSiteEnergyDers`, overridden by `MLMTPR`, does).
+
+The chain of this potential is ordered (no operand is used before its last contribution;
+multiplicities 1 for 46 % of the products, up to 12), so the forward sweeps can be merged and
+forward-pass moments reused without changing any result.
+
+Options (not done): (1) skip the site-energy derivatives in the training path, ~10 %, exact;
+(2) reuse the moments and their energy derivatives from the forward pass (~80 KB per atom),
+~13 %, exact if both kernels compute them identically; (3) merge the chain forward sweep with
+the force-term forward sweep, a few %, exact; (4) fuse the per-neighbor loops of passes 1 and
+2 and use `--avx`, perhaps 10–15 %. Together perhaps 1.5× per evaluation. The number of
+evaluations per BFGS iteration is a property of the optimizer; changing it changes the fits.
+
+## 26. Training: gradient without the forward-pass recomputation (2026-10-15)
+
+Options 1 and 2 of §25:
+
+1. `MLMTPR::AccumulateEFSCombinationGrad` (now virtual in `AnyLocalMLIP`) sets a training flag
+   for its per-site calls; `AccumulateCombinationGradFlat` then skips the site energy and its
+   derivatives w.r.t. the positions (nobody reads them there).
+2. `AnyLocalMLIP::CalcEFSForGrad` (new virtual, default `CalcEFS`) is what
+   `NonLinearRegression::AddLossGrad` calls before the gradient. In `MLMTPR` it runs `CalcEFS`
+   while `CalcSiteEnergyDersFlat` copies each site's moments and their site-energy derivatives
+   into a cache (2 × 4991 doubles per atom at level 24, ~17 MB per 215-atom configuration). The
+   next `AccumulateEFSCombinationGrad` on the same configuration uses it instead of recomputing
+   the basic moments, the chain forward pass and the backpropagation; each site is checked by
+   neighbor count and first distance, and the cache is dropped after that call.
+
+For 2 to be exact, the gradient routine now forms 1/dist^k and the radial parts exactly as
+`mtpr_flat_site` (`1/(d·d·…)` and `/d`, previously `(1/d)·(1/d)·…` and `·(1/d)`): its moments are
+then bit-identical to those of the forward pass and of the general loop. This one change moves
+the gradient by round-off.
+
+Checks: the gradient via (a) the base-class routine, (b) with the training flag and (c) with
+flag and cache is bit-identical on 7 potential/configuration pairs (1079 configurations,
+`bench/slae2/test/grad_paths.cpp`); relative difference to the general loop
+(`grad_parity_test`) 4e-16 … 3e-14, as before; `mlp test` 75/75; MPI+CUDA build compiles.
+
+| one loss + gradient evaluation, 1 core | before | after |
+|---|---:|---:|
+| level-24 C/N, ms per atom | 2.06 | 1.61 |
+| level-16 C/N, ms per atom | 0.34 | 0.29 |
+| Pd (level-16 size, 1 species), ms per atom | 0.16 | 0.13 |
+
+Level-24 C/N, 96 configurations, 48 ranks, 30 iterations: BFGS iteration 4.64 → 3.68 s, whole
+run (with 14 `LinOptimize`) 293 → 267 s; the loss agrees in all 8 printed digits over the 30
+iterations, the fitted coefficients differ by up to 7e-4 relative.
