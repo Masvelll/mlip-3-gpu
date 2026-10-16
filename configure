@@ -44,10 +44,9 @@ Options:
   --gpu[=sm_XX[,sm_YY...]]     enable GPU (CUDA) MTP inference; arch defaults to sm_80 (A100);
                                a list builds a fat binary, e.g. --gpu=sm_35,sm_80 (K40 + A100,
                                needs CUDA <= 11.8 for sm_35)
-  --avx                        compile C++ with -mavx: same results, MTP evaluation up to
-                               ~9% faster on AVX CPUs (e.g. Xeon E5 v2) when atoms have many
-                               neighbors (none at ~35); the binaries then need AVX on every
-                               node that runs them
+  --avx                        compile C++ with -mavx: same results, about 5% faster MD and
+                               10-15% faster training on AVX CPUs (e.g. Xeon E5 v2); the
+                               binaries then need AVX on every node that runs them
   --blas=NAME                  BLAS library [autodetect]
 BLAS option names:
   mkl                          Intel MKL library

@@ -309,6 +309,17 @@ void MLMTPR::Load(const string& filename)
             ERROR("Error reading .mtp file \""+filename+"\"");
     }
 
+    // whether every moment is complete before it is used as a factor (generated bases are)
+    {
+        std::vector<int> last(alpha_moments_count, -1);
+        for (int i = 0; i < alpha_index_times_count; i++)
+            last[alpha_index_times[i][3]] = i;
+        chain_ordered_ = true;
+        for (int i = 0; i < alpha_index_times_count; i++)
+            if (last[alpha_index_times[i][0]] >= i || last[alpha_index_times[i][1]] >= i)
+                chain_ordered_ = false;
+    }
+
     ifs.ignore(1000, '\n');
 
     ifs >> tmpstr;
@@ -1184,6 +1195,70 @@ void MLMTPR::CalcSiteEnergyDers(const Neighborhood& nbh)
 // loop, so the results agree up to round-off, not bit for bit.
 // All per-neighbor quantities are stored as columns over the neighbors (as in mtpr_flat_core.h), so the
 // inner loops run over contiguous arrays.
+// Loops over the neighbors of AccumulateCombinationGradFlat for one basic moment, with the zero
+// coordinate powers (X, Y, Z: ax, ay, az != 0) resolved at compile time. Each computes the same
+// expressions, in the same order, as the separate loops they replace.
+
+// pass 1: the weighted position derivative of the basic moment, per neighbor
+template <bool X, bool Y, bool Z>
+static void GradPass1Loop(int count, double ax, double ay, double az,
+                          const double* __restrict__ val, const double* __restrict__ dod,
+                          const double* __restrict__ p0, const double* __restrict__ p1, const double* __restrict__ p2,
+                          const double* __restrict__ qx, const double* __restrict__ qy, const double* __restrict__ qz,
+                          const double* __restrict__ wv, const double* __restrict__ wx,
+                          const double* __restrict__ wy, const double* __restrict__ wz,
+                          double* __restrict__ t)
+{
+    for (int j = 0; j < count; j++) {
+        double s = p0[j] * p1[j] * p2[j] * dod[j] * wv[j];
+        if (X) s += val[j] * ax * qx[j] * p1[j] * p2[j] * wx[j];
+        if (Y) s += val[j] * ay * p0[j] * qy[j] * p2[j] * wy[j];
+        if (Z) s += val[j] * az * p0[j] * p1[j] * qz[j] * wz[j];
+        t[j] = s;
+    }
+}
+
+// pass 2 in training with force/stress weights: the contractions acc0..acc3
+template <bool X, bool Y, bool Z>
+static void GradPass2Loop(int count, double ax, double ay, double az, double dm, double sd, double sdk,
+                          const double* __restrict__ ip,
+                          const double* __restrict__ p0, const double* __restrict__ p1, const double* __restrict__ p2,
+                          const double* __restrict__ qx, const double* __restrict__ qy, const double* __restrict__ qz,
+                          const double* __restrict__ wx, const double* __restrict__ wy, const double* __restrict__ wz,
+                          double* __restrict__ a0, double* __restrict__ a1,
+                          double* __restrict__ a2, double* __restrict__ a3)
+{
+    for (int j = 0; j < count; j++) {
+        const double P = p0[j] * p1[j] * p2[j];
+        const double dPx = X ? ax * qx[j] * p1[j] * p2[j] : 0.0;
+        const double dPy = Y ? ay * p0[j] * qy[j] * p2[j] : 0.0;
+        const double dPz = Z ? az * p0[j] * p1[j] * qz[j] : 0.0;
+        a0[j] += dm * (ip[j] * P);
+        const double e = ip[j] * P;
+        a1[j] += sd * e;
+        a2[j] += sdk * e;
+        a3[j] += sd * ip[j] * (wx[j] * dPx + wy[j] * dPy + wz[j] * dPz);
+    }
+}
+
+typedef void (*GradPass1Fn)(int, double, double, double, const double*, const double*,
+                            const double*, const double*, const double*, const double*, const double*, const double*,
+                            const double*, const double*, const double*, const double*, double*);
+typedef void (*GradPass2Fn)(int, double, double, double, double, double, double, const double*,
+                            const double*, const double*, const double*, const double*, const double*, const double*,
+                            const double*, const double*, const double*, double*, double*, double*, double*);
+// indexed by 4*(ax != 0) + 2*(ay != 0) + (az != 0)
+static const GradPass1Fn grad_pass1_loops[8] = {
+    GradPass1Loop<false, false, false>, GradPass1Loop<false, false, true>,
+    GradPass1Loop<false, true,  false>, GradPass1Loop<false, true,  true>,
+    GradPass1Loop<true,  false, false>, GradPass1Loop<true,  false, true>,
+    GradPass1Loop<true,  true,  false>, GradPass1Loop<true,  true,  true> };
+static const GradPass2Fn grad_pass2_loops[8] = {
+    GradPass2Loop<false, false, false>, GradPass2Loop<false, false, true>,
+    GradPass2Loop<false, true,  false>, GradPass2Loop<false, true,  true>,
+    GradPass2Loop<true,  false, false>, GradPass2Loop<true,  false, true>,
+    GradPass2Loop<true,  true,  false>, GradPass2Loop<true,  true,  true> };
+
 bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
                                            std::vector<double>& out_grad_accumulator,
                                            const double se_weight,
@@ -1225,6 +1300,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
                         + 3 * (size_t)max_pow       // powers of the coordinates [(a*max_pow + k)*n + j]
                         + (size_t)max_pow           // 1 / dist^k [k*n + j]
                         + 2 * (size_t)K * max_pow   // radial part per (mu, k): value and derivative / dist
+                        + 2 * (size_t)K             // radial functions and their derivatives [(mu*2 + {0, 1})*n + j]
                         + 4 * (size_t)K             // per (mu): the contracted sums of pass 2
                         + 16;                       // vecs, weights, ders, 1/dist, (w, v), temporaries
     grad_scratch_.resize(n_cols * n + 2 * (size_t)amc);
@@ -1236,7 +1312,8 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
     double* const cpow = rd + (size_t)R * n;
     double* const ipk  = cpow + 3 * (size_t)max_pow * n;
     double* const rad  = ipk + (size_t)max_pow * n;
-    double* const acc  = rad + 2 * (size_t)K * max_pow * n;     // [(mu*4 + {0..3})*n + j]
+    double* const rsum = rad + 2 * (size_t)K * max_pow * n;
+    double* const acc  = rsum + 2 * (size_t)K * n;              // [(mu*4 + {0..3})*n + j]
     double* const vx = acc + 4 * (size_t)K * n;
     double* const vy = vx + n;
     double* const vz = vy + n;
@@ -1282,15 +1359,11 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             rd[(size_t)j*R + xi] = p_RadialBasis->ders[xi] * scaling;
         }
 
-        // 1 / dist^k and the radial parts are formed as in mtpr_flat_site, so the moments below are
-        // bit-identical to those of the forward pass (and of the general loop)
-        double c0 = 1.0, c1 = 1.0, c2 = 1.0, dk = 1.0;
+        double c0 = 1.0, c1 = 1.0, c2 = 1.0;
         for (int k = 0; k < max_pow; k++) {
             cpow[(0*max_pow + k)*n + j] = c0;
             cpow[(1*max_pow + k)*n + j] = c1;
             cpow[(2*max_pow + k)*n + j] = c2;
-            if (k > 0) dk *= d;
-            ipk[k*n + j] = (k > 0) ? 1.0 / dk : 1.0;
             c0 *= v0; c1 *= v1; c2 *= v2;
         }
 
@@ -1302,12 +1375,8 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
                 f += cf[mu*R + xi] * rv[(size_t)j*R + xi];
                 g += cf[mu*R + xi] * rd[(size_t)j*R + xi];
             }
-            for (int k = 0; k < max_pow; k++) {
-                const double val = f * ipk[k*n + j];
-                const double der = g * ipk[k*n + j] - k * val / d;
-                rad[((mu*max_pow + k)*2 + 0)*n + j] = val;
-                rad[((mu*max_pow + k)*2 + 1)*n + j] = der / d;
-            }
+            rsum[(mu*2 + 0)*n + j] = f;
+            rsum[(mu*2 + 1)*n + j] = g;
         }
 
         //Repulsive term. Creates an artificial force (and energy) contribution moving the atoms towards mindist, if they stay closer.
@@ -1317,6 +1386,32 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             buff_site_energy_ += multiplier*(exp(-10 * (d - 1)) - exp(-10 * (p_RadialBasis->min_val - 1)));
             const double fr = -10 * multiplier*(exp(-10 * (d - 1)) * id);
             gx[j] += fr * v0; gy[j] += fr * v1; gz[j] += fr * v2;
+        }
+    }
+
+    // 1 / dist^k and the radial part per (mu, k), a column over the neighbors at a time, exactly as in
+    // mtpr_flat_site: the moments below are bit-identical to those of the forward pass (and of the general loop)
+    {
+        const double* __restrict__ dist = nbh.dists.data();
+        double* __restrict__ dk = tA;
+        for (int j = 0; j < count; j++) dk[j] = 1.0;
+        for (int k = 0; k < max_pow; k++) {
+            double* __restrict__ ip = ipk + k*n;
+            if (k > 0) for (int j = 0; j < count; j++) dk[j] *= dist[j];
+            if (k > 0) for (int j = 0; j < count; j++) ip[j] = 1.0 / dk[j];
+            else       for (int j = 0; j < count; j++) ip[j] = 1.0;
+            for (int mu = 0; mu < K; mu++) {
+                const double* __restrict__ f = rsum + (mu*2 + 0)*n;
+                const double* __restrict__ g = rsum + (mu*2 + 1)*n;
+                double* __restrict__ val = rad + ((mu*max_pow + k)*2 + 0)*n;
+                double* __restrict__ dod = rad + ((mu*max_pow + k)*2 + 1)*n;
+                for (int j = 0; j < count; j++) {
+                    const double vl = f[j] * ip[j];
+                    const double der = g[j] * ip[j] - k * vl / dist[j];
+                    val[j] = vl;
+                    dod[j] = der / dist[j];
+                }
+            }
         }
     }
 
@@ -1343,9 +1438,9 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
         const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
         const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
-        double* __restrict__ t = tA;
 
         if (!cached) {
+            double* __restrict__ t = tP;
             for (int j = 0; j < count; j++) t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
             double m = 0.0;
             for (int j = 0; j < count; j++) m += t[j];
@@ -1353,22 +1448,28 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         }
 
         if (wts) {
-            for (int j = 0; j < count; j++) t[j] = p0[j] * p1[j] * p2[j] * dod[j] * wv[j];
-            if (ax != 0) {
-                const double* __restrict__ q = cpow + (0*max_pow + ax - 1)*n;
-                for (int j = 0; j < count; j++) t[j] += val[j] * ax * q[j] * p1[j] * p2[j] * wx[j];
-            }
-            if (ay != 0) {
-                const double* __restrict__ q = cpow + (1*max_pow + ay - 1)*n;
-                for (int j = 0; j < count; j++) t[j] += val[j] * ay * p0[j] * q[j] * p2[j] * wy[j];
-            }
-            if (az != 0) {
-                const double* __restrict__ q = cpow + (2*max_pow + az - 1)*n;
-                for (int j = 0; j < count; j++) t[j] += val[j] * az * p0[j] * p1[j] * q[j] * wz[j];
-            }
-            double s = 0.0;
-            for (int j = 0; j < count; j++) s += t[j];
-            dloss_dsenders[i] = s;
+            // the terms of four consecutive basic moments go to tA..tD and are summed together,
+            // each in neighbor order, so that the four sequential sums overlap
+            const int b = i % 4;
+            const double* qx = (ax != 0) ? cpow + (0*max_pow + ax - 1)*n : p0;
+            const double* qy = (ay != 0) ? cpow + (1*max_pow + ay - 1)*n : p0;
+            const double* qz = (az != 0) ? cpow + (2*max_pow + az - 1)*n : p0;
+            grad_pass1_loops[4*(ax != 0) + 2*(ay != 0) + (az != 0)](count, ax, ay, az, val, dod, p0, p1, p2,
+                                                                   qx, qy, qz, wv, wx, wy, wz, tA + b*n);
+            if (b == 3) {
+                double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+                for (int j = 0; j < count; j++) {
+                    s0 += tA[j]; s1 += tB[j]; s2 += tC[j]; s3 += tD[j];
+                }
+                dloss_dsenders[i - 3] = s0; dloss_dsenders[i - 2] = s1;
+                dloss_dsenders[i - 1] = s2; dloss_dsenders[i] = s3;
+            } else if (i == alpha_index_basic_count - 1)
+                for (int c = 0; c <= b; c++) {
+                    const double* __restrict__ t = tA + c*n;
+                    double s = 0.0;
+                    for (int j = 0; j < count; j++) s += t[j];
+                    dloss_dsenders[i - b + c] = s;
+                }
         }
     }
 
@@ -1406,23 +1507,42 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
 
     if (wts)
     {
-        for (int i = 0; i < alpha_index_times_count; i++) {
-            double val0 = mv[alpha_index_times[i][0]];
-            double val1 = mv[alpha_index_times[i][1]];
-            double val2 = alpha_index_times[i][2];
+        if (chain_ordered_)
+            // the factors are final when used, so the mixed term is formed in the forward pass;
+            // each array is accumulated in the same order as by the two passes below
+            for (int i = 0; i < alpha_index_times_count; i++) {
+                const int i0 = alpha_index_times[i][0];
+                const int i1 = alpha_index_times[i][1];
+                const int i3 = alpha_index_times[i][3];
+                double val0 = mv[i0];
+                double val1 = mv[i1];
+                double val2 = alpha_index_times[i][2];
 
-            dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][1]] * val2*val0;
-            dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][0]] * val2*val1;
-        }
+                dloss_dsenders[i3] += dloss_dsenders[i1] * val2*val0;
+                dloss_dsenders[i3] += dloss_dsenders[i0] * val2*val1;
 
-        for (int i = 0; i < alpha_index_times_count; i++) {
-            double val2 = alpha_index_times[i][2];
+                dloss_dmom[i1] += dloss_dsenders[i0] * sed[i3] * val2;
+                dloss_dmom[i0] += dloss_dsenders[i1] * sed[i3] * val2;
+            }
+        else {
+            for (int i = 0; i < alpha_index_times_count; i++) {
+                double val0 = mv[alpha_index_times[i][0]];
+                double val1 = mv[alpha_index_times[i][1]];
+                double val2 = alpha_index_times[i][2];
 
-            dloss_dmom[alpha_index_times[i][1]] += dloss_dsenders[alpha_index_times[i][0]] *
-                sed[alpha_index_times[i][3]] * val2;
+                dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][1]] * val2*val0;
+                dloss_dsenders[alpha_index_times[i][3]] += dloss_dsenders[alpha_index_times[i][0]] * val2*val1;
+            }
 
-            dloss_dmom[alpha_index_times[i][0]] += dloss_dsenders[alpha_index_times[i][1]] *
-                sed[alpha_index_times[i][3]] * val2;
+            for (int i = 0; i < alpha_index_times_count; i++) {
+                double val2 = alpha_index_times[i][2];
+
+                dloss_dmom[alpha_index_times[i][1]] += dloss_dsenders[alpha_index_times[i][0]] *
+                    sed[alpha_index_times[i][3]] * val2;
+
+                dloss_dmom[alpha_index_times[i][0]] += dloss_dsenders[alpha_index_times[i][1]] *
+                    sed[alpha_index_times[i][3]] * val2;
+            }
         }
 
         for (int i = alpha_index_times_count - 1; i >= 0; i--) {
@@ -1462,6 +1582,15 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         double* __restrict__ a1 = acc + (mu*4 + 1)*n;
         double* __restrict__ a2 = acc + (mu*4 + 2)*n;
         double* __restrict__ a3 = acc + (mu*4 + 3)*n;
+
+        if (training && wts) {
+            const double* qx = (ax != 0) ? cpow + (0*max_pow + ax - 1)*n : p0;
+            const double* qy = (ay != 0) ? cpow + (1*max_pow + ay - 1)*n : p0;
+            const double* qz = (az != 0) ? cpow + (2*max_pow + az - 1)*n : p0;
+            grad_pass2_loops[4*(ax != 0) + 2*(ay != 0) + (az != 0)](count, ax, ay, az, dm, sd, sdk, ip,
+                                                                   p0, p1, p2, qx, qy, qz, wx, wy, wz, a0, a1, a2, a3);
+            continue;
+        }
 
         for (int j = 0; j < count; j++) P[j] = p0[j] * p1[j] * p2[j];
         if (ax != 0) {

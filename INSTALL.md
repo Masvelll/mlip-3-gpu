@@ -58,10 +58,9 @@ version can be done by specifying the `--no-mpi` option to configure':
 ```
 
 The `--avx` option compiles the C++ code with AVX instructions (`-mavx`). The results
-are unchanged. On CPUs with AVX (e.g. Xeon E5 v2) the MTP evaluation becomes up to about
-9% faster when atoms have many neighbors (about 150, e.g. a dense system or a long
-cutoff), with no gain at about 35 neighbors. The executables and the library then run
-only on CPUs with AVX:
+are unchanged. On CPUs with AVX (e.g. Xeon E5 v2) MD with an MTP becomes about 5% faster
+and training about 10-15% faster. The executables and the library then run only on CPUs
+with AVX:
 ```bash
 ./configure --avx
 ```

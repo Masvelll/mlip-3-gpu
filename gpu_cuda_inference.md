@@ -774,6 +774,9 @@ halves, and with ~35 neighbors the vector loops are short, so the narrower instr
 stream buys nothing there. Hence opt-in: worth it for dense systems or long cutoffs, not
 for the Au slab.
 
+Update (§27): with the fused loops of §27, `--avx` gives +5 % on the Au slab too and 11–16 %
+in training.
+
 
 ## 24. Training: least-squares step for the linear coefficients (2026-10-15)
 
@@ -903,3 +906,59 @@ flag and cache is bit-identical on 7 potential/configuration pairs (1079 configu
 Level-24 C/N, 96 configurations, 48 ranks, 30 iterations: BFGS iteration 4.64 → 3.68 s, whole
 run (with 14 `LinOptimize`) 293 → 267 s; the loss agrees in all 8 printed digits over the 30
 iterations, the fitted coefficients differ by up to 7e-4 relative.
+
+## 27. Training and inference: merged sweep, fused loops, overlapped sums (2026-10-16)
+
+Options 3 and 4 of §25, plus two more changes found in a new profile. Every change keeps
+each value's operations and their order, so results are bit-identical to §26:
+
+- **Merged force-term sweep** (`AccumulateCombinationGradFlat`). With the cached moments the
+  chain forward pass is gone from training (so option 3 as stated no longer applied); instead
+  the forward sweep of `dloss_dsenders` and the mixed sweep are one pass. Exact when every
+  moment is complete before it is used as a factor; `Load` checks this (`chain_ordered_`) and
+  the two separate passes are kept otherwise.
+- **Fused per-neighbor loops**: gradient pass 1 (weighted position derivatives), gradient
+  pass 2 in training (contractions acc0..acc3) and pass 2 of `mtpr_flat_site` (site-energy
+  derivatives) are one loop per basic moment each, with the zero coordinate powers resolved at
+  compile time (8 template instances), instead of 3–5 loops through temporary columns.
+- **Column-wise tables in the gradient**: 1/dist^k and the radial parts are formed one column
+  over the neighbors at a time, as in `mtpr_flat_site`, so the divisions vectorize (the §26
+  per-neighbor version had raised the tables from 1.5 to 5 % of an evaluation).
+- **Overlapped in-order sums**: the basic moments (`mtpr_flat_site` pass 1) and the gradient's
+  weighted sums are summed over the neighbors in order, which bit-exactness requires and which
+  makes each sum a chain of dependent additions; four moments are now summed in the same loop,
+  each still in order, so the four chains overlap. `mtpr_flat_nbr_scratch` grows by 2 doubles
+  per neighbor (CPU and the GPU fallback kernel size their scratch with it).
+
+Checks: CPU parity (flat kernel vs general loop) 0.0 on 9 cases (incl. PdAg ×0.7/×0.5,
+level-24 C/N, the magnetic pair); gradients (training, non-training, energy-only paths) and
+fitted `.mtp` files (Pd, level-16 C/N, unlearned3, level-24 C/N) byte-identical to §26;
+`mlp test` 75/75; A100 GPU parity passes with the block and the `site` kernels; LAMMPS
+`%.17g` dumps of forces and per-atom energies and the thermo byte-identical to
+`lmp_mpi_cpufast` (C/N diamond and Au fcc, 1 and 4 ranks, direct and `Process()` paths);
+the 48-rank level-24 training run gives a byte-identical `.mtp`. Gradients of a `--avx`
+build are byte-identical to the plain build.
+
+One loss + gradient evaluation, 1 core, ms per atom (`bench/opt34/`):
+
+| | §26 | merged sweep, fused gradient loops, column tables | + forward kernel, overlapped sums | + `--avx` |
+|---|---:|---:|---:|---:|
+| level-24 C/N | 1.61 | 1.35 | 1.27 | 1.09 |
+| level-16 C/N | 0.29 | 0.23 | 0.21 | 0.17 |
+| Pd | 0.13 | 0.11 | 0.10 | 0.09 |
+
+Level-24 C/N, 96 configurations, 48 ranks, 30 iterations: BFGS iteration 3.68 → 2.93 s, run
+267 → 239 s (plain build).
+
+The forward kernel is also the LAMMPS kernel. Au slab, timesteps/s (`cpu_opt.sbatch`, binary
+`lmp_mpi_cpufast_opt` in interface-lammps-mlip-3, thermo identical):
+
+| cores | §20 (`lmp_mpi_cpufast`) | now |
+|---|---:|---:|
+| 1 | 39.0 | 44.9 (+15 %) |
+| 24 | 788–796 | 920 (+16 %) |
+| 48 | 1028–1107 | 1141–1192 (+8–11 %, noisy) |
+
+`--avx` on top (`cpu_optx.sbatch`, `lmp_mpi_cpufast_opt_avx`, thermo identical): 1 core
+44.8 → 47.1, 24 cores 914 → 961 timesteps/s (+5 %); 48 cores 1169–1258 vs 1225–1280 (noise).
+With the fused loops AVX now pays on the Au slab as well (§23 had −2 % to +3 % there).

@@ -50,6 +50,7 @@ protected:
     bool grad_cache_fill_ = false;                                          //CalcSiteEnergyDersFlat stores into the cache
     bool grad_cache_use_ = false;                                           //AccumulateCombinationGradFlat may read the cache
     bool grad_training_ = false;                                            //Called from AccumulateEFSCombinationGrad: buff_site_energy_ and buff_site_energy_ders_ are not needed
+    bool chain_ordered_ = false;                                            //Every moment is complete before alpha_index_times uses it as a factor (set by Load)
 
     Array2D moment_jacobian_wrt_magmom_neigh; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of neighboring atoms  
     Array1D moment_jacobian_wrt_magmom_central; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of central atom

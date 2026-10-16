@@ -62,7 +62,48 @@ struct MtprFlatScratch
 //! Number of doubles of MtprFlatScratch::nbr needed per neighbor.
 MLIP_HD inline int mtpr_flat_nbr_scratch(const MtprFlatPot& P)
 {
-    return 3 * P.max_aib_pow + 2 * P.K * P.max_aib_pow + 2 * P.K + 2;
+    return 3 * P.max_aib_pow + 2 * P.K * P.max_aib_pow + 2 * P.K + 4;
+}
+
+//! Contribution of each neighbor to basic moment i: t[j] = val * (x^ax y^ay z^az), over the
+//! column tables of mtpr_flat_site.
+MLIP_HD inline void mtpr_flat_moment_terms(const MtprFlatPot& P, int i, const double* rad,
+                                           const double* cpow, size_t n, int count, double* __restrict__ t)
+{
+    const int max_pow = P.max_aib_pow;
+    const int mu = P.aib[i*4 + 0];
+    const int ax = P.aib[i*4 + 1];
+    const int ay = P.aib[i*4 + 2];
+    const int az = P.aib[i*4 + 3];
+    const double* __restrict__ val = rad + ((mu*max_pow + ax + ay + az)*2)*n;
+    const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
+    const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
+    const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
+    for (int j = 0; j < count; j++)
+        t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
+}
+
+//! Pass 2 of mtpr_flat_site for one basic moment, with the zero coordinate powers (X, Y, Z:
+//! ax, ay, az != 0) resolved at compile time; the same expressions as separate loops.
+template <bool X, bool Y, bool Z>
+MLIP_HD inline void mtpr_flat_pass2_loop(int count, double sd, int ax, int ay, int az,
+                                         const double* __restrict__ val, const double* __restrict__ dod,
+                                         const double* __restrict__ p0, const double* __restrict__ p1,
+                                         const double* __restrict__ p2, const double* __restrict__ qx,
+                                         const double* __restrict__ qy, const double* __restrict__ qz,
+                                         const double* __restrict__ vx, const double* __restrict__ vy,
+                                         const double* __restrict__ vz,
+                                         double* __restrict__ gx, double* __restrict__ gy, double* __restrict__ gz)
+{
+    for (int j = 0; j < count; j++) {
+        const double m0 = p0[j] * p1[j] * p2[j] * dod[j];
+        if (X) gx[j] += sd * (m0 * vx[j] + val[j] * ax * qx[j] * p1[j] * p2[j]);
+        else   gx[j] += sd * (m0 * vx[j]);
+        if (Y) gy[j] += sd * (m0 * vy[j] + val[j] * ay * p0[j] * qy[j] * p2[j]);
+        else   gy[j] += sd * (m0 * vy[j]);
+        if (Z) gz[j] += sd * (m0 * vz[j] + val[j] * az * p0[j] * p1[j] * qz[j]);
+        else   gz[j] += sd * (m0 * vz[j]);
+    }
 }
 
 //! Reproduces RB_Chebyshev::CalcDers / RB_Chebyshev_repuls::CalcDers exactly
@@ -129,7 +170,7 @@ MLIP_HD inline void mtpr_flat_site(
     double* const cpow = S.nbr;                       // [(a*max_pow + k)*n + j] = v_a^k of neighbor j
     double* const rad  = cpow + 3 * max_pow * n;      // [((mu*max_pow + k)*2 + {0: val, 1: der/d})*n + j]
     double* const rsum = rad + 2 * K * max_pow * n;   // [(mu*2 + {0: val, 1: der})*n + j] radial functions
-    double* const tmp  = rsum + 2 * K * n;            // [2*n]
+    double* const tmp  = rsum + 2 * K * n;            // [4*n]
     for (int j = 0; j < count; j++) {
         const double d = dists[j];
         const double v0 = vx[j], v1 = vy[j], v2 = vz[j];
@@ -195,21 +236,28 @@ MLIP_HD inline void mtpr_flat_site(
         }
     }
 
-    for (int i = 0; i < aib_count; i++) {
-        const int mu = P.aib[i*4 + 0];
-        const int ax = P.aib[i*4 + 1];
-        const int ay = P.aib[i*4 + 2];
-        const int az = P.aib[i*4 + 3];
-        const double* __restrict__ val = rad + ((mu*max_pow + ax + ay + az)*2)*n;
-        const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
-        const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
-        const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
-        double* __restrict__ t = tmp;
-        for (int j = 0; j < count; j++)
-            t[j] = val[j] * (p0[j] * p1[j] * p2[j]);
-        double m = 0.0;                         // summed in neighbor order, as the reference does
-        for (int j = 0; j < count; j++) m += t[j];
-        S.moment_vals[i] = m;
+    // Basic moments, summed in neighbor order as the reference does. Four at a time, so that
+    // the four sequential sums overlap.
+    int ib = 0;
+    for (; ib + 4 <= aib_count; ib += 4) {
+        for (int b = 0; b < 4; b++)
+            mtpr_flat_moment_terms(P, ib + b, rad, cpow, n, count, tmp + b*n);
+        const double* __restrict__ t0 = tmp;
+        const double* __restrict__ t1 = tmp + n;
+        const double* __restrict__ t2 = tmp + 2*n;
+        const double* __restrict__ t3 = tmp + 3*n;
+        double m0 = 0.0, m1 = 0.0, m2 = 0.0, m3 = 0.0;
+        for (int j = 0; j < count; j++) {
+            m0 += t0[j]; m1 += t1[j]; m2 += t2[j]; m3 += t3[j];
+        }
+        S.moment_vals[ib] = m0; S.moment_vals[ib + 1] = m1;
+        S.moment_vals[ib + 2] = m2; S.moment_vals[ib + 3] = m3;
+    }
+    for (; ib < aib_count; ib++) {
+        mtpr_flat_moment_terms(P, ib, rad, cpow, n, count, tmp);
+        double m = 0.0;
+        for (int j = 0; j < count; j++) m += tmp[j];
+        S.moment_vals[ib] = m;
     }
 
     // ---- Non-elementary moments (times chain forward, mtpr.cpp:987-992) ----
@@ -253,34 +301,23 @@ MLIP_HD inline void mtpr_flat_site(
         const double* __restrict__ p0 = cpow + (0*max_pow + ax)*n;
         const double* __restrict__ p1 = cpow + (1*max_pow + ay)*n;
         const double* __restrict__ p2 = cpow + (2*max_pow + az)*n;
-        double* __restrict__ m0 = tmp;
-        double* __restrict__ gx = out_derx;
-        double* __restrict__ gy = out_dery;
-        double* __restrict__ gz = out_derz;
+        const double* qx = (ax != 0) ? cpow + (0*max_pow + ax - 1)*n : p0;
+        const double* qy = (ay != 0) ? cpow + (1*max_pow + ay - 1)*n : p0;
+        const double* qz = (az != 0) ? cpow + (2*max_pow + az - 1)*n : p0;
 
-        for (int j = 0; j < count; j++)
-            m0[j] = p0[j] * p1[j] * p2[j] * dod[j];
-
-        if (ax != 0) {
-            const double* __restrict__ q = cpow + (0*max_pow + ax - 1)*n;
-            for (int j = 0; j < count; j++)
-                gx[j] += sd * (m0[j] * vx[j] + val[j] * ax * q[j] * p1[j] * p2[j]);
-        } else
-            for (int j = 0; j < count; j++) gx[j] += sd * (m0[j] * vx[j]);
-
-        if (ay != 0) {
-            const double* __restrict__ q = cpow + (1*max_pow + ay - 1)*n;
-            for (int j = 0; j < count; j++)
-                gy[j] += sd * (m0[j] * vy[j] + val[j] * ay * p0[j] * q[j] * p2[j]);
-        } else
-            for (int j = 0; j < count; j++) gy[j] += sd * (m0[j] * vy[j]);
-
-        if (az != 0) {
-            const double* __restrict__ q = cpow + (2*max_pow + az - 1)*n;
-            for (int j = 0; j < count; j++)
-                gz[j] += sd * (m0[j] * vz[j] + val[j] * az * p0[j] * p1[j] * q[j]);
-        } else
-            for (int j = 0; j < count; j++) gz[j] += sd * (m0[j] * vz[j]);
+        switch (4*(ax != 0) + 2*(ay != 0) + (az != 0)) {
+#define MLIP_FLAT_PASS2(X, Y, Z) mtpr_flat_pass2_loop<X, Y, Z>(count, sd, ax, ay, az, val, dod, p0, p1, p2, \
+                                     qx, qy, qz, vx, vy, vz, out_derx, out_dery, out_derz); break
+            case 0: MLIP_FLAT_PASS2(false, false, false);
+            case 1: MLIP_FLAT_PASS2(false, false, true);
+            case 2: MLIP_FLAT_PASS2(false, true,  false);
+            case 3: MLIP_FLAT_PASS2(false, true,  true);
+            case 4: MLIP_FLAT_PASS2(true,  false, false);
+            case 5: MLIP_FLAT_PASS2(true,  false, true);
+            case 6: MLIP_FLAT_PASS2(true,  true,  false);
+            default: MLIP_FLAT_PASS2(true, true,  true);
+#undef MLIP_FLAT_PASS2
+        }
     }
 }
 
