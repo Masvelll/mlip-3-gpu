@@ -25,6 +25,7 @@
 #include "../mtpr.h"
 #include "../mtpr_flat_core.h"
 #include "../common/comm.h"
+#include <cstdint>
 #include <vector>
 
 struct MtprCudaTrain;
@@ -36,8 +37,9 @@ public:
     ~MtprCudaLoss();
 
     //! Collective over mpi.comm. Sets the GPU up (on the first call, and again if the training set
-    //! or the potential's structure changed) and uploads the current coefficients. Returns false
-    //! if this rank's configurations are not evaluated on a GPU.
+    //! or the potential's structure changed, including configurations changed in place: see
+    //! set_fingerprint) and uploads the current coefficients. Returns false if this rank's
+    //! configurations are not evaluated on a GPU.
     bool Prepare(MLMTPR& pot, std::vector<Configuration>& set);
 
     //! Collective over the group: computed energies, forces and stresses of this rank's configurations.
@@ -69,6 +71,7 @@ private:
     bool set_up_ = false;
     const Configuration* set_ptr_ = nullptr;
     size_t set_size_ = 0;
+    uint64_t set_fp_ = 0;               // set_fingerprint at the setup
     MtprFlatPot P_{};                   // the potential's flat view (host), refreshed per Prepare
     std::vector<int> aib_, ait_, amm_;
     MtprFlatPot Pset_{};                // structure at the last setup

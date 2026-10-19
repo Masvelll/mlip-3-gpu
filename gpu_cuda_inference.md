@@ -1288,6 +1288,21 @@ renormalized to 96 configurations, is 1.7 % higher; GPU and CPU at 5 ranks agree
 48 ranks, which is why 24 and 48 ranks agreed and 47 did not. Not changed here (it changes CPU fits); the
 fix would be to divide by the number of non-empty configurations.
 
+**Fixes after review (2026-10-19, after 733d3ac).** (1) `MtprCudaLoss` re-gathered the
+configurations only when the training-set vector's address or size changed, and the loss weights
+read the selection state (`fitting_items`) from copies made at that setup; configurations replaced
+or moved in place, or reselected, were then evaluated stale. Now every evaluation compares a
+fingerprint of each rank's set (sizes, lattices, cutoff, types, positions, neighbor counts; O(atoms))
+and re-syncs `fitting_items` from the originals. `bench/m2/stale_test` (level-16 C/N, `cn8.cfg`,
+`select_factor` 0.5, GPU vs CPU on the changed set): with 733d3ac the loss differed by 14 % after
+replacing one configuration and moving another's atoms, and by 4.4 % after flipping the selection
+state; now by 2e-15 and 3e-15. (2) The shared-memory check ignored the forward kernel's static
+256 bytes, and a failing kernel attribute aborted the run; the check now counts each kernel's static
+shared memory (`cudaFuncGetAttributes`) and such failures fall back to the CPU. Level 24 on the K40
+with `MLIP_GPU_TRAIN_SHMEM=79900` (new testing knob: assumed per-block limit) is rejected with
+"needs 80112 bytes" (79856 + 256); with 200000 the attribute fails and the GPU path is declined
+instead of aborting. The 30-iteration Pd and level-16 GPU fits are byte-identical to before.
+
 **Next (M3).** A full level-24 fit (476 configurations, ~450 iterations) on 1–2 A100s. Estimate, not
 measured: ~5 evaluations × 0.65 s per iteration ≈ 25 min of GPU time on one A100, half on two; the
 20–25 `LinOptimize` calls (~2400 E5 core-seconds each, extrapolated) need many cores in the same job,

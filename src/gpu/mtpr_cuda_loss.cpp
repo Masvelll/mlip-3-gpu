@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unistd.h>
 
@@ -33,6 +34,30 @@ static void gather_to_leader(const std::vector<T>& mine, std::vector<T>& all, co
                 const_cast<int*>(counts.data()), displs.data(), type, 0, comm);
 }
 #endif
+
+//! Fingerprint of what the GPU copy of this rank's configurations is built from: per configuration
+//! its size, lattice, neighborhood cutoff, atom types and positions, and the number of its
+//! neighborhoods and their neighbor counts (FNV-1a over 64-bit words, O(atoms)). Neighbor lists
+//! edited directly, without a change in any of these, are not detected.
+static uint64_t set_fingerprint(const std::vector<Configuration>& set)
+{
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ULL; };
+    auto mixd = [&mix](double d) { uint64_t u; std::memcpy(&u, &d, sizeof(u)); mix(u); };
+    for (const Configuration& c : set) {
+        mix((uint64_t)c.size());
+        mixd(c.nbh_cutoff);
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++) mixd(c.lattice[a][b]);
+        for (int i = 0; i < c.size(); i++) {
+            mix((uint64_t)(int64_t)c.type(i));
+            for (int a = 0; a < 3; a++) mixd(c.pos(i, a));
+        }
+        mix((uint64_t)c.nbhs.size());
+        for (const Neighborhood& nbh : c.nbhs) mix((uint64_t)nbh.count);
+    }
+    return h;
+}
 
 MtprCudaLoss::MtprCudaLoss()
 {
@@ -88,6 +113,7 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
     }
 
     int changed = !set_up_ || set.data() != set_ptr_ || set.size() != set_size_ ||
+                  set_fingerprint(set) != set_fp_ ||
                   P_.Rsize != Pset_.Rsize || P_.C != Pset_.C || P_.K != Pset_.K || P_.R != Pset_.R ||
                   P_.aib_count != Pset_.aib_count || P_.ait_count != Pset_.ait_count ||
                   P_.alpha_scalar_moments != Pset_.alpha_scalar_moments ||
@@ -98,8 +124,10 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
     MPI_Allreduce(&changed, &any, 1, MPI_INT, MPI_MAX, mpi.comm);
     changed = any;
 #endif
-    if (changed)
+    if (changed) {
         Setup(pot, set);
+        set_fp_ = set_fingerprint(set);     // after Setup, which may rebuild neighborhoods
+    }
     if (!active_)
         return false;
 
@@ -292,6 +320,11 @@ void MtprCudaLoss::Forward()
 #endif
     for (int i = 0; i < (int)computed_.size(); i++) {
         Configuration& cfg = computed_[i];
+        // the loss weights read the selection state of the configuration, which may change between
+        // trainings without the geometry changing
+        const Configuration& orig = set_ptr_[local_[i]];
+        if (cfg.fitting_items != orig.fitting_items)
+            cfg.fitting_items = orig.fitting_items;
         const double* x = xbuf_.data() + xoff_[i];
         cfg.energy = x[0];
         for (int a = 0; a < 3; a++)

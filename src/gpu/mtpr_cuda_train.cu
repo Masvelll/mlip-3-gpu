@@ -38,6 +38,7 @@
  *     MLIP_GPU_TRAIN_MS=0|1         moments in shared memory: 1 force, 0 never (default: if they fit)
  *     MLIP_GPU_TRAIN_WS=global      workspace in global memory (when shared memory is too small)
  *     MLIP_GPU_TRAIN_PIECE=<n>      basic moments per piece in the position-derivative passes (32)
+ *     MLIP_GPU_TRAIN_SHMEM=<bytes>  shared memory per block to assume instead of the device's limit
  */
 #include "mtpr_cuda_train.h"
 
@@ -1030,15 +1031,37 @@ static TrainKernel grad_kernel(int lb, bool wsg, bool msw)
     return k[lb][wsg ? 2 : (msw ? 1 : 0)];
 }
 
-//! Persistent grid size: resident blocks per SM x SMs (at most one block per site).
-static int persistent_grid(MtprCudaTrain* T, TrainKernel k, size_t shmem)
+//! Static shared memory of a kernel (bytes); false if it cannot be queried (no code for the device).
+static bool static_shmem(TrainKernel k, size_t* bytes)
 {
-    TRAIN_CHECK(cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shmem));
+    cudaFuncAttributes a;
+    if (cudaFuncGetAttributes(&a, k) != cudaSuccess) {
+        cudaGetLastError();
+        return false;
+    }
+    *bytes = a.sharedSizeBytes;
+    return true;
+}
+
+//! Persistent grid size: resident blocks per SM x SMs (at most one block per site). 0, with the
+//! reason in why, if the kernel cannot run with `shmem` bytes of dynamic shared memory.
+static int persistent_grid(MtprCudaTrain* T, TrainKernel k, size_t shmem, std::string& why)
+{
+    if (cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shmem) != cudaSuccess) {
+        why = "a kernel cannot get " + std::to_string(shmem) + " bytes of shared memory (" +
+              cudaGetErrorString(cudaGetLastError()) + ")";
+        return 0;
+    }
     if (cudaFuncSetAttribute(k, cudaFuncAttributePreferredSharedMemoryCarveout, 100) != cudaSuccess)
         cudaGetLastError();                 // only a hint; not supported everywhere
     int per_sm = 0;
-    TRAIN_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, k, T->tpb, shmem));
-    return std::max(1, std::min(T->nsites, std::max(per_sm, 1) * T->nsm));
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, k, T->tpb, shmem) != cudaSuccess || per_sm < 1) {
+        const cudaError_t e = cudaGetLastError();
+        why = "a kernel with " + std::to_string(shmem) + " bytes of shared memory cannot be resident (" +
+              (e != cudaSuccess ? cudaGetErrorString(e) : "no block fits on a multiprocessor") + ")";
+        return 0;
+    }
+    return std::max(1, std::min(T->nsites, per_sm * T->nsm));
 }
 
 bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, int why_len)
@@ -1068,29 +1091,46 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
     T->wsg = ews && std::strcmp(ews, "global") == 0;
     int f0_ms = 0, f0_g = 0;
     const size_t ws_ms = grad_ws(true, &f0_ms), ws_nm = grad_ws(false, &f0_g);
-    const size_t lim = (size_t)T->max_shmem;
+
+    // the kernels' static shared memory counts against the same per-block limit as the workspace
+    T->lb_f = lb_index(T->tpb, T->bps_f);
+    auto lb_grad = [&](bool msw) { return lb_index(T->tpb, T->bps_g > 0 ? T->bps_g : (msw ? 1 : 2)); };
+    size_t st_f = 0, st_ms = 0, st_nm = 0;
+    if (!static_shmem(fwd_kernel(T->lb_f, T->wsg), &st_f) ||
+        !static_shmem(grad_kernel(lb_grad(true), false, true), &st_ms) ||
+        !static_shmem(grad_kernel(lb_grad(false), T->wsg, false), &st_nm)) {
+        set_why(why, why_len, "cannot query the GPU training kernels (no code for this device?)");
+        return false;
+    }
+    size_t lim = (size_t)T->max_shmem;
+    if (const char* e = std::getenv("MLIP_GPU_TRAIN_SHMEM")) lim = (size_t)std::atol(e);
     if (T->wsg) {
         T->msw = false; T->ws_g = ws_nm; T->f0 = f0_g;
     } else {
-        if (8 * T->ws_f > lim || 8 * ws_nm > lim) {
-            set_why(why, why_len, "a site needs " + std::to_string(8 * std::max(T->ws_f, ws_nm)) +
+        const size_t need_f = 8 * T->ws_f + st_f, need_g = 8 * ws_nm + st_nm;
+        if (need_f > lim || need_g > lim) {
+            set_why(why, why_len, "a site needs " + std::to_string(std::max(need_f, need_g)) +
                     " bytes of shared memory, the device has " + std::to_string(lim) +
                     " (MLIP_GPU_TRAIN_WS=global runs it from global memory)");
             return false;
         }
-        T->msw = (8 * ws_ms <= lim);
+        T->msw = (8 * ws_ms + st_ms <= lim);
         if (ems) T->msw = T->msw && std::atoi(ems) != 0;
         T->ws_g = T->msw ? ws_ms : ws_nm;
         T->f0 = T->msw ? f0_ms : f0_g;
     }
+    T->lb_g = lb_grad(T->msw);
 
     const size_t shm_f = T->wsg ? 0 : 8 * T->ws_f, shm_g = T->wsg ? 0 : 8 * T->ws_g;
+    std::string gwhy;
     T->nsites = std::max(S.nsites, 1);      // for the grid sizes
-    T->lb_f = lb_index(T->tpb, T->bps_f);
-    T->lb_g = lb_index(T->tpb, T->bps_g > 0 ? T->bps_g : (T->msw ? 1 : 2));
-    T->grid_f = persistent_grid(T, fwd_kernel(T->lb_f, T->wsg), shm_f);
-    T->grid_g = persistent_grid(T, grad_kernel(T->lb_g, T->wsg, T->msw), shm_g);
+    T->grid_f = persistent_grid(T, fwd_kernel(T->lb_f, T->wsg), shm_f, gwhy);
+    T->grid_g = gwhy.empty() ? persistent_grid(T, grad_kernel(T->lb_g, T->wsg, T->msw), shm_g, gwhy) : 0;
     T->nsites = S.nsites;
+    if (!gwhy.empty()) {
+        set_why(why, why_len, gwhy);
+        return false;
+    }
     const int gmax = std::max(T->grid_f, T->grid_g);
 
     // device memory needed (bytes), dominated by the per-site moments

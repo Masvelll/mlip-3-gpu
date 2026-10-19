@@ -48,9 +48,9 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Phost, char* why, int why_le
 void           mtpr_train_free(MtprCudaTrain* T);
 
 //! Upload a training set and size the kernels for it. Returns false (reason in `why`) if the
-//! set does not fit in the free device memory or a site does not fit in the device's shared
-//! memory; the env variable MLIP_GPU_TRAIN_WS=global then runs with a global-memory workspace
-//! instead (slow; for testing).
+//! set does not fit in the free device memory, a site does not fit in the device's shared
+//! memory (the env variable MLIP_GPU_TRAIN_WS=global then runs with a global-memory workspace
+//! instead; slow, for testing), or the kernels cannot be configured for the device.
 bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, int why_len);
 
 //! Current coefficients (Phost.coeffs: radial block, then the linear block, as
