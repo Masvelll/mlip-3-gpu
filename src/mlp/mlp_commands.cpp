@@ -571,6 +571,7 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
 //        "    --skip_preinit=<bool>: skip the 75 iterations done when params are not given\n"
         "    --no_mindist_update=<bool>: if true prevent updating of mindist parameter with actual minimal interatomic distance in the training set. Default=false\n"
         "    --al_mode=<cfg or nbh>: Active learning mode: by configuration (cfg) or by neighborhoods (nbh). Applicable only for training from scratch. Default=cfg\n"
+        "    --gpu=<bool>: evaluate the loss and its gradient in the BFGS iterations on the GPU (builds configured with --gpu; non-magnetic MTP with the RBChebyshev[_repuls] radial basis). On each node one process per GPU does the GPU work for its share of the ranks; the least-squares steps stay on the CPU. Default=false\n"
         "    --log=<string>: where to write log. --log=none switches logging off. Default=stdout\n"
     ) {
         if (args.size() != 2) 

@@ -10,6 +10,10 @@
 #include <ctime>
 #include <sstream>
 #include "common/bfgs.h"
+#ifdef MLIP_CUDA
+#include "mtpr.h"
+#include "gpu/mtpr_cuda_loss.h"
+#endif
 
 
 using namespace std;
@@ -69,6 +73,17 @@ void NonLinearRegression::AddLossGrad(Configuration & orig)
     Configuration cfg = orig;
     p_mlip->CalcEFSForGrad(cfg);
 
+    const double dLdE = AddLossDers(orig, cfg);
+
+    // Now we compute gradients, this adds to loss_grad_
+    p_mlip->AccumulateEFSCombinationGrad(cfg, dLdE, dLdF, dLdS, loss_grad_);
+}
+
+// Adds to loss_ the loss of cfg (energy, forces and stresses computed by the MLIP) against orig and
+// returns its derivative w.r.t. the energy, the derivatives w.r.t. forces and stresses go to dLdF
+// and dLdS; then adds the penalty to loss_ and its gradient to loss_grad_.
+double NonLinearRegression::AddLossDers(Configuration& orig, Configuration& cfg)
+{
     // the derivatives of loss_ wrt energy, forces and stresses
     double dLdE;
     dLdF.resize(cfg.size());
@@ -119,8 +134,7 @@ void NonLinearRegression::AddLossGrad(Configuration & orig)
 
     p_mlip->AddPenaltyGrad(wgt_eqtn_constr, loss_, &loss_grad_);
 
-    // Now we compute gradients, this adds to loss_grad_
-    p_mlip->AccumulateEFSCombinationGrad(cfg, dLdE, dLdF, dLdS, loss_grad_);
+    return dLdE;
 }
 
 
@@ -133,6 +147,13 @@ double NonLinearRegression::ObjectiveFunction(vector<Configuration>& training_se
     return loss_;
 }
 
+NonLinearRegression::~NonLinearRegression()
+{
+#ifdef MLIP_CUDA
+    delete gpu_loss_;
+#endif
+}
+
 // Calculates objective function summed over train_set with their gradients
 void NonLinearRegression::CalcObjectiveFunctionGrad(vector<Configuration>& training_set)
 {
@@ -140,8 +161,47 @@ void NonLinearRegression::CalcObjectiveFunctionGrad(vector<Configuration>& train
     loss_grad_.resize(p_mlip->CoeffCount());
     FillWithZero(loss_grad_);
 
+    if (use_gpu && CalcObjectiveFunctionGradGpu(training_set))
+        return;
+
     for (Configuration& cfg : training_set) 
         AddLossGrad(cfg);
+}
+
+// The same on the GPU: the GPU computes energies, forces and stresses of all configurations and the
+// gradient of the loss; the loss and its derivatives w.r.t. them are formed here, as in AddLossGrad.
+// One process per GPU does the GPU work for its group of ranks on the node (MtprCudaLoss). Every rank
+// of an MPI run must call it at the same time. Returns false where it does not apply; the caller then
+// evaluates this rank's configurations on the CPU.
+bool NonLinearRegression::CalcObjectiveFunctionGradGpu(vector<Configuration>& training_set)
+{
+#ifdef MLIP_CUDA
+    MLMTPR* mtp = dynamic_cast<MLMTPR*>(p_mlip);
+    if (mtp == nullptr) {
+        if (!gpu_warned_)
+            Warning("GPU training supports MTP only; training on the CPU");
+        gpu_warned_ = true;
+        return false;
+    }
+    if (gpu_loss_ == nullptr)
+        gpu_loss_ = new MtprCudaLoss();
+    if (!gpu_loss_->Prepare(*mtp, training_set))
+        return false;
+
+    gpu_loss_->Forward();
+    for (int i = 0; i < gpu_loss_->LocalCount(); i++) {
+        Configuration& cfg = gpu_loss_->Computed(i);
+        const double dLdE = AddLossDers(training_set[gpu_loss_->LocalIndex(i)], cfg);
+        gpu_loss_->SetDers(i, dLdE, dLdF, dLdS);
+    }
+    gpu_loss_->Gradient(loss_grad_);
+    return true;
+#else
+    if (!gpu_warned_)
+        Warning("GPU training requested, but this build has no GPU support (./configure --gpu); training on the CPU");
+    gpu_warned_ = true;
+    return false;
+#endif
 }
 
 #ifdef MLIP_MPI

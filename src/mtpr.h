@@ -10,6 +10,8 @@
 #ifndef MLIP_MTPR_H
 #define MLIP_MTPR_H
 
+struct MtprFlatPot;
+
 class MLMTPR : virtual public AnyLocalMLIP
 {
 protected:
@@ -148,6 +150,12 @@ public:
     void AddPenaltyGrad(const double coeff, 
                         double& out_penalty_accumulator, 
                         Array1D* out_penalty_grad_accumulator = nullptr) override;     //!< add the penalty and its gradient to the loss function
+
+    //! The tables of the flat evaluators (mtpr_flat_core.h, the GPU code): fills P with pointers to
+    //! regression_coeffs and to aib, ait, amm (alpha_index_basic, alpha_index_times and
+    //! alpha_moment_mapping, flattened here). False if they do not apply: magnetic potential or a
+    //! radial basis other than RBChebyshev[_repuls].
+    bool GetFlatPot(MtprFlatPot& P, std::vector<int>& aib, std::vector<int>& ait, std::vector<int>& amm);
 
     int alpha_count;                            //!< Basis functions count 
     int alpha_scalar_moments;                   //!< = alpha_count-1 (MTP-basis except constant function)

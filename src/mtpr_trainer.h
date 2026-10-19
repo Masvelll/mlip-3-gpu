@@ -50,6 +50,7 @@ public:
         MakeSetting(init_random,        "init_random");
         MakeSetting(no_mindist_update,  "no_mindist_update");  
         MakeSetting(auto_minmax_magmom, "auto-minmax-magmom");
+        MakeSetting(use_gpu,            "gpu");
     };
     
     MTPR_trainer(MLMTPR* _p_mlmtpr,Settings settings):

@@ -1,17 +1,118 @@
-# GPU (CUDA) inference for MLIP-3 — implementation guide & handoff
+# MLIP-3 performance work (GPU inference, CPU inference, training) — implementation guide & handoff
 
 This document is both a **human build/usage guide** and a **handoff brief for a
-Claude Code session running on the GPU cluster**. It captures the agreed scope,
-the exact code locations involved, the phased plan, and the build/verification
-recipe so a fresh session can be productive immediately without re-deriving
-context.
+Claude Code session running on the GPU cluster**. It started as the plan for GPU (CUDA)
+inference (§1–§15) and became the record of all performance work on this fork: the CPU
+inference path (§16–§20, §23, §27) and training (§21–§27). §0 summarizes what changed and
+where things stand; the numbered sections are the dated design notes with the measurements.
+
+---
+
+## 0. Performance changes at a glance (as of 9ded1c9, GPU checks of §28, GPU training §29–§30)
+
+All CPU timings are on Xeon E5-2695 v2 (`mpi` partition, 24 cores per node); GPU timings on
+an A100 (`cnode69`) or K40s (`gpu` partition). Scripts and inputs are in `bench/` (git-ignored).
+
+### What changed
+
+| area | change | main code | effect on results | commit | § |
+|---|---|---|---|---|---|
+| GPU inference | CUDA MTP kernel (block per site, level-scheduled chain, pipelined transfers, forces scattered on the device), LAMMPS direct GPU path, one GPU per MPI rank, K40 + A100 fat build | `src/gpu/` | GPU vs CPU: FP64 round-off (~1e-13) | 8a79d78 | 9–15 |
+| packaging | LAMMPS interface bundled in `interface-lammps/`, built against `lib/` | `interface-lammps/` | — | 82d7625, 421f32f | `interface-lammps/README.md` |
+| CPU inference | flat evaluator for non-magnetic MTP: radial part tabulated per (mu, k) instead of per basic moment | `src/mtpr_flat_core.h`, `MLMTPR::CalcSiteEnergyDersFlat` | bit-identical | 81f7496 | 18 |
+| CPU inference | direct LAMMPS path: no `Configuration` rebuilt per step, per-atom energies from the same pass | `src/external/interface.cpp`, `AnyLocalMLIP::CalcEFSLammps` | bit-identical | f23f1cc | 19 |
+| CPU inference | two-pass kernel with tables stored as columns over the neighbors (vectorized), no stored moment Jacobian | `src/mtpr_flat_core.h` | bit-identical | b9a9c03 | 20 |
+| training | gradient w.r.t. coefficients: per-neighbor tables (§21), then regrouped so the inner work no longer scales with the radial basis size (§22) | `MLMTPR::AccumulateCombinationGradFlat` | §21 none; §22 round-off (~1e-14 relative) | 4cce528, 67e120d | 21, 22 |
+| build | opt-in `./configure --avx`; objects depend on `make/config.mk` | `configure`, `Makefile` | bit-identical | 84c4b2c | 23, 27 |
+| training | least-squares step (`LinOptimize`): weights evaluated once per equation instead of per matrix element, matrix filled row by row | `MTPR_trainer::AddToSLAE` | bit-identical | 5ee5d19 | 24 |
+| training | gradient reuses the moments of the forward pass (`CalcEFSForGrad` cache) and skips the site-energy derivatives nobody reads; radial tables formed as in the forward pass | `basic_mlip.h`, `non_linear_regression.cpp`, `mtpr.cpp` | round-off (the table change); the cache itself none | 3638b94 | 25, 26 |
+| training + inference | merged chain sweep, fused per-neighbor loops, column-wise gradient tables, four in-order sums at a time | `mtpr.cpp`, `src/mtpr_flat_core.h` | bit-identical | 9ded1c9 | 27 |
+| GPU training | CUDA loss + gradient w.r.t. all coefficients (forward kernel keeping the moments per site, gradient kernel, level-scheduled chain with grouped sums); `mlp train --gpu=true`, one GPU process per GPU serving its share of the node's ranks | `src/gpu/mtpr_cuda_train.{h,cu}`, `src/gpu/mtpr_cuda_loss.{h,cpp}`, `non_linear_regression.cpp` | GPU vs CPU: gradient round-off (≤ 2e-14 relative), fits after 30 iterations ~1e-9 in the loss; CPU path bit-identical | uncommitted | 29, 30 |
+
+"Bit-identical" / "none" means the change leaves every result that was checked unchanged
+to the last bit (energies, forces, stresses, gradients, fitted potentials: `parity_test`
+gives 0.0, LAMMPS `%.17g` dumps and fitted `.mtp` files compare equal). So CPU inference is
+still bit-identical to the original MLIP-3. Only the training gradient changed, at §22 and
+§26, by round-off: about 1e-14 relative per gradient, which the optimizer and the linear
+solves amplify over many iterations (fitted coefficients differed by up to 2.5 % after 100
+iterations on the Pd set, §22). A fit is reproducible for a fixed number of MPI ranks;
+changing the rank count moves it much more than any of these changes (§22). Magnetic
+potentials keep the general loops everywhere.
+
+### Where things stand
+
+MD, Au/Cu slab of §12 (802 atoms, level-16-size MTP, ~35 neighbors per atom), timesteps/s:
+
+| cores | MLIP-2 production | original MLIP-3 | now | now, `--avx` |
+|---|---:|---:|---:|---:|
+| 1 | 10.3 | 7.26 | 44.9 | 47.1 |
+| 24 (1 node) | 220 | 155 | 920 | 961 |
+| 48 (2 nodes) | 354–363 | 258 | 1141–1258 | 1225–1280 |
+
+At 48 cores each rank has 16–17 atoms and the step is about half communication, so repeat
+runs scatter by up to 10 %; the AVX difference there is within that scatter (§27). Thermo
+output matches the original MLIP-3 and MLIP-2 in all printed digits at 1 rank (§18), and the
+MLIP-3 versions match each other at 24 and 48 ranks too.
+
+Training, level-24 C/N potential (`~/diamond/mtp24CN`: 581 basic moments, 36170 products in
+the moment chain, 866 linear coefficients), 96 configurations of ~215 atoms, 48 ranks:
+
+| | user's `my_mlip-3` (original code, icc + MKL) | §22 | now |
+|---|---:|---:|---:|
+| one BFGS iteration (~4.3 loss + gradient evaluations) | 38.1 s | 5.09 s | 3.21 s |
+| one least-squares step | 27.0 s | 19.4 s | 10.1 s |
+
+Iteration times are means over BFGS iterations 0–7 (only 8 ran with `my_mlip-3`; over 0–24
+the §22 and current builds average 4.65 and 2.93 s, the numbers used in §26–§27); a
+least-squares step is the gap between two rescaling trials.
+
+One loss + gradient evaluation, 1 core: level-24 C/N 2.06 → 1.27 ms per atom (1.09 with
+`--avx`), level-16 C/N 0.34 → 0.21, Pd 0.16 → 0.10 (§25 baseline → §27). On the full Pd
+set (2578 configurations, 100 iterations, 48 cores) the original code took 784 s and §22
+136 s; the later changes were not rerun end to end on it. A full level-24 fit like the
+user's (476 configurations, ~450 iterations, 96 cores; 10–22 h with `my_mlip-3`) should now
+take about an hour (estimate from the 96-configuration runs).
+
+GPU vs CPU: the ratios of §12 were measured against MLIP-2 on the CPU, which the current CPU
+code beats by 3.1–4.4× on the Au slab. On that system one A100 (2964 timesteps/s) is now
+about 2.5× 48 cores, and 3 K40s (431) are slower than one node. Bulk systems were not
+remeasured against the current CPU code.
+
+### Switches and tests
+
+- `MLMTPR::fast_site_energy = false` forces the general loops everywhere (the parity tests
+  use it as the reference); `MLIP_LAMMPS_DIRECT=0` makes LAMMPS go through
+  `Wrapper::Process()` instead of the direct path; `./configure --avx` and `--gpu=sm_XX`
+  select the builds; `pair_style mlip ... gpu=true` selects the GPU at run time, and the
+  `MLIP_GPU_*` variables tune it (§10).
+- `src/tools/parity_test.cpp`: CPU inference vs the general loop (expect 0.0).
+  `src/tools/grad_parity_test.cpp`: training gradient vs the general loop (~1e-14).
+  `src/gpu/parity_test_gpu.cpp`: GPU vs CPU. `mlp test`: 75 unit tests, including MTP fitting
+  and loss-gradient tests.
+
+### Open
+
+- Training: the sweeps over the moment chain are about a third of an evaluation and have
+  little exact headroom left (§27); `CalcBasisFuncsDers` and a division in `AddToSLAE`
+  (§24); a BFGS iteration costs 4.3 evaluations, which only an optimizer change (changing
+  the fits) would reduce (§25).
+- GPU training (§29–§30, milestones M1–M2 of `gpu_training_handoff.md`): `mlp train --gpu=true`.
+  A level-24 loss + gradient evaluation takes 6.4–6.7 µs per atom on the A100 (upper bound, shared
+  GPU), ~200× one E5 core; a BFGS iteration on 96 configurations 0.83 s with 1 A100 + 4 ranks vs
+  2.91 s on 48 cores; fits agree with the CPU to ~1e-9 in the loss after 30 iterations. Next: M3, a
+  full fit, where `LinOptimize` (CPU) needs enough cores in the GPU job. The loss is normalized by
+  the rank-padded configuration count, so fits depend on the rank count (§30, pre-existing).
+- GPU at level 24 (§28): the A100 runs the level-24 forward pass of MD ~55× an E5 core; the K40
+  cannot (shared memory) and is slower than one core. The training forward kernel of §29 computes
+  the same forces ~3.7× faster than that inference kernel (different measurements); not tried for
+  MD. Not rerun: 2× A100 MPI; the GPU vs CPU comparison of §12 for bulk systems.
 
 ---
 
 ## 1. Scope (agreed)
 
 - **Inference only.** No training on GPU. The target is fast energy/force/stress
-  evaluation for MD via LAMMPS.
+  evaluation for MD via LAMMPS. (Training was later sped up on the CPU, §21–§27.)
 - **Plain MTP only** (non-magnetic `MLMTPR`). The magnetic-moment basis
   (`cfg_magnetic_basis_*`, the `M×M` loop) is out of scope; with magnetics off
   `M = 1` and that loop collapses.
@@ -25,7 +126,8 @@ context.
 - **LAMMPS interface unchanged.** Reuse the interface at
   `../interface-lammps-mlip-2/` (the `MLIP_init / MLIP_calc_nbh / MLIP_calc_cfg /
   MLIP_finalize` extern-C functions). The GPU work lives *below* `CalcEFS`;
-  LAMMPS never sees it.
+  LAMMPS never sees it. (In the end the MLIP-3 interface was used and is now bundled in
+  `interface-lammps/`; the GPU and CPU direct paths add `CalcLammps` / `CalcEFSLammps`, §10, §19.)
 
 ---
 
@@ -962,3 +1064,232 @@ The forward kernel is also the LAMMPS kernel. Au slab, timesteps/s (`cpu_opt.sba
 `--avx` on top (`cpu_optx.sbatch`, `lmp_mpi_cpufast_opt_avx`, thermo identical): 1 core
 44.8 → 47.1, 24 cores 914 → 961 timesteps/s (+5 %); 48 cores 1169–1258 vs 1225–1280 (noise).
 With the fused loops AVX now pays on the Au slab as well (§23 had −2 % to +3 % there).
+
+## 28. GPU inference at level 24; K40 parity after the CPU changes (2026-10-19)
+
+`src/gpu/bench_gpu.cpp` against the serial CUDA build of 9ded1c9 (`bench/opt34/cuda2s`,
+sm_35 + sm_80), script `bench/opt34/gpu_l24.sh`; GPU `CalcEFS` (flatten + kernel + scatter) vs one
+CPU core, µs per atom:
+
+| case | K40 block | K40 site | A100 block | A100 site |
+|---|---:|---:|---:|---:|
+| level-24 C/N, 4096-atom diamond (90 neighbors) | 1147 | 1147 | 8.95 | 73.6 |
+| level-24 C/N, 13824-atom diamond | 1197 | 1197 | 9.02 | 32.9 |
+| level-24 C/N, one 216-atom training configuration | 4011 | 4010 | 13.1 | 773 |
+| level-16 C/N, 4096-atom diamond | 12.7 | 212 | 1.03 | 18.8 |
+
+One E5-2695 v2 core takes ~500 µs/atom at level 24 and ~90 at level 16 (the K40 node's core:
+539 and 92.5). On the A100: ~55× an E5 core at level 24, so one A100 ≈ 2.3 `mpi` nodes for the
+force calculation. The A100 ran inside one of the user's GPU jobs (`srun --jobid --overlap`) while
+that job kept the GPU ~60 % busy, so its times are upper bounds; the level-16 case is close to its
+earlier unshared speed. Forces agree with the CPU to ~1e-13 everywhere.
+
+On the K40 the block kernel cannot run at level 24: it keeps per site
+`8·((4 + 2K)·cnt + 2·amc + 12)` bytes in shared memory, ~91 KB here, above the K40's 48 KB, so
+every site falls back to the thread-per-site kernel and the GPU is 2× slower than one CPU core.
+Level-24 MD therefore belongs on the CPU nodes or the A100, not the K40s.
+
+K40 `parity_test_gpu` passes for `learned.mtp`, `PdAg_20g_str.mtp` and the level-24 C/N potential
+with both kernels (worst 1.6e-12), the first K40 check since §18.
+
+GPU training is handed off in `gpu_training_handoff.md` (A100 only; the gradient needs ~170 KB per
+site, above the A100's ~163 KB shared memory, so part of it must live in global memory).
+
+## 29. GPU training, milestone M1: loss gradient on the A100 (2026-10-19)
+
+Brief: `gpu_training_handoff.md`. New, not yet wired into `mlp train`: `src/gpu/mtpr_cuda_train.{h,cu}`
+(host API + kernels) and `src/gpu/grad_test_gpu.cpp` (GPU vs CPU check and timing). Non-magnetic MTP,
+RBChebyshev[_repuls], FP64. Built outside the tree against the serial CUDA library of 9ded1c9
+(`bench/gtrain/build.sh`; the Makefile does not compile the new `.cu` yet).
+
+**API** (device counterpart of `CalcEFSForGrad` + `AccumulateEFSCombinationGrad`): the training set
+is uploaded once (per neighbor: vector, distance, type, atom index); per evaluation
+`mtpr_train_set_coeffs`, `mtpr_train_forward` (energies, forces and stresses back to the host, so the
+residuals and weights can stay in the existing host code), then `mtpr_train_grad_begin / grad /
+grad_end` with dLdE per configuration, dLdF per atom and dLdS per configuration, giving the gradient
+summed over the set.
+
+**Kernels.** Both are persistent (one block per site at a time, blocks loop over the sites) and
+work in one array of dynamic shared memory whose regions are reused between phases.
+
+- Forward: per-neighbor tables (x, y, z, 1/d, 1/d^k, radial functions per mu) → basic moments
+  (a warp sums four moments at a time, lanes over the neighbors, a 6-shuffle butterfly) → chain
+  forward → site energy → chain backward → the moments and their energy derivatives are stored per
+  site in global memory (8.2 GB for the 476-configuration set at level 24) → derivatives w.r.t. the
+  neighbor vectors, per (piece of ≤ 32 basic moments with the same mu) × (tile of 32 neighbors), with
+  partial sums in a per-block global scratch. Forces and stresses are then summed in fixed order by
+  two small kernels (no atomics).
+- Gradient (`AccumulateCombinationGradFlat` on the device): tables with the derivative weights
+  w_j = dLdF[centre] − dLdF[j] + dLdS·v_j → pass 1 (dloss_dsenders of the basic moments, as the
+  moments) → chain: forward sweep of dloss_dsenders, then one backward sweep of dloss_dmom that also
+  forms the mixed term (dm[x] += c·(ds[o]·sed[w] + dm[w]·mv[o]) per product in which x is a factor;
+  valid because every factor is complete before use, which `mtpr_train_create` checks) → linear
+  coefficients → pass 2 (contractions a0..a3 per piece and neighbor) → pass 3 (radial coefficients,
+  a warp per (mu, xi)). Each block adds into its own slot of a global gradient array; a last kernel
+  sums the slots in fixed order.
+- Chain sweeps are level-scheduled (3 forward + 3 backward levels at level 24). A target's entries
+  are summed by a group of g lanes (g per level, the largest power of two ≤ the mean entries per
+  target, ≤ 32) and reduced with shuffles; this matters for the backward level onto the 581 basic
+  moments, which has 56802 entries and up to 1397 for one target. Entries are packed in 8 bytes.
+- Shared memory at level 24: the forward kernel needs 2·4991 doubles (79.9 KB, 2 blocks per SM);
+  the gradient kernel keeps dloss_dsenders, dloss_dmom and a copy of the moments and their
+  derivatives, 4·4991 doubles = 159.7 KB (1 block of 512 threads per SM), or reads the latter two from
+  global memory with 79.9 KB (2 blocks per SM). The tables are rebuilt after the chain instead of
+  being kept. On a device whose shared memory is too small the kernels can run from a global-memory
+  workspace (`MLIP_GPU_TRAIN_WS=global`; used to check level 24 on the K40).
+- Not bit-identical to the CPU: chain sums in a different order, butterfly sums over the neighbors,
+  FMA contraction, `·(1/d)` instead of `/d`. Repeated GPU evaluations are bit-identical.
+
+**Correctness** (`grad_test_gpu <pot> <cfgs>`: random energy, force and stress weights per
+configuration as in `bench/opt34/grad_dump.cpp`, gradient summed over the configurations, compared with
+the CPU fast path; max |GPU − CPU| / max |CPU|):
+
+| potential, configurations | device | gradient | forces | stresses |
+|---|---|---:|---:|---:|
+| level-24 C/N `init.mtp`, `sub4.cfg` (863 atoms) | A100 | 2.0e-14 | 1.2e-14 | 6.7e-14 |
+| level-24 C/N, same, global-memory workspace | K40 | 2.0e-14 | 1.2e-14 | 6.7e-14 |
+| level-16 C/N `cn16.mtp`, `cn8.cfg` | A100, K40 | 8.2e-15, 8.5e-15 | 8.4e-15 | 4.7e-14 |
+| `PdAg_20g_str.mtp` (3 species, RBChebyshev_repuls), `20g_Selected.cfgs` | A100, K40 | 7.2e-16, 5.4e-16 | 1.1e-15 | 2.0e-15 |
+| Pd `curr.mtp`, `train150.cfg` | A100, K40 | 1.3e-14, 1.4e-14 | 1.6e-15 | 5.1e-15 |
+| `learned.mtp` + `2comp.cfgs`, `trained.mtp` + `126cfgs1type.cfg`, `unlearned3.mtp` + `20g_Selected.cfgs` | K40 | ≤ 4.6e-15 | ≤ 1.6e-15 | ≤ 2.9e-15 |
+
+The acceptance threshold of the brief (1e-11) is met with three orders of magnitude to spare; the
+worst single component (among those above 1e-6 of the largest) differs by ≤ 3.4e-13 relative.
+
+**Timing**, A100-PCIE-40GB (`cnode69`), inside one of the user's jobs (`srun --overlap`; that job had
+the GPU ~56 % busy when the run started, so these are upper bounds). One evaluation = forward (incl.
+the copy of energies, forces and stresses to the host) + gradient (incl. the upload of the weights and
+the copy of the gradient), µs per atom:
+
+| case | forward | gradient | total | one CPU core | GPU / core |
+|---|---:|---:|---:|---:|---:|
+| level 24, `sub96.cfg` (96 cfgs, 20.6k atoms) | 2.37 | 3.87 | 6.24 | 1270 (E5-2695 v2, §27) | 200× |
+| level 24, full `train_short.cfg` (476 cfgs, 102k atoms) | 2.43 | 3.93 | 6.36 | 750 (EPYC 7713 of cnode69, on `sub4.cfg`) | 118× |
+| level-16 C/N, `sub96.cfg` | 0.48 | 0.78 | 1.26 | 210 (E5, §27) | 170× |
+| Pd, `train150.cfg` (36 neighbors per atom) | 0.39 | 0.66 | 1.05 | 100 (E5, §27) | 95× |
+
+The full set takes 0.65 s per evaluation. Kernel variants at level 24 on `sub96.cfg` (µs per atom;
+single runs on a shared GPU, so differences of a few percent are not significant):
+
+| variant | forward | gradient | total |
+|---|---:|---:|---:|
+| default: 512 threads; gradient with the moments in shared memory, 1 block per SM | 2.37 | 3.87 | 6.24 |
+| 1024 threads | 2.54 | 3.79 | 6.33 |
+| forward also compiled for 1 block per SM (128 registers) | 3.27 | 3.91 | 7.18 |
+| moments read from global memory, 2 blocks per SM, 512 threads (64 registers) | 2.45 | 4.16 | 6.61 |
+| same, 256 threads | 3.58 | 4.66 | 8.25 |
+| pieces of 16 / 64 basic moments | 2.45 / 2.33 | 4.18 / 3.87 | 6.63 / 6.20 |
+
+Share of block time (default, level 24): forward — moments 18 %, chain forward 20 %, chain backward
+28 %, position derivatives 28 %, rest 7 %; gradient — pass 1 26 %, chain forward 16 %, chain backward
+28 %, pass 2 23 %, rest 7 %. The chain sweeps are now about half of both kernels.
+
+The training forward kernel computes the same forces as the inference block kernel of §10, which
+needed 8.95 µs/atom for level 24 in §28 (a different measurement: 4096-atom diamond, including the
+host-side flattening); its design (larger blocks, grouped chain sums, warp-per-moment passes) might
+also speed up level-24 MD. Not tried.
+
+**Decision gate.** The brief asked for ≤ ~30 µs per atom (one A100 ≥ 1.5–2 CPU nodes); measured 6.4,
+so one A100 does a level-24 loss + gradient evaluation as fast as ~200 E5-2695 v2 cores (~8 `mpi`
+nodes), counting the CPU at its single-core speed (the 48-rank runs are slower per core than that). Estimate, not
+measured: a BFGS iteration on the 96-configuration set (4.3 evaluations) would take ~0.6 s plus host
+work, against 3.21 s on 48 ranks. With the gradient this cheap, `LinOptimize` (CPU; ~2400 core-seconds
+per call on the full set, extrapolated from the 96-configuration runs; 20–25 calls per fit) will
+dominate a GPU fit unless the job has many CPU cores or it is ported (M3).
+
+Not done in M1: integration into `mlp train` (M2); batching of the training set when the
+per-site cache (80 KB per atom at level 24) does not fit in GPU memory; 2 GPUs; the Makefile rule.
+
+## 30. GPU training, milestone M2: `mlp train --gpu=true` (2026-10-19)
+
+The kernels of §29 now evaluate the loss and its gradient inside `mlp train`. Opt-in:
+`mlp train pot.mtp train.cfg --gpu=true` (trainer setting `gpu`; CUDA builds; ignored with a warning
+otherwise). BFGS, the `MPI_Reduce` of the loss and gradient, and `LinOptimize` are unchanged.
+
+**How it works** (`src/gpu/mtpr_cuda_loss.{h,cpp}`, called from
+`NonLinearRegression::CalcObjectiveFunctionGrad`):
+
+- The ranks of a node are split into one group per GPU (node-local rank mod number of GPUs). The
+  group's first rank, its leader, gathers the group's configurations once (neighbor vectors,
+  distances, types, indices) and keeps them on its GPU.
+- Per evaluation the leader runs the forward kernel and scatters each rank its configurations'
+  energies, forces and stresses (`MPI_Scatterv`); every rank forms the loss, its derivatives and the
+  penalty with the CPU path's own code (`AddLossDers`, split out of `AddLossGrad` without changing
+  its arithmetic); the derivatives go back (`MPI_Gatherv`) and the leader adds the GPU gradient of the
+  whole group to its `loss_grad_`. The other ranks contribute only their penalty gradients, so the
+  trainer's `MPI_Reduce` gives the same sums as before.
+- So all the job's cores still do `LinOptimize`, the GPU gets one large batch per evaluation instead of
+  one per rank, and changes to the loss weights on the host apply to the GPU path too.
+- Set up at the first evaluation and again if the training set or the potential's structure changes;
+  the coefficients, `scaling` (changed by `Rescale`) and the radial basis range (mindist update) are
+  sent each evaluation. Each rank keeps a copy of its configurations without neighbor lists for the
+  computed energies, forces and stresses.
+- Falls back to the CPU, per group and with a warning: no GPU on the node, a site too large for the
+  device's shared memory (the K40 at level 24), not enough free GPU memory (the per-site cache needs
+  80 KB per atom at level 24), or a potential the kernels do not cover (magnetic, other radial basis).
+- `MLIP_GPU_TRAIN_TIMING=1` prints the parts of each evaluation (rank 0, stderr).
+
+Other changes: `MLMTPR::GetFlatPot` (public; the flat tables, now also used by `MLMTPR_flat`),
+`mtpr_train_set_coeffs` takes the flat potential (coefficients plus scaling and radial range),
+`mtpr_train_upload_set` checks the free GPU memory, Makefile rules for the two new GPU objects, `--gpu`
+in the `mlp train` help.
+
+**CPU path unchanged.** Fitted `.mtp` files byte-identical between HEAD and the working tree (serial
+builds: Pd 20 iterations, level-16 C/N 20, `unlearned3` 10, level-24 C/N 5); level-24 C/N on
+`sub96.cfg`, 48 ranks, 30 iterations: `.mtp` byte-identical to the 9ded1c9 run of §27; `mlp test` 75/75;
+GPU inference parity (`parity_test_gpu`, K40) passes for `learned.mtp`, `PdAg_20g_str.mtp`, level-16 C/N.
+
+**GPU path vs CPU**, 30 iterations each (the closing `LinOptimize` + `Rescale` included where noted).
+"Loss lines" compares the 30 printed `BFGS iter` values (6 digits); "final loss" is the loss of the
+fitted potentials at full precision (`bench/m2/loss_eval`).
+
+| case | ranks, GPUs | loss lines | final loss (rel.) | coefficients (rel., max / median) |
+|---|---|---|---|---|
+| Pd `curr.mtp`, `train150.cfg` | 12, 3 K40 | all equal | 8.6e-10 | 1.3e-4 / 1.3e-7 |
+| level-16 C/N `cn16.mtp`, `sub96.cfg` | 12, 3 K40 | all equal | 1.6e-9 | 4.0e-4 / 4.3e-10 |
+| same | 5, 3 K40 (vs CPU, 5 ranks) | all equal | 4.8e-9 | 3.3e-3 / 3.6e-9 |
+| same | 24 on 2 nodes, 6 K40 | all equal | 5.4e-10 | 2.0e-3 / 6.6e-10 |
+| same, serial build (no MPI), 10 iterations | 1, 1 K40 | all equal | | |
+| level-24 C/N `init.mtp`, `sub96.cfg`, global-memory workspace | 12, 3 K40 (vs CPU, 48 ranks) | all equal | 3.4e-9 | 4.3e-4 / 3.9e-7 |
+| level-24 C/N `init.mtp`, `sub96.cfg` | 4, 1 A100 (vs CPU, 48 ranks) | all equal | (run stopped after BFGS) | |
+
+Repeated GPU fits are byte-identical (Pd, 12 ranks, three runs with `mpiexec.hydra`). A run started
+with `srun` (PMI2) instead gives coefficients differing by ~1e-12 relative; so does the CPU path, since
+Intel MPI then reduces in another order.
+
+Fallback: the level-24 potential on the K40 node without `MLIP_GPU_TRAIN_WS=global` prints one warning
+per GPU ("a site needs 79856 bytes of shared memory, the device has 49152") and trains on the CPU.
+Two-node runs on the `gpu` partition need `I_MPI_FABRICS=shm:tcp` (with the default DAPL fabric the
+Intel MPI start-up hangs between those nodes); MPI start-up over TCP took ~1 min there.
+
+**Time per BFGS iteration** (mean over iterations 1–24, from the stamped logs):
+
+| case | CPU | GPU |
+|---|---:|---:|
+| Pd, `train150.cfg`, 12 ranks of a K40 node | 0.418 s | 0.212 s (3 K40) |
+| level-16 C/N, `sub96.cfg`, 12 ranks of a K40 node | 1.847 s | 0.560 s (3 K40) |
+| same, 5 ranks | 4.514 s | 0.695 s (3 K40) |
+| same, 24 ranks on 2 K40 nodes | – | 0.298 s (6 K40) |
+| level-24 C/N, `sub96.cfg` | 2.91 s (48 E5 cores, §27 run) | 0.83 s (1 A100 + 4 ranks) |
+
+The A100 run (inside one of the user's 4-CPU jobs, GPU ~58 % busy with it, so upper bounds; stopped
+after the 30 BFGS iterations): an evaluation takes 138 ms (forward 48–58 ms including the scatter, loss
+on the host 0.5 ms, gradient 78–99 ms including the gather), 6.7 µs per atom, against 0.56 s on 48
+cores (4.1×); a BFGS iteration has 5.2 evaluations here, which take 0.72 of its 0.83 s, the rest is the
+BFGS update and saving the potential. The `LinOptimize` at iteration 25 took 78 s on the job's 4 shared
+cores (14 s on 48 cores), longer than the 25 BFGS iterations before it (20 s).
+
+**Rank count and the loss scale (pre-existing, CPU and GPU alike).** `MPI_LoadCfgs` pads every rank
+to the same number of configurations with empty ones, and `NonLinOptimize` divides the loss and the
+gradient by the padded total. With 96 configurations on 5 ranks that is 100: the loss at iteration 0 is
+69.3065 instead of 72.1943 (×0.96), and BFGS follows another path (after 30 iterations the loss,
+renormalized to 96 configurations, is 1.7 % higher; GPU and CPU at 5 ranks agree with each other). This explains the unexplained 0.3 % of the
+47-rank Pd fit in §22: 2578 configurations pad to 2585 on 47 ranks (×0.9973) but to 2592 on both 24 and
+48 ranks, which is why 24 and 48 ranks agreed and 47 did not. Not changed here (it changes CPU fits); the
+fix would be to divide by the number of non-empty configurations.
+
+**Next (M3).** A full level-24 fit (476 configurations, ~450 iterations) on 1–2 A100s. Estimate, not
+measured: ~5 evaluations × 0.65 s per iteration ≈ 25 min of GPU time on one A100, half on two; the
+20–25 `LinOptimize` calls (~2400 E5 core-seconds each, extrapolated) need many cores in the same job,
+e.g. ~10 min in total on 64 cores of `cnode69`, otherwise they dominate. Not tested: 2 A100s
+(both are usually busy), the whole fit including the closing least-squares steps on the A100.

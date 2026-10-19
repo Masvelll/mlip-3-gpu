@@ -935,6 +935,45 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     return true;
 }
 
+bool MLMTPR::GetFlatPot(MtprFlatPot& P, std::vector<int>& aib, std::vector<int>& ait, std::vector<int>& amm)
+{
+    const std::string rb_type = p_RadialBasis->GetRBTypeString();
+    if (mbasis_size != 1 || (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls"))
+        return false;
+
+    aib.resize(4 * alpha_index_basic_count);
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        for (int k = 0; k < 4; k++) aib[i*4 + k] = alpha_index_basic[i][k];
+    ait.resize(4 * alpha_index_times_count);
+    for (int i = 0; i < alpha_index_times_count; i++)
+        for (int k = 0; k < 4; k++) ait[i*4 + k] = alpha_index_times[i][k];
+    amm.assign(alpha_moment_mapping, alpha_moment_mapping + alpha_scalar_moments);
+
+    int max_pow = 0;
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        max_pow = max(max_pow, alpha_index_basic[i][1] + alpha_index_basic[i][2] + alpha_index_basic[i][3]);
+
+    P.coeffs = regression_coeffs.data();
+    P.aib = aib.data();
+    P.ait = ait.data();
+    P.amm = amm.data();
+    P.Rsize = Rsize();
+    P.C = species_count;
+    P.K = radial_func_count;
+    P.R = p_RadialBasis->size;
+    P.aib_count = alpha_index_basic_count;
+    P.ait_count = alpha_index_times_count;
+    P.alpha_scalar_moments = alpha_scalar_moments;
+    P.alpha_moments_count = alpha_moments_count;
+    P.max_aib_pow = max_pow + 1;
+    P.scaling = scaling;
+    P.rb_min = p_RadialBasis->min_val;
+    P.rb_max = p_RadialBasis->max_val;
+    P.rb_scaling = p_RadialBasis->scaling;
+    P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
+    return true;
+}
+
 void MLMTPR::CalcEFSForGrad(Configuration& cfg)
 {
     if (cfg.nbh_cutoff != CutOff())

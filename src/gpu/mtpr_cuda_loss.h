@@ -1,0 +1,94 @@
+/*   This software is called MLIP for Machine Learning Interatomic Potentials.
+ *   MLIP can only be used for non-commercial research and cannot be re-distributed.
+ *   See the LICENSE file for details.
+ *
+ *   GPU evaluation of NonLinearRegression::CalcObjectiveFunctionGrad for an MLMTPR
+ *   (`mlp train ... --gpu=true`; CUDA builds; kernels in mtpr_cuda_train.cu).
+ *
+ *   The ranks of a node are split into one group per GPU (node-local rank % number of GPUs).
+ *   The first rank of a group, its leader, keeps the configurations of the whole group on its GPU.
+ *   Per loss + gradient evaluation:
+ *     Forward   the leader computes the energies, forces and stresses of the group's
+ *               configurations on the GPU and sends each rank those of its own configurations;
+ *     (caller)  every rank forms the loss and its derivatives w.r.t. energy, forces and stresses
+ *               for its configurations with the host code of the CPU path (AddLossDers);
+ *     Gradient  the ranks send the derivatives to the leader, which computes the gradient of the
+ *               group's loss on the GPU and adds it to its loss_grad_.
+ *   The trainer's MPI_Reduce over all ranks then works as before. The least-squares step
+ *   (LinOptimize) still runs on the CPU on every rank's own configurations. Nodes without a GPU,
+ *   and potentials the GPU code does not cover, are evaluated on the CPU.
+ *   MLIP_GPU_TRAIN_TIMING=1 prints the time of each evaluation's parts (rank 0, stderr).
+ */
+#ifndef MLIP_GPU_MTPR_CUDA_LOSS_H
+#define MLIP_GPU_MTPR_CUDA_LOSS_H
+
+#include "../mtpr.h"
+#include "../mtpr_flat_core.h"
+#include "../common/comm.h"
+#include <vector>
+
+struct MtprCudaTrain;
+
+class MtprCudaLoss
+{
+public:
+    MtprCudaLoss();
+    ~MtprCudaLoss();
+
+    //! Collective over mpi.comm. Sets the GPU up (on the first call, and again if the training set
+    //! or the potential's structure changed) and uploads the current coefficients. Returns false
+    //! if this rank's configurations are not evaluated on a GPU.
+    bool Prepare(MLMTPR& pot, std::vector<Configuration>& set);
+
+    //! Collective over the group: computed energies, forces and stresses of this rank's configurations.
+    void Forward();
+    int LocalCount() const { return (int)local_.size(); }       //!< this rank's configurations on the GPU
+    int LocalIndex(int i) const { return local_[i]; }           //!< their indices in the training set
+    Configuration& Computed(int i) { return computed_[i]; }     //!< configuration i with the computed E, F, S
+    //! Derivatives of the loss w.r.t. energy, forces and stresses of local configuration i.
+    void SetDers(int i, double dLdE, const std::vector<Vector3>& dLdF, const Matrix3& dLdS);
+    //! Collective over the group: on the leader, adds the gradient of the group's loss to grad.
+    void Gradient(std::vector<double>& grad);
+
+private:
+    void InitGroups();
+    void Setup(MLMTPR& pot, std::vector<Configuration>& set);
+
+    bool groups_ = false;               // groups formed
+    int ndev_ = 0;                      // GPUs on this node
+    int gpu_ = 0;                       // GPU of this rank's group
+    int grank_ = 0, gsize_ = 1;         // rank and size in the group
+#ifdef MLIP_MPI
+    MPI_Comm gcomm_;
+#endif
+    bool active_ = false;               // this group's configurations are evaluated on the GPU
+    bool reported_ = false;
+    MtprCudaTrain* dev_ = nullptr;      // leader only
+
+    // what the setup is for
+    bool set_up_ = false;
+    const Configuration* set_ptr_ = nullptr;
+    size_t set_size_ = 0;
+    MtprFlatPot P_{};                   // the potential's flat view (host), refreshed per Prepare
+    std::vector<int> aib_, ait_, amm_;
+    MtprFlatPot Pset_{};                // structure at the last setup
+
+    // this rank: configurations on the GPU, their computed copies and the exchange buffer, per
+    // configuration [E or dLdE, stresses or dLdS (9), forces or dLdF (3 natoms)]
+    std::vector<int> local_;
+    std::vector<Configuration> computed_;
+    std::vector<int> xoff_;             // offsets into xbuf_ per local configuration
+    std::vector<double> xbuf_;
+
+    // leader: the group's exchange data (per rank: count, displacement) and its arrays per
+    // configuration / atom in group order
+    std::vector<int> xcount_, xdispl_;
+    std::vector<double> gbuf_;
+    std::vector<int> gcfg_natoms_;
+    std::vector<double> ge_, gf_, gs_, gde_, gdf_, gds_, grad_;
+
+    bool timing_ = false;
+    double t0_ = 0.0, t_fwd_ = 0.0, t_host0_ = 0.0;
+};
+
+#endif // MLIP_GPU_MTPR_CUDA_LOSS_H

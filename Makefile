@@ -53,11 +53,14 @@ OBJ_BLAS_MPI := $(OBJ_BLAS_MPI:blas/%=$(OBJ_DIR)/mpi/blas/%.o)
 # object sets so the interface library / mlp link them. src/gpu/ is intentionally
 # outside the SRC wildcards so the non-CUDA build never touches it.
 ifdef CUDA
-GPU_CU_OBJ  := $(OBJ_DIR)/gpu/mtpr_cuda.o
-OBJ_SERIAL += $(OBJ_DIR)/serial/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
-OBJ_MPI    += $(OBJ_DIR)/mpi/$(SRC_DIR)/gpu/mtpr_cuda_pot.cpp.o $(GPU_CU_OBJ)
+GPU_CU_OBJ  := $(OBJ_DIR)/gpu/mtpr_cuda.o $(OBJ_DIR)/gpu/mtpr_cuda_train.o
+GPU_CPP     := $(SRC_DIR)/gpu/mtpr_cuda_pot.cpp $(SRC_DIR)/gpu/mtpr_cuda_loss.cpp
+OBJ_SERIAL += $(GPU_CPP:%=$(OBJ_DIR)/serial/%.o) $(GPU_CU_OBJ)
+OBJ_MPI    += $(GPU_CPP:%=$(OBJ_DIR)/mpi/%.o) $(GPU_CU_OBJ)
 
 $(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/mtpr_flat_core.h make/config.mk | $$(dir $(OBJ_DIR)/gpu/mtpr_cuda.o)
+	$(NVCC) $(NVCCFLAGS) -c $< -o $@
+$(OBJ_DIR)/gpu/mtpr_cuda_train.o: $(SRC_DIR)/gpu/mtpr_cuda_train.cu $(SRC_DIR)/gpu/mtpr_cuda_train.h $(SRC_DIR)/mtpr_flat_core.h make/config.mk | $$(dir $(OBJ_DIR)/gpu/mtpr_cuda_train.o)
 	$(NVCC) $(NVCCFLAGS) -c $< -o $@
 endif
 
