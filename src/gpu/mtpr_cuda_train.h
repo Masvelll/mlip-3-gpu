@@ -17,6 +17,8 @@
  *                               all coefficients, summed over the training set
  *   This is the device counterpart of MLMTPR::CalcEFSForGrad + AccumulateEFSCombinationGrad
  *   (AccumulateCombinationGradFlat); results agree with them up to round-off.
+ *   For the least-squares steps (MTPR_trainer::LinOptimize), mtpr_train_slae() assembles the system for
+ *   the linear coefficients (MTPR_trainer::AddToSLAE over the set) on the device.
  */
 #ifndef MLIP_GPU_MTPR_CUDA_TRAIN_H
 #define MLIP_GPU_MTPR_CUDA_TRAIN_H
@@ -38,6 +40,8 @@ struct MtprTrainSet
     const double* dist = nullptr;
     const int* nbr_type = nullptr;      //!< [nnbrs] relative type of the neighbor
     const int* nbr_atom = nullptr;      //!< [nnbrs] atom index of the neighbor
+    const int* cfg_atom_off = nullptr;  //!< [ncfgs+1] atom ranges of the configurations (contiguous, in
+                                        //!< configuration order); needed by the least squares only
 };
 
 struct MtprCudaTrain;
@@ -74,9 +78,21 @@ void mtpr_train_grad_end(MtprCudaTrain* T, double* grad);
 //! One-line description of the kernel configuration (block sizes, shared memory, modes).
 const char* mtpr_train_info(MtprCudaTrain* T);
 
+//! Least squares: whether the system for the linear coefficients can be assembled on the device for
+//! the uploaded set (needs cfg_atom_off; MLIP_GPU_TRAIN_SLAE=0 disables it).
+bool mtpr_train_slae_ok(MtprCudaTrain* T);
+//! Number of its rows: per configuration, in set order, the energy, the forces on its atoms (3 per
+//! atom, atom-major) and the 9 stresses.
+int  mtpr_train_slae_rows(MtprCudaTrain* T);
+//! For the current coefficients, with row weights w and targets y (host, mtpr_train_slae_rows()
+//! each): M = sum_r w_r x_r x_r^T and v = sum_r w_r y_r x_r, where x_r is the row's dependence on the
+//! C + alpha_scalar_moments linear coefficients (MLMTPR::CalcEFSComponents). M is row-major, only its
+//! elements with j >= i are set.
+void mtpr_train_slae(MtprCudaTrain* T, const double* w, const double* y, double* M, double* v);
+
 //! Profiling builds (-DMLIP_TRAIN_TIMING): clock cycles per kernel phase, summed over the blocks
-//! since the last reset (forward and gradient kernel, up to 12 phases each). Returns the number
-//! of phases, 0 in normal builds.
-int mtpr_train_timing(double* fwd, double* grad, int reset);
+//! since the last reset (forward, gradient and, if jac != nullptr, least-squares derivative kernel;
+//! up to 12 phases each). Returns the number of phases, 0 in normal builds.
+int mtpr_train_timing(double* fwd, double* grad, int reset, double* jac = nullptr);
 
 #endif // MLIP_GPU_MTPR_CUDA_TRAIN_H

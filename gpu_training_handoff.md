@@ -5,7 +5,8 @@ Brief for the agent implementing the CUDA loss + gradient for `mlp train` in thi
 file first, then `gpu_cuda_inference.md` §0 (overview), §10 (GPU inference kernel design), §22,
 §25–§27 (the CPU training gradient you are porting). Section numbers below (§N) refer to that file.
 
-**Status 2026-10-19: M1 and M2 done** (§29, §30 of `gpu_cuda_inference.md`). M1: level-24 loss +
+**Status 2026-10-20: M1, M2, M3 done, least-squares steps on the GPU too** (§31, §32: full level-24
+fit 303 s on 1 H200 + 8 cores vs 1595 s on 96 CPU cores). Earlier status: **M1 and M2 done** (§29, §30 of `gpu_cuda_inference.md`). M1: level-24 loss +
 gradient on the A100 in 6.4 µs/atom (upper bound, shared GPU; gate was ≤ 30), gradients within 2e-14
 of the CPU; kernels `src/gpu/mtpr_cuda_train.{h,cu}`, driver `src/gpu/grad_test_gpu.cpp`, scripts in
 `bench/gtrain/`. M2: `mlp train --gpu=true` (`src/gpu/mtpr_cuda_loss.{h,cpp}`, hook in

@@ -14,9 +14,10 @@
  *               for its configurations with the host code of the CPU path (AddLossDers);
  *     Gradient  the ranks send the derivatives to the leader, which computes the gradient of the
  *               group's loss on the GPU and adds it to its loss_grad_.
- *   The trainer's MPI_Reduce over all ranks then works as before. The least-squares step
- *   (LinOptimize) still runs on the CPU on every rank's own configurations. Nodes without a GPU,
- *   and potentials the GPU code does not cover, are evaluated on the CPU.
+ *   The trainer's MPI_Reduce over all ranks then works as before. For the least-squares steps
+ *   (MTPR_trainer::LinOptimize) every rank sends the weights and targets of its configurations' rows
+ *   and the leader assembles the group's system on the GPU (Slae). Nodes without a GPU, and
+ *   potentials the GPU code does not cover, are evaluated on the CPU.
  *   MLIP_GPU_TRAIN_TIMING=1 prints the time of each evaluation's parts (rank 0, stderr).
  */
 #ifndef MLIP_GPU_MTPR_CUDA_LOSS_H
@@ -52,6 +53,15 @@ public:
     //! Collective over the group: on the leader, adds the gradient of the group's loss to grad.
     void Gradient(std::vector<double>& grad);
 
+    //! Whether this rank's group assembles the least-squares system on the GPU (after Prepare).
+    bool SlaeAvailable() const { return active_ && slae_; }
+    //! Weights and targets of local configuration i's rows: energy, forces (3 per atom, atom-major),
+    //! the 9 stresses (1 + 3 natoms + 9 each).
+    void SetSlaeRows(int i, const double* w, const double* y);
+    //! Collective over the group: on the leader, adds sum_r w_r x_r x_r^T over the group's rows to
+    //! M (n x n, row-major, elements with j >= i, n = species + scalar moments) and sum_r w_r y_r x_r to v.
+    void Slae(std::vector<double>& M, std::vector<double>& v);
+
 private:
     void InitGroups();
     void Setup(MLMTPR& pot, std::vector<Configuration>& set);
@@ -64,6 +74,7 @@ private:
     MPI_Comm gcomm_;
 #endif
     bool active_ = false;               // this group's configurations are evaluated on the GPU
+    bool slae_ = false;                 // and its least-squares systems assembled there
     bool reported_ = false;
     MtprCudaTrain* dev_ = nullptr;      // leader only
 
@@ -82,11 +93,15 @@ private:
     std::vector<Configuration> computed_;
     std::vector<int> xoff_;             // offsets into xbuf_ per local configuration
     std::vector<double> xbuf_;
+    std::vector<int> soff_;             // least squares: offsets into sbuf_ ([w (rows), y (rows)] per configuration)
+    std::vector<double> sbuf_;
 
     // leader: the group's exchange data (per rank: count, displacement) and its arrays per
     // configuration / atom in group order
     std::vector<int> xcount_, xdispl_;
     std::vector<double> gbuf_;
+    std::vector<int> scount_, sdispl_;
+    std::vector<double> gsbuf_, sw_, sy_, sM_, sv_;
     std::vector<int> gcfg_natoms_;
     std::vector<double> ge_, gf_, gs_, gde_, gdf_, gds_, grad_;
 

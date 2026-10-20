@@ -149,9 +149,10 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
     local_.clear();
     computed_.clear();
     xoff_.clear();
+    soff_.clear();
     std::vector<int> c_natoms, c_nsites, s_center, s_type, s_count, n_atom, n_type;
     std::vector<double> n_vec;                          // x, y, z, distance
-    int xlen = 0;
+    int xlen = 0, slen = 0;
     for (int i = 0; i < (int)set.size(); i++) {
         Configuration& cfg = set[i];
         if (cfg.nbh_cutoff != pot.CutOff())
@@ -187,27 +188,30 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
         c.has_stresses(true);
         xoff_.push_back(xlen);
         xlen += 10 + 3 * cfg.size();
+        soff_.push_back(slen);
+        slen += 2 * (10 + 3 * cfg.size());
     }
     xbuf_.assign(xlen, 0.0);
+    sbuf_.assign(slen, 0.0);
 
     // gather to the leader (not on nodes without a GPU: the same answer in the whole group)
     const bool leader = grank_ == 0;
     int ok = 0;
     std::string why;
     if (ndev_ > 0) {
-        int cnt[4] = {(int)c_natoms.size(), (int)s_center.size(), (int)n_atom.size(), xlen};
-        std::vector<int> all(4 * (size_t)gsize_);
+        int cnt[5] = {(int)c_natoms.size(), (int)s_center.size(), (int)n_atom.size(), xlen, slen};
+        std::vector<int> all(5 * (size_t)gsize_);
 #ifdef MLIP_MPI
-        MPI_Gather(cnt, 4, MPI_INT, all.data(), 4, MPI_INT, 0, gcomm_);
+        MPI_Gather(cnt, 5, MPI_INT, all.data(), 5, MPI_INT, 0, gcomm_);
 #else
-        for (int k = 0; k < 4; k++) all[k] = cnt[k];
+        for (int k = 0; k < 5; k++) all[k] = cnt[k];
 #endif
         std::vector<int> g_natoms, g_nsites, g_center, g_type, g_count, g_atom, g_ntype;
         std::vector<double> g_vec;
 #ifdef MLIP_MPI
         std::vector<int> nc(gsize_), ns(gsize_), nn(gsize_), nv(gsize_);
         for (int r = 0; r < gsize_; r++) {
-            nc[r] = all[4*r]; ns[r] = all[4*r + 1]; nn[r] = all[4*r + 2]; nv[r] = 4 * all[4*r + 2];
+            nc[r] = all[5*r]; ns[r] = all[5*r + 1]; nn[r] = all[5*r + 2]; nv[r] = 4 * all[5*r + 2];
         }
         gather_to_leader(c_natoms, g_natoms, nc, MPI_INT, gcomm_);
         gather_to_leader(c_nsites, g_nsites, nc, MPI_INT, gcomm_);
@@ -226,8 +230,13 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
             xcount_.resize(gsize_);
             xdispl_.resize(gsize_);
             int tot = 0;
-            for (int r = 0; r < gsize_; r++) { xcount_[r] = all[4*r + 3]; xdispl_[r] = tot; tot += xcount_[r]; }
+            for (int r = 0; r < gsize_; r++) { xcount_[r] = all[5*r + 3]; xdispl_[r] = tot; tot += xcount_[r]; }
             gbuf_.assign(tot, 0.0);
+            scount_.resize(gsize_);
+            sdispl_.resize(gsize_);
+            tot = 0;
+            for (int r = 0; r < gsize_; r++) { scount_[r] = all[5*r + 4]; sdispl_[r] = tot; tot += scount_[r]; }
+            gsbuf_.assign(tot, 0.0);
 
             // the group's set: atom indices over the group, the sites of a configuration contiguous
             const int ncfg = (int)g_natoms.size(), nsites = (int)g_center.size(), nnbrs = (int)g_atom.size();
@@ -255,7 +264,7 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
                 S.nsites = nsites; S.nnbrs = nnbrs; S.natoms = natoms; S.ncfgs = ncfg;
                 S.site_off = site_off.data(); S.site_center = site_center.data(); S.site_type = g_type.data();
                 S.site_cfg = site_cfg.data(); S.vx = vx.data(); S.vy = vy.data(); S.vz = vz.data(); S.dist = dist.data();
-                S.nbr_type = g_ntype.data(); S.nbr_atom = nbr_atom.data();
+                S.nbr_type = g_ntype.data(); S.nbr_atom = nbr_atom.data(); S.cfg_atom_off = atom_off.data();
 
                 char buf[512] = {0};
                 if (cudaSetDevice(gpu_) != cudaSuccess) {
@@ -275,9 +284,12 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
                 }
             }
         }
+        int sl = (ok && mtpr_train_slae_ok(dev_)) ? 1 : 0;
 #ifdef MLIP_MPI
         MPI_Bcast(&ok, 1, MPI_INT, 0, gcomm_);
+        MPI_Bcast(&sl, 1, MPI_INT, 0, gcomm_);
 #endif
+        slae_ = sl != 0;
     }
     active_ = ok != 0;
 
@@ -297,6 +309,47 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
         Message(std::string("GPU training: ") + mtpr_train_info(dev_));
     Message("GPU training: loss and gradient of " + std::to_string(tot[1]) + " of " + std::to_string(tot[2]) +
             " configurations on " + std::to_string(tot[0]) + " GPU(s)");
+}
+
+void MtprCudaLoss::SetSlaeRows(int i, const double* w, const double* y)
+{
+    const int rows = 10 + 3 * computed_[i].size();
+    double* s = sbuf_.data() + soff_[i];
+    for (int r = 0; r < rows; r++) { s[r] = w[r]; s[rows + r] = y[r]; }
+}
+
+void MtprCudaLoss::Slae(std::vector<double>& M, std::vector<double>& v)
+{
+    const double t0 = timing_ ? wall() : 0.0;
+#ifdef MLIP_MPI
+    MPI_Gatherv(sbuf_.data(), (int)sbuf_.size(), MPI_DOUBLE, gsbuf_.data(), scount_.data(), sdispl_.data(),
+                MPI_DOUBLE, 0, gcomm_);
+#else
+    gsbuf_ = sbuf_;
+#endif
+    if (grank_ != 0)
+        return;
+    // rows in the device's order: configurations in group order, each [w (rows), y (rows)] in gsbuf_
+    const int nrows = mtpr_train_slae_rows(dev_);
+    sw_.resize(nrows);
+    sy_.resize(nrows);
+    size_t p = 0, r0 = 0;
+    for (size_t c = 0; c < gcfg_natoms_.size(); c++) {
+        const int rows = 10 + 3 * gcfg_natoms_[c];
+        for (int r = 0; r < rows; r++) { sw_[r0 + r] = gsbuf_[p + r]; sy_[r0 + r] = gsbuf_[p + rows + r]; }
+        p += 2 * rows;
+        r0 += rows;
+    }
+    const int n = P_.C + P_.alpha_scalar_moments;
+    sM_.resize((size_t)n * n);
+    sv_.resize(n);
+    mtpr_train_slae(dev_, sw_.data(), sy_.data(), sM_.data(), sv_.data());
+    for (int i = 0; i < n; i++) {
+        for (int j = i; j < n; j++) M[(size_t)i * n + j] += sM_[(size_t)i * n + j];
+        v[i] += sv_[i];
+    }
+    if (timing_ && mpi.rank == 0)
+        std::fprintf(stderr, "GPU training: least squares %.1f ms\n", 1e3 * (wall() - t0));
 }
 
 void MtprCudaLoss::Forward()

@@ -74,3 +74,6 @@ interface-lammps/lib_mlip_interface*.a
 
 # local benchmark inputs/outputs (contain private potentials)
 bench/
+
+# agent handoff briefs (local working notes, not part of the code)
+*handoff*.md
