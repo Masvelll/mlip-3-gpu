@@ -201,9 +201,8 @@ struct MtprCudaPot
     bool force_site_kernel = false;
     int  tpb = 128;
     bool tpb_env = false;     // block size set by MLIP_GPU_TPB
-    int  max_shmem = 0;       // largest dynamic shared memory mtpr_block_kernel can opt in to
+    int  max_shmem = 0;       // dynamic shared memory limit of mtpr_block_kernel on this device
                               // (device opt-in limit minus the kernel's static shared memory)
-    int  shmem_set = 0;       // currently configured dynamic limit on mtpr_block_kernel
 };
 
 // ---------------------------------------------------------------------------------------
@@ -688,12 +687,16 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     CUDA_CHECK(cudaGetDevice(&dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
-    // Static + dynamic shared memory must fit the opt-in limit, and the kernel's default
-    // dynamic limit is 48 KB minus its static part (warp_tot)
+    // Static + dynamic shared memory must fit the opt-in limit. The kernel's dynamic limit
+    // (default 48 KB minus its static part, warp_tot) is a per-device setting shared by all
+    // potentials, so raise it once to the device maximum: every potential on the device sets
+    // the same value, and none can lower it under another.
     cudaFuncAttributes fa;
     CUDA_CHECK(cudaFuncGetAttributes(&fa, mtpr_block_kernel));
     P->max_shmem = optin - (int)fa.sharedSizeBytes;
-    P->shmem_set = fa.maxDynamicSharedSizeBytes;
+    if (P->max_shmem > fa.maxDynamicSharedSizeBytes)
+        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
+                   cudaFuncAttributeMaxDynamicSharedMemorySize, P->max_shmem));
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
@@ -728,20 +731,13 @@ void mtpr_cuda_free(MtprCudaPot* P)
     delete P;
 }
 
-//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets
-//! *shmem and raises the kernel's dynamic shared memory limit when needed.
-static bool block_kernel_ok(MtprCudaPot* P, const int* off, int n, size_t* shmem)
+//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets *shmem.
+static bool block_kernel_ok(const MtprCudaPot* P, const int* off, int n, size_t* shmem)
 {
     int max_cnt = 0;
     for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
     *shmem = block_shmem_bytes(P->Pd, max_cnt);
-    if (P->force_site_kernel || *shmem > (size_t)P->max_shmem) return false;
-    if ((int)*shmem > P->shmem_set) {
-        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
-                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)*shmem));
-        P->shmem_set = (int)*shmem;
-    }
-    return true;
+    return !P->force_site_kernel && *shmem <= (size_t)P->max_shmem;
 }
 
 // ---------------------------------------------------------------------------------------
