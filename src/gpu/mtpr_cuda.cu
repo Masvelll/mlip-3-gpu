@@ -201,8 +201,9 @@ struct MtprCudaPot
     bool force_site_kernel = false;
     int  tpb = 128;
     bool tpb_env = false;     // block size set by MLIP_GPU_TPB
-    int  max_shmem = 48 * 1024;   // opt-in dynamic shared memory limit of the device
-    int  shmem_set = 48 * 1024;   // currently configured limit on mtpr_block_kernel
+    int  max_shmem = 0;       // largest dynamic shared memory mtpr_block_kernel can opt in to
+                              // (device opt-in limit minus the kernel's static shared memory)
+    int  shmem_set = 0;       // currently configured dynamic limit on mtpr_block_kernel
 };
 
 // ---------------------------------------------------------------------------------------
@@ -683,13 +684,26 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     }
     CUDA_CHECK(cudaEventCreateWithFlags(&P->ev_zero, cudaEventDisableTiming));
 
-    int dev = 0, cc_major = 0;
+    int dev = 0, cc_major = 0, optin = 0;
     CUDA_CHECK(cudaGetDevice(&dev));
-    CUDA_CHECK(cudaDeviceGetAttribute(&P->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
+    CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+    // Static + dynamic shared memory must fit the opt-in limit, and the kernel's default
+    // dynamic limit is 48 KB minus its static part (warp_tot)
+    cudaFuncAttributes fa;
+    CUDA_CHECK(cudaFuncGetAttributes(&fa, mtpr_block_kernel));
+    P->max_shmem = optin - (int)fa.sharedSizeBytes;
+    P->shmem_set = fa.maxDynamicSharedSizeBytes;
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
+    // registers cap the block size; a larger MLIP_GPU_TPB would fail to launch
+    if (P->tpb > fa.maxThreadsPerBlock) {
+        const int v = fa.maxThreadsPerBlock / 32 * 32;
+        std::fprintf(stderr, "mtpr_cuda: MLIP_GPU_TPB=%d exceeds the block kernel limit %d, using %d\n",
+                     P->tpb, fa.maxThreadsPerBlock, v);
+        P->tpb = v;
+    }
     return P;
 }
 
