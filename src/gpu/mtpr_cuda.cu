@@ -25,7 +25,9 @@
  *   Production path (mtpr_cuda_host/submit/finish) uses "positions mode": the host sends
  *   atom positions + types once and, per neighbor, only its atom index and a packed
  *   integer lattice shift (8 bytes instead of 40), in chunks that are copied on one
- *   stream and computed on another while the host fills the next chunk.
+ *   stream and computed on another while the host fills the next chunk. A chunk with a
+ *   neighborhood too large for the block kernel is left out and evaluated on finish through
+ *   mtpr_cuda_eval (explicit vectors of its kept neighbors); the other chunks still run here.
  *
  *   The Phase 2 thread-per-site kernel (mtpr_site_kernel, which runs the shared
  *   mtpr_flat_site core) is kept as a fallback when a neighborhood is too large for
@@ -196,9 +198,10 @@ struct MtprCudaPot
     std::vector<cudaEvent_t> ev;          // per chunk: its H2D copy is done
     cudaEvent_t ev_zero = nullptr;        // force memset done
     cudaEvent_t ev_join[NKS] = {};        // compute stream k done
-    int  nsub = 0;            // chunks submitted in the current batch
+    int  nsub = 0;            // chunks submitted to the device in the current batch
     int  sub_end = 0;         // sites submitted so far
-    bool fallback = false;    // some chunk cannot use the block kernel -> redo on finish
+    std::vector<std::pair<int, int>> host_chunks;   // site ranges the block kernel cannot take:
+                                                    // evaluated on finish (eval_host_chunks)
 
     bool force_site_kernel = false;
     int  tpb = 128;
@@ -867,7 +870,7 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     P->vir_site.get<double>((size_t)std::max(nsites, 1) * 9);
     P->nsub = 0;
     P->sub_end = 0;
-    P->fallback = false;
+    P->host_chunks.clear();
 
     MtprCudaHost H;
     H.off    = at<int>(in, L.off);
@@ -891,7 +894,6 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         std::abort();
     }
     P->sub_end = e;
-    if (P->fallback) return;
 
     char* h_in  = static_cast<char*>(P->h_in.p);
     char* d_in  = static_cast<char*>(P->d_in.p);
@@ -900,7 +902,7 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
 
     size_t shmem = 0;
     if (!block_kernel_ok(P, off + b, e - b, &shmem)) {
-        P->fallback = true;
+        P->host_chunks.emplace_back(b, e);
         return;
     }
 
@@ -949,12 +951,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     CUDA_CHECK(cudaGetLastError());
 }
 
-//! Host fallback for mtpr_cuda_finish: rebuild explicit vectors from the staging slab,
-//! evaluate with mtpr_cuda_eval (thread-per-site kernel if needed), scatter on the host.
-static void finish_fallback(MtprCudaPot* P)
+//! Sites of the chunks the block kernel cannot take (P->host_chunks), for mtpr_cuda_finish:
+//! rebuild explicit vectors of their kept neighbors from the staging slab, evaluate them with
+//! mtpr_cuda_eval (block kernel on the cutoff-filtered lists if they fit, else the
+//! thread-per-site kernel) and add them to the outputs, which hold the device chunks' results
+//! (or zeros).
+static void eval_host_chunks(MtprCudaPot* P)
 {
     const SlabLayout& L = P->L;
-    const int ns = L.nsites, na = L.natoms;
     void* h_in  = P->h_in.p;
     void* h_out = P->h_out.p;
     const int* off    = at<int>(h_in, L.off);
@@ -966,11 +970,17 @@ static void finish_fallback(MtprCudaPot* P)
     const double* lat = P->lat;
     const bool raw = P->cutoff > 0.0;
 
+    std::vector<int> site;                    // batch site of each evaluated site
+    for (const auto& r : P->host_chunks)
+        for (int s = r.first; s < r.second; s++) site.push_back(s);
+    const int ns = (int)site.size();
+
     // explicit neighbor vectors of the kept neighbors
     std::vector<int> count(ns), tc(ns), eoff(ns + 1, 0), ntype, enbr;
     std::vector<double> vx, vy, vz, dists;
-    for (int s = 0; s < ns; s++) {
-        tc[s] = atype[center[s]];
+    for (int i = 0; i < ns; i++) {
+        const int s = site[i];
+        tc[i] = atype[center[s]];
         const double* pc = pos + 3 * (size_t)center[s];
         for (int k = off[s]; k < off[s + 1]; k++) {
             const int n = raw ? (nbr[k] & MTPR_CUDA_NEIGHMASK) : nbr[k];
@@ -980,9 +990,9 @@ static void finish_fallback(MtprCudaPot* P)
                 for (int a = 0; a < 3; a++) v[a] = pn[a] - pc[a];
             } else {
                 const int sh = shift[k];
-                const double i = (sh & 1023) - 512, j = ((sh >> 10) & 1023) - 512, m = ((sh >> 20) & 1023) - 512;
+                const double i0 = (sh & 1023) - 512, i1 = ((sh >> 10) & 1023) - 512, i2 = ((sh >> 20) & 1023) - 512;
                 for (int a = 0; a < 3; a++)
-                    v[a] = (pn[a] + (i * lat[a] + j * lat[3 + a] + m * lat[6 + a])) - pc[a];
+                    v[a] = (pn[a] + (i0 * lat[a] + i1 * lat[3 + a] + i2 * lat[6 + a])) - pc[a];
             }
             const double d = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
             if (raw && !(d < P->cutoff)) continue;
@@ -991,21 +1001,21 @@ static void finish_fallback(MtprCudaPot* P)
             ntype.push_back(atype[n]);
             enbr.push_back(n);
         }
-        eoff[s + 1] = (int)vx.size();
-        count[s] = eoff[s + 1] - eoff[s];
+        eoff[i + 1] = (int)vx.size();
+        count[i] = eoff[i + 1] - eoff[i];
     }
     const int nt = eoff[ns];
-    std::vector<double> dx(nt), dy(nt), dz(nt);
-    double* site_e = at<double>(h_out, L.site_e);
+    std::vector<double> se(ns), dx(nt), dy(nt), dz(nt);
     mtpr_cuda_eval(P, ns, nt, count.data(), tc.data(), eoff.data(), vx.data(), vy.data(), vz.data(),
-                   dists.data(), ntype.data(), site_e, dx.data(), dy.data(), dz.data());
+                   dists.data(), ntype.data(), se.data(), dx.data(), dy.data(), dz.data());
 
+    double* site_e = at<double>(h_out, L.site_e);
     double* f = at<double>(h_out, L.force);
     double* w = at<double>(h_out, L.virial);
-    std::memset(f, 0, sizeof(double) * 3 * (size_t)na);
-    std::memset(w, 0, sizeof(double) * 9);
-    for (int s = 0; s < ns; s++)
-        for (int k = eoff[s]; k < eoff[s + 1]; k++) {
+    for (int i = 0; i < ns; i++) {
+        const int s = site[i];
+        site_e[s] = se[i];
+        for (int k = eoff[i]; k < eoff[i + 1]; k++) {
             const double g[3] = {dx[k], dy[k], dz[k]}, v[3] = {vx[k], vy[k], vz[k]};
             for (int a = 0; a < 3; a++) {
                 f[3*center[s] + a] += g[a];
@@ -1013,6 +1023,7 @@ static void finish_fallback(MtprCudaPot* P)
                 for (int b = 0; b < 3; b++) w[a*3 + b] -= g[a] * v[b];
             }
         }
+    }
 }
 
 static void sync_all(MtprCudaPot* P)
@@ -1027,7 +1038,7 @@ void mtpr_cuda_cancel(MtprCudaPot* P)
     sync_all(P);
     P->nsub = 0;
     P->sub_end = 0;
-    P->fallback = false;
+    P->host_chunks.clear();
 }
 
 void mtpr_cuda_finish(MtprCudaPot* P)
@@ -1040,19 +1051,24 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     }
     if (P->sub_end < ns) mtpr_cuda_submit(P, P->sub_end, ns);
 
-    if (P->fallback) {
-        sync_all(P);
-        finish_fallback(P);
-        return;
+    if (P->nsub == 0) {                       // no chunk ran on the device
+        std::memset(P->h_out.p, 0, L.out_bytes);
+    } else {
+        char* d_out = static_cast<char*>(P->d_out.p);
+        double* vir_site = static_cast<double*>(P->vir_site.p);
+        for (int k = 1; k < MtprCudaPot::NKS; k++) {
+            CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
+            CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
+        }
+        // host-chunk sites have no device virial: zero their slots (stale from earlier batches)
+        for (const auto& r : P->host_chunks)
+            CUDA_CHECK(cudaMemsetAsync(vir_site + 9 * (size_t)r.first, 0,
+                                       sizeof(double) * 9 * (size_t)(r.second - r.first), P->ks[0]));
+        mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(vir_site, ns, at<double>(d_out, L.virial));
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
+        CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
     }
-    char* d_out = static_cast<char*>(P->d_out.p);
-    for (int k = 1; k < MtprCudaPot::NKS; k++) {
-        CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
-        CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
-    }
-    mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(static_cast<double*>(P->vir_site.p), ns,
-                                             at<double>(d_out, L.virial));
-    CUDA_CHECK(cudaGetLastError());
-    CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
-    CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
+    if (!P->host_chunks.empty())
+        eval_host_chunks(P);
 }
