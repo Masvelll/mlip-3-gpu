@@ -47,7 +47,10 @@ protected:
 
     std::vector<double> grad_cache_;                                        //Per site: moments and their site energy derivatives, kept by CalcEFSForGrad for the next AccumulateEFSCombinationGrad
     std::vector<int> grad_cache_count_;                                     //Per site: neighbor count of the cached site, -1 if not cached
-    std::vector<double> grad_cache_d0_;                                     //Per site: its first neighbor distance (with the count, checks that the neighborhood is the same)
+    std::vector<Neighborhood> grad_cache_nbhs_;                             //Exact input snapshot, indexed by central atom rather than traversal order
+    std::vector<int> grad_cache_model_ints_;                                //Potential structure and atom type mapping used by the cached forward pass
+    std::vector<double> grad_cache_model_doubles_;                          //Coefficients and radial parameters (publicly mutable, so a version counter is insufficient)
+    bool GradCacheModelState(std::vector<int>& ints, std::vector<double>& doubles);
     const Configuration* grad_cache_cfg_ = nullptr;                         //Configuration the cache belongs to
     bool grad_cache_fill_ = false;                                          //CalcSiteEnergyDersFlat stores into the cache
     bool grad_cache_use_ = false;                                           //AccumulateCombinationGradFlat may read the cache
