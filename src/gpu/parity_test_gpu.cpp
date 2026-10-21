@@ -62,8 +62,9 @@ static void compare(Dev& d, const Configuration& a, const EFS& r)
 
 //! Full neighbor list of a configuration as pair_style mlip hands it to MLIP: local atoms
 //! 0..n-1, then their periodic images (ghosts); neighbors out to rcut (cutoff + skin; the GPU
-//! path filters by the cutoff); ilist a permutation of the local atoms; a special-bond bit on
-//! every fifth neighbor index (MLIP masks it).
+//! path filters by the cutoff); ilist a permutation of the local atoms that keeps nearby
+//! indices together (reversed, shuffled within groups of 16), so chunks of consecutive sites
+//! stay local as in LAMMPS; a special-bond bit on every fifth neighbor index (MLIP masks it).
 struct LammpsList
 {
     int inum = 0, nall = 0;
@@ -120,8 +121,10 @@ struct LammpsList
             firstneigh[i] = nbr[i].data();
         }
         ilist.resize(n);
-        std::iota(ilist.begin(), ilist.end(), 0);
-        std::shuffle(ilist.begin(), ilist.end(), std::mt19937(seed));
+        std::iota(ilist.rbegin(), ilist.rend(), 0);
+        std::mt19937 rng(seed);
+        for (int g = 0; g < n; g += 16)
+            std::shuffle(ilist.begin() + g, ilist.begin() + std::min(n, g + 16), rng);
     }
 };
 
