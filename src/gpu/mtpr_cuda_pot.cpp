@@ -294,7 +294,7 @@ bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* nu
     en = 0.0;
     for (int ii = 0; ii < inum; ii++) en += H.site_e[ii];
     if (site_en != nullptr)
-        for (int ii = 0; ii < inum; ii++) site_en[ii] = H.site_e[ii];
+        for (int ii = 0; ii < inum; ii++) site_en[ilist[ii]] = H.site_e[ii];
     for (int i = 0; i < nall; i++)
         for (int a = 0; a < 3; a++)
             f[i][a] += H.force[3*i + a];

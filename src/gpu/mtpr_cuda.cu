@@ -25,7 +25,9 @@
  *   Production path (mtpr_cuda_host/submit/finish) uses "positions mode": the host sends
  *   atom positions + types once and, per neighbor, only its atom index and a packed
  *   integer lattice shift (8 bytes instead of 40), in chunks that are copied on one
- *   stream and computed on another while the host fills the next chunk.
+ *   stream and computed on another while the host fills the next chunk. A chunk with a
+ *   neighborhood too large for the block kernel is left out and evaluated on finish through
+ *   mtpr_cuda_eval (explicit vectors of its kept neighbors); the other chunks still run here.
  *
  *   The Phase 2 thread-per-site kernel (mtpr_site_kernel, which runs the shared
  *   mtpr_flat_site core) is kept as a fallback when a neighborhood is too large for
@@ -34,6 +36,8 @@
  *     MLIP_GPU_KERNEL=site       force the thread-per-site kernel
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
+ *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
+ *                                free device memory); larger batches run in chunks of sites
  */
 #include "mtpr_cuda.h"
 
@@ -194,15 +198,18 @@ struct MtprCudaPot
     std::vector<cudaEvent_t> ev;          // per chunk: its H2D copy is done
     cudaEvent_t ev_zero = nullptr;        // force memset done
     cudaEvent_t ev_join[NKS] = {};        // compute stream k done
-    int  nsub = 0;            // chunks submitted in the current batch
+    int  nsub = 0;            // chunks submitted to the device in the current batch
     int  sub_end = 0;         // sites submitted so far
-    bool fallback = false;    // some chunk cannot use the block kernel -> redo on finish
+    std::vector<std::pair<int, int>> host_chunks;   // site ranges the block kernel cannot take:
+                                                    // evaluated on finish (eval_host_chunks)
 
     bool force_site_kernel = false;
     int  tpb = 128;
     bool tpb_env = false;     // block size set by MLIP_GPU_TPB
-    int  max_shmem = 48 * 1024;   // opt-in dynamic shared memory limit of the device
-    int  shmem_set = 48 * 1024;   // currently configured limit on mtpr_block_kernel
+    int  max_shmem = 0;       // dynamic shared memory limit of mtpr_block_kernel on this device
+                              // (device opt-in limit minus the kernel's static shared memory)
+    size_t scratch_limit = 0; // bytes of thread-per-site scratch per launch (MLIP_GPU_SCRATCH_MB;
+                              // 0: half the free device memory)
 };
 
 // ---------------------------------------------------------------------------------------
@@ -521,29 +528,31 @@ __global__ void mtpr_virial_reduce(const double* vir_site, int nsites, double* v
     if (tid == 0) virial[c] = buf[0];
 }
 
-//! One thread == one site (Phase 2 kernel; fallback).
+//! One thread == one site (Phase 2 kernel; fallback), for sites s0 .. s0+nsites-1. The scratch
+//! holds only these sites (per-neighbor scratch counted from site_off[s0]).
 __global__ void mtpr_site_kernel(
-    MtprFlatPot P, int nsites,
+    MtprFlatPot P, int s0, int nsites,
     const int* count, const int* type_central, const int* site_off,
     const double* vx, const double* vy, const double* vz,
     const double* dists, const int* ntype,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
-    // per-site scratch bases (pre-sized to config maxima)
+    // per-site scratch bases (pre-sized to chunk maxima)
     double* g_rb_vals, double* g_rb_ders, double* g_mom, double* g_seders, double* g_nbr,
     int R, int amc)
 {
-    int s = blockIdx.x * blockDim.x + threadIdx.x;
-    if (s >= nsites) return;
+    const int ls = blockIdx.x * blockDim.x + threadIdx.x;    // site within the chunk
+    if (ls >= nsites) return;
+    const int s = s0 + ls;
 
     const int off = site_off[s];
     const int cnt = count[s];
 
     MtprFlatScratch S;
-    S.rb_vals     = g_rb_vals + (size_t)s * R;
-    S.rb_ders     = g_rb_ders + (size_t)s * R;
-    S.moment_vals = g_mom     + (size_t)s * amc;
-    S.se_ders     = g_seders  + (size_t)s * amc;
-    S.nbr         = g_nbr     + (size_t)mtpr_flat_nbr_scratch(P) * off;   // this site's slice
+    S.rb_vals     = g_rb_vals + (size_t)ls * R;
+    S.rb_ders     = g_rb_ders + (size_t)ls * R;
+    S.moment_vals = g_mom     + (size_t)ls * amc;
+    S.se_ders     = g_seders  + (size_t)ls * amc;
+    S.nbr         = g_nbr     + (size_t)mtpr_flat_nbr_scratch(P) * (off - site_off[s0]);   // this site's slice
 
     double energy = 0.0;
     mtpr_flat_site(P, S, cnt, type_central[s],
@@ -675,6 +684,8 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
         const int v = std::atoi(t);
         if (v >= 32 && v <= 1024 && v % 32 == 0) { P->tpb = v; P->tpb_env = true; }
     }
+    if (const char* m = std::getenv("MLIP_GPU_SCRATCH_MB"))
+        P->scratch_limit = (size_t)std::max(0, std::atoi(m)) << 20;
 
     CUDA_CHECK(cudaStreamCreate(&P->cs));
     for (int k = 0; k < MtprCudaPot::NKS; k++) {
@@ -683,13 +694,30 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     }
     CUDA_CHECK(cudaEventCreateWithFlags(&P->ev_zero, cudaEventDisableTiming));
 
-    int dev = 0, cc_major = 0;
+    int dev = 0, cc_major = 0, optin = 0;
     CUDA_CHECK(cudaGetDevice(&dev));
-    CUDA_CHECK(cudaDeviceGetAttribute(&P->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
+    CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+    // Static + dynamic shared memory must fit the opt-in limit. The kernel's dynamic limit
+    // (default 48 KB minus its static part, warp_tot) is a per-device setting shared by all
+    // potentials, so raise it once to the device maximum: every potential on the device sets
+    // the same value, and none can lower it under another.
+    cudaFuncAttributes fa;
+    CUDA_CHECK(cudaFuncGetAttributes(&fa, mtpr_block_kernel));
+    P->max_shmem = optin - (int)fa.sharedSizeBytes;
+    if (P->max_shmem > fa.maxDynamicSharedSizeBytes)
+        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
+                   cudaFuncAttributeMaxDynamicSharedMemorySize, P->max_shmem));
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
+    // registers cap the block size; a larger MLIP_GPU_TPB would fail to launch
+    if (P->tpb > fa.maxThreadsPerBlock) {
+        const int v = fa.maxThreadsPerBlock / 32 * 32;
+        std::fprintf(stderr, "mtpr_cuda: MLIP_GPU_TPB=%d exceeds the block kernel limit %d, using %d\n",
+                     P->tpb, fa.maxThreadsPerBlock, v);
+        P->tpb = v;
+    }
     return P;
 }
 
@@ -714,20 +742,13 @@ void mtpr_cuda_free(MtprCudaPot* P)
     delete P;
 }
 
-//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets
-//! *shmem and raises the kernel's dynamic shared memory limit when needed.
-static bool block_kernel_ok(MtprCudaPot* P, const int* off, int n, size_t* shmem)
+//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets *shmem.
+static bool block_kernel_ok(const MtprCudaPot* P, const int* off, int n, size_t* shmem)
 {
     int max_cnt = 0;
     for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
     *shmem = block_shmem_bytes(P->Pd, max_cnt);
-    if (P->force_site_kernel || *shmem > (size_t)P->max_shmem) return false;
-    if ((int)*shmem > P->shmem_set) {
-        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
-                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)*shmem));
-        P->shmem_set = (int)*shmem;
-    }
-    return true;
+    return !P->force_site_kernel && *shmem <= (size_t)P->max_shmem;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -779,18 +800,45 @@ void mtpr_cuda_eval(MtprCudaPot* P,
         mtpr_block_kernel<<<nsites, P->tpb, shmem>>>(Ph, P->chain, B, 0,
             d_e, d_dx, d_dy, d_dz, nullptr, nullptr);
     } else {
-        double* g_rb_vals = P->rb_vals.get<double>((size_t)nsites*R);
-        double* g_rb_ders = P->rb_ders.get<double>((size_t)nsites*R);
-        double* g_mom     = P->mom.get<double>((size_t)nsites*amc);
-        double* g_seders  = P->seders.get<double>((size_t)nsites*amc);
-        double* g_nbr     = P->nbr.get<double>((size_t)mtpr_flat_nbr_scratch(Ph)*nn);
+        // The thread-per-site scratch (per site 2*(R + amc) doubles, per neighbor
+        // mtpr_flat_nbr_scratch doubles: ~205 KiB per site at level 24 with 90 neighbors) is
+        // bounded by running the sites in chunks; sites are independent, so the results do not
+        // depend on the chunking. Default limit: half the free memory, counting the scratch
+        // already held (it is freed when it grows).
+        const size_t per_site = sizeof(double) * 2 * ((size_t)R + amc);
+        const size_t per_nbr  = sizeof(double) * mtpr_flat_nbr_scratch(Ph);
+        size_t limit = P->scratch_limit;
+        if (limit == 0) {
+            size_t free_b = 0, total_b = 0;
+            CUDA_CHECK(cudaMemGetInfo(&free_b, &total_b));
+            limit = (free_b + P->rb_vals.cap + P->rb_ders.cap + P->mom.cap + P->seders.cap + P->nbr.cap) / 2;
+        }
+        std::vector<int> cut(1, 0);           // chunk c = sites cut[c] .. cut[c+1]-1, at least one
+        size_t bytes = 0, max_sites = 0, max_nbrs = 1;
+        for (int s = 0; s < nsites; s++) {
+            const size_t b = per_site + per_nbr * count[s];
+            if (s > cut.back() && bytes + b > limit) { cut.push_back(s); bytes = 0; }
+            bytes += b;
+        }
+        cut.push_back(nsites);
+        for (size_t c = 0; c + 1 < cut.size(); c++) {
+            max_sites = std::max(max_sites, (size_t)(cut[c + 1] - cut[c]));
+            max_nbrs  = std::max(max_nbrs, (size_t)(site_off[cut[c + 1]] - site_off[cut[c]]));
+        }
+        double* g_rb_vals = P->rb_vals.get<double>(max_sites * R);
+        double* g_rb_ders = P->rb_ders.get<double>(max_sites * R);
+        double* g_mom     = P->mom.get<double>(max_sites * amc);
+        double* g_seders  = P->seders.get<double>(max_sites * amc);
+        double* g_nbr     = P->nbr.get<double>((size_t)mtpr_flat_nbr_scratch(Ph) * max_nbrs);
         const int TPB = 128;
-        const int blocks = (nsites + TPB - 1) / TPB;
-        mtpr_site_kernel<<<blocks, TPB>>>(
-            Ph, nsites, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
-            d_e, d_dx, d_dy, d_dz,
-            g_rb_vals, g_rb_ders, g_mom, g_seders, g_nbr,
-            R, amc);
+        for (size_t c = 0; c + 1 < cut.size(); c++) {      // same stream: chunks reuse the scratch
+            const int n = cut[c + 1] - cut[c];
+            mtpr_site_kernel<<<(n + TPB - 1) / TPB, TPB>>>(
+                Ph, cut[c], n, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
+                d_e, d_dx, d_dy, d_dz,
+                g_rb_vals, g_rb_ders, g_mom, g_seders, g_nbr,
+                R, amc);
+        }
     }
     CUDA_CHECK(cudaGetLastError());
 
@@ -822,7 +870,7 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     P->vir_site.get<double>((size_t)std::max(nsites, 1) * 9);
     P->nsub = 0;
     P->sub_end = 0;
-    P->fallback = false;
+    P->host_chunks.clear();
 
     MtprCudaHost H;
     H.off    = at<int>(in, L.off);
@@ -846,7 +894,6 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         std::abort();
     }
     P->sub_end = e;
-    if (P->fallback) return;
 
     char* h_in  = static_cast<char*>(P->h_in.p);
     char* d_in  = static_cast<char*>(P->d_in.p);
@@ -855,7 +902,7 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
 
     size_t shmem = 0;
     if (!block_kernel_ok(P, off + b, e - b, &shmem)) {
-        P->fallback = true;
+        P->host_chunks.emplace_back(b, e);
         return;
     }
 
@@ -904,12 +951,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     CUDA_CHECK(cudaGetLastError());
 }
 
-//! Host fallback for mtpr_cuda_finish: rebuild explicit vectors from the staging slab,
-//! evaluate with mtpr_cuda_eval (thread-per-site kernel if needed), scatter on the host.
-static void finish_fallback(MtprCudaPot* P)
+//! Sites of the chunks the block kernel cannot take (P->host_chunks), for mtpr_cuda_finish:
+//! rebuild explicit vectors of their kept neighbors from the staging slab, evaluate them with
+//! mtpr_cuda_eval (block kernel on the cutoff-filtered lists if they fit, else the
+//! thread-per-site kernel) and add them to the outputs, which hold the device chunks' results
+//! (or zeros).
+static void eval_host_chunks(MtprCudaPot* P)
 {
     const SlabLayout& L = P->L;
-    const int ns = L.nsites, na = L.natoms;
     void* h_in  = P->h_in.p;
     void* h_out = P->h_out.p;
     const int* off    = at<int>(h_in, L.off);
@@ -921,11 +970,17 @@ static void finish_fallback(MtprCudaPot* P)
     const double* lat = P->lat;
     const bool raw = P->cutoff > 0.0;
 
+    std::vector<int> site;                    // batch site of each evaluated site
+    for (const auto& r : P->host_chunks)
+        for (int s = r.first; s < r.second; s++) site.push_back(s);
+    const int ns = (int)site.size();
+
     // explicit neighbor vectors of the kept neighbors
     std::vector<int> count(ns), tc(ns), eoff(ns + 1, 0), ntype, enbr;
     std::vector<double> vx, vy, vz, dists;
-    for (int s = 0; s < ns; s++) {
-        tc[s] = atype[center[s]];
+    for (int i = 0; i < ns; i++) {
+        const int s = site[i];
+        tc[i] = atype[center[s]];
         const double* pc = pos + 3 * (size_t)center[s];
         for (int k = off[s]; k < off[s + 1]; k++) {
             const int n = raw ? (nbr[k] & MTPR_CUDA_NEIGHMASK) : nbr[k];
@@ -935,9 +990,9 @@ static void finish_fallback(MtprCudaPot* P)
                 for (int a = 0; a < 3; a++) v[a] = pn[a] - pc[a];
             } else {
                 const int sh = shift[k];
-                const double i = (sh & 1023) - 512, j = ((sh >> 10) & 1023) - 512, m = ((sh >> 20) & 1023) - 512;
+                const double i0 = (sh & 1023) - 512, i1 = ((sh >> 10) & 1023) - 512, i2 = ((sh >> 20) & 1023) - 512;
                 for (int a = 0; a < 3; a++)
-                    v[a] = (pn[a] + (i * lat[a] + j * lat[3 + a] + m * lat[6 + a])) - pc[a];
+                    v[a] = (pn[a] + (i0 * lat[a] + i1 * lat[3 + a] + i2 * lat[6 + a])) - pc[a];
             }
             const double d = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
             if (raw && !(d < P->cutoff)) continue;
@@ -946,21 +1001,21 @@ static void finish_fallback(MtprCudaPot* P)
             ntype.push_back(atype[n]);
             enbr.push_back(n);
         }
-        eoff[s + 1] = (int)vx.size();
-        count[s] = eoff[s + 1] - eoff[s];
+        eoff[i + 1] = (int)vx.size();
+        count[i] = eoff[i + 1] - eoff[i];
     }
     const int nt = eoff[ns];
-    std::vector<double> dx(nt), dy(nt), dz(nt);
-    double* site_e = at<double>(h_out, L.site_e);
+    std::vector<double> se(ns), dx(nt), dy(nt), dz(nt);
     mtpr_cuda_eval(P, ns, nt, count.data(), tc.data(), eoff.data(), vx.data(), vy.data(), vz.data(),
-                   dists.data(), ntype.data(), site_e, dx.data(), dy.data(), dz.data());
+                   dists.data(), ntype.data(), se.data(), dx.data(), dy.data(), dz.data());
 
+    double* site_e = at<double>(h_out, L.site_e);
     double* f = at<double>(h_out, L.force);
     double* w = at<double>(h_out, L.virial);
-    std::memset(f, 0, sizeof(double) * 3 * (size_t)na);
-    std::memset(w, 0, sizeof(double) * 9);
-    for (int s = 0; s < ns; s++)
-        for (int k = eoff[s]; k < eoff[s + 1]; k++) {
+    for (int i = 0; i < ns; i++) {
+        const int s = site[i];
+        site_e[s] = se[i];
+        for (int k = eoff[i]; k < eoff[i + 1]; k++) {
             const double g[3] = {dx[k], dy[k], dz[k]}, v[3] = {vx[k], vy[k], vz[k]};
             for (int a = 0; a < 3; a++) {
                 f[3*center[s] + a] += g[a];
@@ -968,6 +1023,7 @@ static void finish_fallback(MtprCudaPot* P)
                 for (int b = 0; b < 3; b++) w[a*3 + b] -= g[a] * v[b];
             }
         }
+    }
 }
 
 static void sync_all(MtprCudaPot* P)
@@ -982,7 +1038,7 @@ void mtpr_cuda_cancel(MtprCudaPot* P)
     sync_all(P);
     P->nsub = 0;
     P->sub_end = 0;
-    P->fallback = false;
+    P->host_chunks.clear();
 }
 
 void mtpr_cuda_finish(MtprCudaPot* P)
@@ -995,19 +1051,24 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     }
     if (P->sub_end < ns) mtpr_cuda_submit(P, P->sub_end, ns);
 
-    if (P->fallback) {
-        sync_all(P);
-        finish_fallback(P);
-        return;
+    if (P->nsub == 0) {                       // no chunk ran on the device
+        std::memset(P->h_out.p, 0, L.out_bytes);
+    } else {
+        char* d_out = static_cast<char*>(P->d_out.p);
+        double* vir_site = static_cast<double*>(P->vir_site.p);
+        for (int k = 1; k < MtprCudaPot::NKS; k++) {
+            CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
+            CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
+        }
+        // host-chunk sites have no device virial: zero their slots (stale from earlier batches)
+        for (const auto& r : P->host_chunks)
+            CUDA_CHECK(cudaMemsetAsync(vir_site + 9 * (size_t)r.first, 0,
+                                       sizeof(double) * 9 * (size_t)(r.second - r.first), P->ks[0]));
+        mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(vir_site, ns, at<double>(d_out, L.virial));
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
+        CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
     }
-    char* d_out = static_cast<char*>(P->d_out.p);
-    for (int k = 1; k < MtprCudaPot::NKS; k++) {
-        CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
-        CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
-    }
-    mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(static_cast<double*>(P->vir_site.p), ns,
-                                             at<double>(d_out, L.virial));
-    CUDA_CHECK(cudaGetLastError());
-    CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
-    CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
+    if (!P->host_chunks.empty())
+        eval_host_chunks(P);
 }

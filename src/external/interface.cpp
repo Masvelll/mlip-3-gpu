@@ -67,7 +67,7 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
                             double** f,                    // output parameter: forces on atoms (cartesian, n x 3 double numbers)
                             double& en,                    // output parameter: summ of site energies 
                             double* stresses,              // output parameter: stresses in eV (9 double numbers)
-                            double* site_en=nullptr,       // output parameter: array of site energies (inum double numbers). if =nullptr while call no site energy calculation is done
+                            double* site_en=nullptr,       // output parameter: array of site energies, indexed by atom like x (LAMMPS eatom). if =nullptr while call no site energy calculation is done
                             double** site_virial=nullptr)  // output parameter: array of site energies (inum double numbers). if =nullptr while call no virial-stress-per-atom calculation is done
 {
     try
@@ -189,7 +189,7 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
                     for (int i=0; i<cfg.nbhs.size(); i++)
                     {
                         Neighborhood& nbh = cfg.nbhs[i];
-                        site_en[i] = ((AnyLocalMLIP*)MLIP_wrp->p_mlip)->SiteEnergy(nbh);
+                        site_en[nbh.my_ind] = ((AnyLocalMLIP*)MLIP_wrp->p_mlip)->SiteEnergy(nbh);
                     }
 
         en = cfg.energy;
