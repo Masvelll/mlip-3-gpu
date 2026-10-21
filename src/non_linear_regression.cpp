@@ -188,13 +188,19 @@ bool NonLinearRegression::CalcObjectiveFunctionGradGpu(vector<Configuration>& tr
     if (!gpu_loss_->Prepare(*mtp, training_set))
         return false;
 
-    gpu_loss_->Forward();
+    if (!gpu_loss_->Forward()) return false;
+    const double saved_loss = loss_;
+    const std::vector<double> saved_grad = loss_grad_;
     for (int i = 0; i < gpu_loss_->LocalCount(); i++) {
         Configuration& cfg = gpu_loss_->Computed(i);
         const double dLdE = AddLossDers(training_set[gpu_loss_->LocalIndex(i)], cfg);
         gpu_loss_->SetDers(i, dLdE, dLdF, dLdS);
     }
-    gpu_loss_->Gradient(loss_grad_);
+    if (!gpu_loss_->Gradient(loss_grad_)) {
+        loss_ = saved_loss;
+        loss_grad_ = saved_grad;
+        return false;
+    }
     return true;
 #else
     if (!gpu_warned_)

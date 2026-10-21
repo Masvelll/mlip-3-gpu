@@ -4,6 +4,7 @@
  */
 #include "mtpr_cuda_loss.h"
 #include "mtpr_cuda_train.h"
+#include "mtpr_cuda_train_limits.h"
 
 #include <cuda_runtime.h>
 #include <chrono>
@@ -11,6 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <stdexcept>
+#include <climits>
 #include <unistd.h>
 
 static double wall()
@@ -21,7 +24,7 @@ static double wall()
 #ifdef MLIP_MPI
 //! Concatenation of the ranks' arrays on rank 0 of comm (in rank order); counts[r] = size on rank r.
 template <class T>
-static void gather_to_leader(const std::vector<T>& mine, std::vector<T>& all, const std::vector<int>& counts,
+static bool gather_to_leader(const std::vector<T>& mine, std::vector<T>& all, const std::vector<int>& counts,
                              MPI_Datatype type, MPI_Comm comm)
 {
     int rank = 0;
@@ -29,16 +32,22 @@ static void gather_to_leader(const std::vector<T>& mine, std::vector<T>& all, co
     std::vector<int> displs(counts.size());
     int tot = 0;
     for (size_t r = 0; r < counts.size(); r++) { displs[r] = tot; tot += counts[r]; }
-    if (rank == 0) all.resize(tot);
+    int ok = 1;
+    if (rank == 0) {
+        try { all.resize(tot); }
+        catch (const std::exception&) { ok = 0; }
+    }
+    MPI_Bcast(&ok, 1, MPI_INT, 0, comm);
+    if (!ok) return false;
     MPI_Gatherv(const_cast<T*>(mine.data()), (int)mine.size(), type, all.data(),
                 const_cast<int*>(counts.data()), displs.data(), type, 0, comm);
+    return true;
 }
 #endif
 
 //! Fingerprint of what the GPU copy of this rank's configurations is built from: per configuration
 //! its size, lattice, neighborhood cutoff, atom types and positions, and the number of its
-//! neighborhoods and their neighbor counts (FNV-1a over 64-bit words, O(atoms)). Neighbor lists
-//! edited directly, without a change in any of these, are not detected.
+//! neighborhoods including every uploaded neighbor field (FNV-1a over 64-bit words).
 static uint64_t set_fingerprint(const std::vector<Configuration>& set)
 {
     uint64_t h = 1469598103934665603ULL;
@@ -54,7 +63,17 @@ static uint64_t set_fingerprint(const std::vector<Configuration>& set)
             for (int a = 0; a < 3; a++) mixd(c.pos(i, a));
         }
         mix((uint64_t)c.nbhs.size());
-        for (const Neighborhood& nbh : c.nbhs) mix((uint64_t)nbh.count);
+        for (const Neighborhood& nbh : c.nbhs) {
+            mix((uint64_t)nbh.count);
+            mix((uint64_t)(int64_t)nbh.my_ind);
+            mix((uint64_t)(int64_t)nbh.my_type);
+            for (int j = 0; j < nbh.count; j++) {
+                mix((uint64_t)(int64_t)nbh.inds[j]);
+                mix((uint64_t)(int64_t)nbh.types[j]);
+                for (int a = 0; a < 3; a++) mixd(nbh.vecs[j][a]);
+                mixd(nbh.dists[j]);
+            }
+        }
     }
     return h;
 }
@@ -98,6 +117,27 @@ void MtprCudaLoss::InitGroups()
     groups_ = true;
 }
 
+// Publish the outcome before any dependent collective or accumulation. A failure disables
+// only this group; the caller recomputes this group's local contributions on the CPU.
+bool MtprCudaLoss::Finish(int ok, const std::string& why)
+{
+#ifdef MLIP_MPI
+    MPI_Bcast(&ok, 1, MPI_INT, 0, gcomm_);
+#endif
+    if (!ok) {
+        active_ = false;
+        slae_ = false;
+        if (grank_ == 0) {
+            std::fprintf(stderr, "WARNING: GPU training on GPU%d failed (%s); its configurations are evaluated on the CPU\n",
+                         gpu_, why.c_str());
+            mtpr_train_free(dev_);
+            dev_ = nullptr;
+            cudaGetLastError();
+        }
+    }
+    return ok != 0;
+}
+
 bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
 {
     if (!groups_)
@@ -112,7 +152,15 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
         return false;
     }
 
-    int changed = !set_up_ || set.data() != set_ptr_ || set.size() != set_size_ ||
+    // Tables and the atomic-number mapping can change without changing their sizes (e.g.
+    // loading another potential into the same object). They determine uploaded graph/type data.
+    uint64_t pot_fp = 1469598103934665603ULL;
+    auto mix_table = [&pot_fp](const std::vector<int>& v) {
+        for (int x : v) pot_fp = (pot_fp ^ (uint64_t)(int64_t)x) * 1099511628211ULL;
+    };
+    mix_table(aib_); mix_table(ait_); mix_table(amm_); mix_table(pot.atomic_numbers);
+
+    int changed = !set_up_ || pot_fp != pot_fp_ || set.data() != set_ptr_ || set.size() != set_size_ ||
                   set_fingerprint(set) != set_fp_ ||
                   P_.Rsize != Pset_.Rsize || P_.C != Pset_.C || P_.K != Pset_.K || P_.R != Pset_.R ||
                   P_.aib_count != Pset_.aib_count || P_.ait_count != Pset_.ait_count ||
@@ -127,14 +175,23 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
     if (changed) {
         Setup(pot, set);
         set_fp_ = set_fingerprint(set);     // after Setup, which may rebuild neighborhoods
+        pot_fp_ = pot_fp;
     }
     if (!active_)
         return false;
 
     if (timing_) t0_ = wall();
-    if (grank_ == 0 && !mtpr_train_set_coeffs(dev_, P_))
-        ERROR("MtprCudaLoss: potential structure changed without a new setup");
-    return true;
+    int ok = 1;
+    std::string why;
+    if (grank_ == 0) {
+        try {
+            if (!mtpr_train_set_coeffs(dev_, P_)) {
+                ok = 0;
+                why = "potential structure changed without a new setup";
+            }
+        } catch (const std::exception& e) { ok = 0; why = e.what(); }
+    }
+    return Finish(ok, why);
 }
 
 // Gathers the group's configurations to the leader and uploads them; collective over mpi.comm.
@@ -144,6 +201,39 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
     set_ptr_ = set.data();
     set_size_ = set.size();
     Pset_ = P_;
+    // Release the old set even when packing/count checks below reject its replacement.
+    if (grank_ == 0) { mtpr_train_free(dev_); dev_ = nullptr; }
+
+    int pack_ok = 1;
+    std::string why;
+    size_t nc = 0, ns = 0, nn = 0, nx = 0;
+    // Check every count before multiplying or narrowing to MPI's signed int. The group
+    // totals are checked separately before the first Gatherv.
+    try {
+        if (set.size() > (size_t)INT_MAX) pack_ok = 0;
+        for (Configuration& cfg : set) {
+            if (cfg.nbh_cutoff != pot.CutOff()) cfg.InitNbhs(pot.CutOff());
+            if (cfg.nbhs.empty()) continue;
+            if (cfg.nbhs.size() != (size_t)cfg.size()) { pack_ok = 0; break; }
+            std::vector<bool> seen(cfg.size(), false);
+            nc++; ns += cfg.nbhs.size(); nx += 10 + 3 * (size_t)cfg.size();
+            if (!mtpr_train_counts_fit(nc, ns, nn, nx, 2 * nx)) { pack_ok = 0; break; }
+            for (const Neighborhood& nbh : cfg.nbhs) {
+                if (nbh.count < 0 || nbh.my_ind < 0 || nbh.my_ind >= cfg.size() ||
+                    pot.type_from_atomic_number(nbh.my_type) < 0) { pack_ok = 0; break; }
+                if (seen[nbh.my_ind]) { pack_ok = 0; break; }
+                seen[nbh.my_ind] = true;
+                nn += (size_t)nbh.count;
+                if (!mtpr_train_counts_fit(nc, ns, nn, nx, 2 * nx)) { pack_ok = 0; break; }
+                for (int j = 0; j < nbh.count; j++)
+                    if (nbh.inds[j] < 0 || nbh.inds[j] >= cfg.size() ||
+                        pot.type_from_atomic_number(nbh.types[j]) < 0) { pack_ok = 0; break; }
+            }
+            if (!pack_ok) break;
+        }
+        if (!pack_ok) why = "training set exceeds integer count limits or has unsupported atom indices/types";
+    } catch (const std::exception& e) { pack_ok = 0; why = e.what(); }
+      catch (const MlipException& e) { pack_ok = 0; why = e.What(); }
 
     // this rank's configurations (those with neighborhoods, as AddLossGrad) in a flat layout
     local_.clear();
@@ -153,7 +243,8 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
     std::vector<int> c_natoms, c_nsites, s_center, s_type, s_count, n_atom, n_type;
     std::vector<double> n_vec;                          // x, y, z, distance
     int xlen = 0, slen = 0;
-    for (int i = 0; i < (int)set.size(); i++) {
+    try {
+    if (pack_ok) for (int i = 0; i < (int)set.size(); i++) {
         Configuration& cfg = set[i];
         if (cfg.nbh_cutoff != pot.CutOff())
             cfg.InitNbhs(pot.CutOff());
@@ -191,14 +282,24 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
         soff_.push_back(slen);
         slen += 2 * (10 + 3 * cfg.size());
     }
-    xbuf_.assign(xlen, 0.0);
-    sbuf_.assign(slen, 0.0);
+    if (pack_ok) {
+        xbuf_.assign(xlen, 0.0);
+        sbuf_.assign(slen, 0.0);
+    }
+    } catch (const std::exception& e) { pack_ok = 0; why = e.what(); }
+      catch (const MlipException& e) { pack_ok = 0; why = e.What(); }
+#ifdef MLIP_MPI
+    int all_pack_ok = 0;
+    MPI_Allreduce(&pack_ok, &all_pack_ok, 1, MPI_INT, MPI_MIN, gcomm_);
+    pack_ok = all_pack_ok;
+#endif
+    if (!pack_ok && why.empty()) why = "a rank cannot pack its GPU training set";
 
     // gather to the leader (not on nodes without a GPU: the same answer in the whole group)
     const bool leader = grank_ == 0;
     int ok = 0;
-    std::string why;
-    if (ndev_ > 0) {
+    slae_ = false;
+    if (ndev_ > 0 && pack_ok) {
         int cnt[5] = {(int)c_natoms.size(), (int)s_center.size(), (int)n_atom.size(), xlen, slen};
         std::vector<int> all(5 * (size_t)gsize_);
 #ifdef MLIP_MPI
@@ -206,6 +307,18 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
 #else
         for (int k = 0; k < 5; k++) all[k] = cnt[k];
 #endif
+        int counts_ok = 1;
+        if (leader) {
+            size_t totals[5] = {};
+            for (int r = 0; r < gsize_; r++)
+                for (int k = 0; k < 5; k++) totals[k] += (size_t)all[5*r + k];
+            counts_ok = mtpr_train_counts_fit(totals[0], totals[1], totals[2], totals[3], totals[4]);
+        }
+#ifdef MLIP_MPI
+        MPI_Bcast(&counts_ok, 1, MPI_INT, 0, gcomm_);
+#endif
+        if (!counts_ok) why = "GPU group exceeds MPI integer count limits";
+        if (counts_ok) {
         std::vector<int> g_natoms, g_nsites, g_center, g_type, g_count, g_atom, g_ntype;
         std::vector<double> g_vec;
 #ifdef MLIP_MPI
@@ -213,20 +326,22 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
         for (int r = 0; r < gsize_; r++) {
             nc[r] = all[5*r]; ns[r] = all[5*r + 1]; nn[r] = all[5*r + 2]; nv[r] = 4 * all[5*r + 2];
         }
-        gather_to_leader(c_natoms, g_natoms, nc, MPI_INT, gcomm_);
-        gather_to_leader(c_nsites, g_nsites, nc, MPI_INT, gcomm_);
-        gather_to_leader(s_center, g_center, ns, MPI_INT, gcomm_);
-        gather_to_leader(s_type, g_type, ns, MPI_INT, gcomm_);
-        gather_to_leader(s_count, g_count, ns, MPI_INT, gcomm_);
-        gather_to_leader(n_atom, g_atom, nn, MPI_INT, gcomm_);
-        gather_to_leader(n_type, g_ntype, nn, MPI_INT, gcomm_);
-        gather_to_leader(n_vec, g_vec, nv, MPI_DOUBLE, gcomm_);
+        counts_ok = gather_to_leader(c_natoms, g_natoms, nc, MPI_INT, gcomm_) &&
+                    gather_to_leader(c_nsites, g_nsites, nc, MPI_INT, gcomm_) &&
+                    gather_to_leader(s_center, g_center, ns, MPI_INT, gcomm_) &&
+                    gather_to_leader(s_type, g_type, ns, MPI_INT, gcomm_) &&
+                    gather_to_leader(s_count, g_count, ns, MPI_INT, gcomm_) &&
+                    gather_to_leader(n_atom, g_atom, nn, MPI_INT, gcomm_) &&
+                    gather_to_leader(n_type, g_ntype, nn, MPI_INT, gcomm_) &&
+                    gather_to_leader(n_vec, g_vec, nv, MPI_DOUBLE, gcomm_);
+        if (!counts_ok) why = "host memory allocation failed while gathering the GPU training set";
 #else
         g_natoms = c_natoms; g_nsites = c_nsites; g_center = s_center; g_type = s_type; g_count = s_count;
         g_atom = n_atom; g_ntype = n_type; g_vec = n_vec;
 #endif
 
-        if (leader) {
+        if (leader && counts_ok) {
+          try {
             xcount_.resize(gsize_);
             xdispl_.resize(gsize_);
             int tot = 0;
@@ -272,6 +387,7 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
                     why = "cudaSetDevice(" + std::to_string(gpu_) + ") failed";
                 } else {
                     mtpr_train_free(dev_);
+                    dev_ = nullptr;
                     dev_ = mtpr_train_create(P_, buf, sizeof(buf));
                     if (dev_ == nullptr)
                         why = buf;
@@ -284,6 +400,14 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
                 }
             }
         }
+          catch (const std::exception& e) {
+              why = e.what();
+              mtpr_train_free(dev_);
+              dev_ = nullptr;
+              cudaGetLastError();
+          }
+        }
+        } // counts fit
         int sl = (ok && mtpr_train_slae_ok(dev_)) ? 1 : 0;
 #ifdef MLIP_MPI
         MPI_Bcast(&ok, 1, MPI_INT, 0, gcomm_);
@@ -294,6 +418,8 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
     active_ = ok != 0;
 
     // report (rank 0): how many GPUs serve how many configurations; reasons from the leaders
+    if (leader && ndev_ == 0)
+        std::fprintf(stderr, "WARNING: no CUDA device available; this group's configurations are evaluated on the CPU\n");
     if (leader && ndev_ > 0 && !ok) {
         char host[64] = {0};
         gethostname(host, sizeof(host) - 1);
@@ -318,7 +444,7 @@ void MtprCudaLoss::SetSlaeRows(int i, const double* w, const double* y)
     for (int r = 0; r < rows; r++) { s[r] = w[r]; s[rows + r] = y[r]; }
 }
 
-void MtprCudaLoss::Slae(std::vector<double>& M, std::vector<double>& v)
+bool MtprCudaLoss::Slae(std::vector<double>& M, std::vector<double>& v)
 {
     const double t0 = timing_ ? wall() : 0.0;
 #ifdef MLIP_MPI
@@ -327,8 +453,10 @@ void MtprCudaLoss::Slae(std::vector<double>& M, std::vector<double>& v)
 #else
     gsbuf_ = sbuf_;
 #endif
-    if (grank_ != 0)
-        return;
+    int ok = 1;
+    std::string why;
+    if (grank_ == 0) {
+      try {
     // rows in the device's order: configurations in group order, each [w (rows), y (rows)] in gsbuf_
     const int nrows = mtpr_train_slae_rows(dev_);
     sw_.resize(nrows);
@@ -344,18 +472,26 @@ void MtprCudaLoss::Slae(std::vector<double>& M, std::vector<double>& v)
     sM_.resize((size_t)n * n);
     sv_.resize(n);
     mtpr_train_slae(dev_, sw_.data(), sy_.data(), sM_.data(), sv_.data());
-    for (int i = 0; i < n; i++) {
+      } catch (const std::exception& e) { ok = 0; why = e.what(); }
+    }
+    if (!Finish(ok, why)) return false;
+    const int n = P_.C + P_.alpha_scalar_moments;
+    if (grank_ == 0) for (int i = 0; i < n; i++) {
         for (int j = i; j < n; j++) M[(size_t)i * n + j] += sM_[(size_t)i * n + j];
         v[i] += sv_[i];
     }
     if (timing_ && mpi.rank == 0)
         std::fprintf(stderr, "GPU training: least squares %.1f ms\n", 1e3 * (wall() - t0));
+    return true;
 }
 
-void MtprCudaLoss::Forward()
+bool MtprCudaLoss::Forward()
 {
     const bool leader = grank_ == 0;
+    int ok = 1;
+    std::string why;
     if (leader) {
+      try {
         mtpr_train_forward(dev_, ge_.data(), gf_.data(), gs_.data());
         // per configuration in group order: [energy, stresses (9), forces (3 natoms)]
         size_t p = 0, a = 0;
@@ -364,7 +500,9 @@ void MtprCudaLoss::Forward()
             for (int q = 0; q < 9; q++) gbuf_[p++] = gs_[9*c + q];
             for (int k = 0; k < 3 * gcfg_natoms_[c]; k++) gbuf_[p++] = gf_[a++];
         }
+      } catch (const std::exception& e) { ok = 0; why = e.what(); }
     }
+    if (!Finish(ok, why)) return false;
 #ifdef MLIP_MPI
     MPI_Scatterv(gbuf_.data(), xcount_.data(), xdispl_.data(), MPI_DOUBLE,
                  xbuf_.data(), (int)xbuf_.size(), MPI_DOUBLE, 0, gcomm_);
@@ -386,6 +524,7 @@ void MtprCudaLoss::Forward()
             for (int a = 0; a < 3; a++) cfg.force(k, a) = x[10 + 3*k + a];
     }
     if (timing_) { t_fwd_ = wall() - t0_; t_host0_ = wall(); }
+    return true;
 }
 
 void MtprCudaLoss::SetDers(int i, double dLdE, const std::vector<Vector3>& dLdF, const Matrix3& dLdS)
@@ -398,7 +537,7 @@ void MtprCudaLoss::SetDers(int i, double dLdE, const std::vector<Vector3>& dLdF,
         for (int a = 0; a < 3; a++) x[10 + 3*k + a] = dLdF[k][a];
 }
 
-void MtprCudaLoss::Gradient(std::vector<double>& grad)
+bool MtprCudaLoss::Gradient(std::vector<double>& grad)
 {
     const double t_host = timing_ ? wall() - t_host0_ : 0.0;
     const double t1 = timing_ ? wall() : 0.0;
@@ -408,7 +547,10 @@ void MtprCudaLoss::Gradient(std::vector<double>& grad)
 #else
     gbuf_ = xbuf_;
 #endif
+    int ok = 1;
+    std::string why;
     if (grank_ == 0) {
+      try {
         size_t p = 0, a = 0;
         for (size_t c = 0; c < gcfg_natoms_.size(); c++) {
             gde_[c] = gbuf_[p++];
@@ -418,9 +560,13 @@ void MtprCudaLoss::Gradient(std::vector<double>& grad)
         mtpr_train_grad_begin(dev_);
         mtpr_train_grad(dev_, gde_.data(), gdf_.data(), gds_.data());
         mtpr_train_grad_end(dev_, grad_.data());
-        for (size_t k = 0; k < grad_.size(); k++) grad[k] += grad_[k];
+      } catch (const std::exception& e) { ok = 0; why = e.what(); }
     }
+    if (!Finish(ok, why)) return false;
+    if (grank_ == 0)
+        for (size_t k = 0; k < grad_.size(); k++) grad[k] += grad_[k];
     if (timing_ && mpi.rank == 0)
         std::fprintf(stderr, "GPU training: forward %.1f ms, loss on the host %.1f ms, gradient %.1f ms\n",
                      1e3 * t_fwd_, 1e3 * t_host, 1e3 * (wall() - t1));
+    return true;
 }

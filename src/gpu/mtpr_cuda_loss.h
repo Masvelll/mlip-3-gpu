@@ -27,6 +27,7 @@
 #include "../mtpr_flat_core.h"
 #include "../common/comm.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct MtprCudaTrain;
@@ -43,15 +44,17 @@ public:
     //! configurations are not evaluated on a GPU.
     bool Prepare(MLMTPR& pot, std::vector<Configuration>& set);
 
+    //! Group operations return false on every group rank after any leader-side CUDA failure.
+    //! Outputs/accumulators are committed only on success; the caller can then retry on the CPU.
     //! Collective over the group: computed energies, forces and stresses of this rank's configurations.
-    void Forward();
+    bool Forward();
     int LocalCount() const { return (int)local_.size(); }       //!< this rank's configurations on the GPU
     int LocalIndex(int i) const { return local_[i]; }           //!< their indices in the training set
     Configuration& Computed(int i) { return computed_[i]; }     //!< configuration i with the computed E, F, S
     //! Derivatives of the loss w.r.t. energy, forces and stresses of local configuration i.
     void SetDers(int i, double dLdE, const std::vector<Vector3>& dLdF, const Matrix3& dLdS);
     //! Collective over the group: on the leader, adds the gradient of the group's loss to grad.
-    void Gradient(std::vector<double>& grad);
+    bool Gradient(std::vector<double>& grad);
 
     //! Whether this rank's group assembles the least-squares system on the GPU (after Prepare).
     bool SlaeAvailable() const { return active_ && slae_; }
@@ -60,9 +63,10 @@ public:
     void SetSlaeRows(int i, const double* w, const double* y);
     //! Collective over the group: on the leader, adds sum_r w_r x_r x_r^T over the group's rows to
     //! M (n x n, row-major, elements with j >= i, n = species + scalar moments) and sum_r w_r y_r x_r to v.
-    void Slae(std::vector<double>& M, std::vector<double>& v);
+    bool Slae(std::vector<double>& M, std::vector<double>& v);
 
 private:
+    bool Finish(int ok, const std::string& why);
     void InitGroups();
     void Setup(MLMTPR& pot, std::vector<Configuration>& set);
 
@@ -82,6 +86,7 @@ private:
     bool set_up_ = false;
     const Configuration* set_ptr_ = nullptr;
     size_t set_size_ = 0;
+    uint64_t pot_fp_ = 0;               // potential tables and atomic-number mapping
     uint64_t set_fp_ = 0;               // set_fingerprint at the setup
     MtprFlatPot P_{};                   // the potential's flat view (host), refreshed per Prepare
     std::vector<int> aib_, ait_, amm_;

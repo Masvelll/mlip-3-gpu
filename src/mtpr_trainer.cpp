@@ -293,6 +293,8 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
 
     logstrm1.precision(8);          // as AddToSLAE does, which the log output relies on
 
+    const double saved_scalar = lin_scalar;
+    const auto saved_eqn_count = lin_eqn_count;
     const double weight = 1;
     std::vector<double> w, y;
     for (int q = 0; q < gpu_loss_->LocalCount(); q++) {
@@ -307,8 +309,8 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
         const double den = d + fn*avef;
 
         // rows: energy, forces (atom-major), stresses
-        w.assign(1 + 3*N + 9, 0.0);
-        y.assign(1 + 3*N + 9, 0.0);
+        w.assign(1 + 3*cfg.size() + 9, 0.0);
+        y.assign(1 + 3*cfg.size() + 9, 0.0);
         if (cfg.has_energy()) {
             const double we = weight * wgt_energy(cfg);
             w[0] = we * d / den;
@@ -320,8 +322,9 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
             for (int ind = 0; ind < N; ind++)
                 for (int a = 0; a < 3; a++) {
                     const double wf = weight * wgt_forces(cfg, ind, a);
-                    w[1 + 3*ind + a] = wf * d / den;
-                    y[1 + 3*ind + a] = cfg.force(cfg.nbhs[ind].my_ind, a);
+                    const int atom = cfg.nbhs[ind].my_ind;
+                    w[1 + 3*atom + a] = wf * d / den;
+                    y[1 + 3*atom + a] = cfg.force(atom, a);
                 }
             for (int ind = 0; ind < cfg.size(); ind++) {
                 for (int a = 0; a < 3; a++)
@@ -333,8 +336,8 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
             for (int a = 0; a < 3; a++)
                 for (int b = 0; b < 3; b++) {
                     const double ws = weight * wgt_stress(cfg, a, b);
-                    w[1 + 3*N + 3*a + b] = ws;
-                    y[1 + 3*N + 3*a + b] = cfg.stresses[a][b];
+                    w[1 + 3*cfg.size() + 3*a + b] = ws;
+                    y[1 + 3*cfg.size() + 3*a + b] = cfg.stresses[a][b];
                 }
             for (int a = 0; a < 3; a++)
                 for (int b = 0; b < 3; b++)
@@ -343,7 +346,11 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
         }
         gpu_loss_->SetSlaeRows(q, w.data(), y.data());
     }
-    gpu_loss_->Slae(lin_matrix, lin_vector);
+    if (!gpu_loss_->Slae(lin_matrix, lin_vector)) {
+        lin_scalar = saved_scalar;
+        lin_eqn_count = saved_eqn_count;
+        return false;
+    }
     return true;
 #else
     (void)training_set;

@@ -50,15 +50,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <stdexcept>
+#include <limits>
+#include <memory>
 #include <vector>
 
-#define TRAIN_CHECK(call) do {                                           \
-    cudaError_t _e = (call);                                             \
-    if (_e != cudaSuccess) {                                             \
-        std::fprintf(stderr, "CUDA error %s at %s:%d: %s\n",            \
-            #call, __FILE__, __LINE__, cudaGetErrorString(_e));         \
-        std::abort();                                                    \
-    } } while (0)
+// CUDA errors are recovered by the group leader in MtprCudaLoss. Never terminate a rank:
+// the other ranks may already be waiting in the next group collective.
+#define TRAIN_CHECK(call) do { \
+    const cudaError_t e = (call); \
+    if (e != cudaSuccess) \
+        throw std::runtime_error(std::string(#call) + ": " + cudaGetErrorString(e)); \
+    } while (0)
 
 // Phase timing (profiling builds, -DMLIP_TRAIN_TIMING): thread 0 of each block adds the clock
 // cycles between phase boundaries (taken after the barriers) to g_train_tt[kernel][phase].
@@ -306,7 +309,7 @@ __device__ inline void build_tables(const TrainArgs& A, const TabCols& TC, doubl
             const double v[3] = {x, y, z};
             double w[3];
             for (int a = 0; a < 3; a++) {
-                w[a] = fc[a] - A.dLdF[3*nb + a];
+                w[a] = fc[a] - A.dLdF[3*(size_t)nb + a];
                 for (int b = 0; b < 3; b++) w[a] += sw[a*3 + b] * v[b];
             }
             T[(TC.w + 0)*n + j] = w[0];
@@ -583,9 +586,9 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs A)
         const int o = A.off[s], n = A.off[s + 1] - o, tc = A.stype[s], cf = A.scfg[s];
         const double sew = A.dLdE[cf];
         double sw[9], fc[3];
-        for (int q = 0; q < 9; q++) sw[q] = A.dLdS[9*cf + q];
+        for (int q = 0; q < 9; q++) sw[q] = A.dLdS[9*(size_t)cf + q];
         const int cen = A.center[s];
-        for (int a = 0; a < 3; a++) fc[a] = A.dLdF[3*cen + a];
+        for (int a = 0; a < 3; a++) fc[a] = A.dLdF[3*(size_t)cen + a];
 
         // ---- phase 1: tables, pass 1 (dloss_dsenders of the basic moments) ----
         double* T = ws + aib;
@@ -1032,6 +1035,8 @@ __global__ void slae_gemv(const double* X, const double* w, const double* y, int
 
 template <class T> static T* dev_alloc(size_t n)
 {
+    if (n > std::numeric_limits<size_t>::max() / sizeof(T))
+        throw std::runtime_error("GPU training allocation size overflow");
     T* p = nullptr;
     TRAIN_CHECK(cudaMalloc(&p, sizeof(T) * (n > 0 ? n : 1)));
     return p;
@@ -1040,7 +1045,9 @@ template <class T> static T* dev_alloc(size_t n)
 template <class T> static T* dev_upload(const T* h, size_t n)
 {
     T* p = dev_alloc<T>(n);
-    if (n > 0) TRAIN_CHECK(cudaMemcpy(p, h, sizeof(T) * n, cudaMemcpyHostToDevice));
+    try {
+        if (n > 0) TRAIN_CHECK(cudaMemcpy(p, h, sizeof(T) * n, cudaMemcpyHostToDevice));
+    } catch (...) { cudaFree(p); throw; }
     return p;
 }
 
@@ -1195,7 +1202,8 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len)
         return nullptr;
     }
 
-    MtprCudaTrain* T = new MtprCudaTrain();
+    std::unique_ptr<MtprCudaTrain, decltype(&mtpr_train_free)> owner(new MtprCudaTrain(), mtpr_train_free);
+    MtprCudaTrain* T = owner.get();
     T->Pd = Ph;
     T->ncoeff = Ph.Rsize + Ph.C + Ph.alpha_scalar_moments;
     T->d_coeffs = dev_upload(Ph.coeffs, T->ncoeff);
@@ -1267,7 +1275,7 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len)
     TRAIN_CHECK(cudaGetDevice(&dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->nsm, cudaDevAttrMultiProcessorCount, dev));
-    return T;
+    return owner.release();
 }
 
 static void free_set(MtprCudaTrain* T)
@@ -1598,6 +1606,8 @@ static void plan_slae(MtprCudaTrain* T)
     T->batch.assign(1, 0);
     size_t max_ent = 0, max_sites = 0, max_rows = 0;
     for (int c = 0; c < T->ncfgs; c++) {
+        if (bytes(c, c + 1) > budget)
+            throw std::runtime_error("one configuration exceeds the GPU least-squares memory budget");
         const int c0 = T->batch.back();
         if (c > c0 && bytes(c0, c + 1) > budget) T->batch.push_back(c);
     }
@@ -1623,6 +1633,12 @@ static void plan_slae(MtprCudaTrain* T)
 void mtpr_train_slae(MtprCudaTrain* T, const double* w, const double* y, double* M, double* v)
 {
     const int nsc = T->Pd.alpha_scalar_moments, n = T->Pd.C + nsc;
+    // Empty MPI groups contribute a zero system without launching zero-block grids.
+    if (T->ncfgs == 0) {
+        std::fill(M, M + (size_t)n * n, 0.0);
+        std::fill(v, v + n, 0.0);
+        return;
+    }
     if (T->batch.empty()) plan_slae(T);
     TRAIN_CHECK(cudaMemcpy(T->d_w, w, sizeof(double) * T->nrows, cudaMemcpyHostToDevice));
     TRAIN_CHECK(cudaMemcpy(T->d_y, y, sizeof(double) * T->nrows, cudaMemcpyHostToDevice));

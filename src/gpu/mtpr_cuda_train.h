@@ -46,6 +46,10 @@ struct MtprTrainSet
 
 struct MtprCudaTrain;
 
+//! CUDA failures throw std::runtime_error. MtprCudaLoss catches them on the group leader
+//! and broadcasts failure before any rank consumes an output or enters the next collective.
+//! A failed operation may have modified its output buffers; callers must discard them.
+
 //! Upload the potential's tables (host pointers in Phost). Returns nullptr and a reason in
 //! `why` if the GPU path does not apply (chain not in dependency order, R too large, ...).
 MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Phost, char* why, int why_len);
