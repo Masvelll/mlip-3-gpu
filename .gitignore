@@ -76,4 +76,5 @@ interface-lammps/lib_mlip_interface*.a
 bench/
 
 # agent handoff briefs (local working notes, not part of the code)
-*handoff*.md
+*handoff*
+*HANDOFF*
