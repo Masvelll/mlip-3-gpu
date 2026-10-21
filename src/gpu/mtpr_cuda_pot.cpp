@@ -12,22 +12,15 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <climits>
 #include <string>
 #include <unistd.h>
 #include <vector>
 
 MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
-    : MLMTPR_flat(fnm)          // Load() + PrepareFlat()
+    : MLMTPR(fnm)
 {
-    int ndev = 0;
-    cudaError_t e = cudaGetDeviceCount(&ndev);
-    if (e != cudaSuccess || ndev == 0)
-        ERROR(std::string("MLMTPR_cuda: no CUDA device available (") +
-              cudaGetErrorString(e) + ")");
-
-    // 1 GPU per MPI rank (domain decomposition), same model as mlip-2 nbh mode. The
-    // device is chosen by the rank's index on its node, so ranks spread over several
-    // nodes each get a distinct local GPU.
+    // All ranks participate even when only some nodes have usable devices.
     int local_rank = mpi.rank;
 #ifdef MLIP_MPI
     MPI_Comm node_comm;
@@ -35,23 +28,35 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
     MPI_Comm_rank(node_comm, &local_rank);
     MPI_Comm_free(&node_comm);
 #endif
-    // MLIP built without MPI but run under an MPI launcher (e.g. a serial library linked
-    // into MPI LAMMPS): take the node-local rank from the launcher's environment
     if (mpi.size == 1) {
         const char* vars[] = {"MPI_LOCALRANKID", "OMPI_COMM_WORLD_LOCAL_RANK",
                               "MV2_COMM_WORLD_LOCAL_RANK", "SLURM_LOCALID"};
         for (const char* v : vars)
             if (const char* val = std::getenv(v)) { local_rank = std::atoi(val); break; }
     }
-    const int dev = local_rank % ndev;
-    if (cudaSetDevice(dev) != cudaSuccess)
-        ERROR("MLMTPR_cuda: cudaSetDevice failed for device " + std::to_string(dev));
 
-    // report the rank -> host:GPU map (Message prints on rank 0 only)
+    int ndev = 0;
+    std::string why;
+    try {
+        if (!GetFlatPot(flat_, flat_aib_, flat_ait_, flat_amm_))
+            throw MtprCudaError("potential needs the CPU evaluator (magnetic or unsupported radial basis)");
+        const cudaError_t e = cudaGetDeviceCount(&ndev);
+        if (e != cudaSuccess || ndev == 0)
+            throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
+        device_ = local_rank % ndev;
+        SelectDevice();
+        dev_ = mtpr_cuda_upload(flat_pot());
+    } catch (const MtprCudaError& e) {
+        why = e.what();
+    } catch (const std::bad_alloc&) {
+        why = "not enough host memory for CUDA setup";
+    }
+    if (!why.empty()) DisableGpu(why);
+
     char host[64] = {0};
     gethostname(host, sizeof(host) - 1);
-    std::string me = "rank " + std::to_string(mpi.rank) + " -> " + host + ":GPU" +
-                     std::to_string(dev) + "/" + std::to_string(ndev);
+    std::string me = "rank " + std::to_string(mpi.rank) + " -> " + host +
+                     (dev_ ? ":GPU" + std::to_string(device_) + "/" + std::to_string(ndev) : ":CPU");
 #ifdef MLIP_MPI
     char buf[128] = {0};
     std::strncpy(buf, me.c_str(), sizeof(buf) - 1);
@@ -64,11 +69,9 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
 #endif
     Message("MLMTPR_cuda: " + me);
 
-    dev_ = mtpr_cuda_upload(flat_pot());
-
-    if (const char* c = std::getenv("MLIP_GPU_CHUNKS"))   // tuning override
+    if (const char* c = std::getenv("MLIP_GPU_CHUNKS"))
         chunks_ = std::atoi(c);
-    if (const char* t = std::getenv("MLIP_GPU_TIMING"))   // per-call host timing to stderr
+    if (const char* t = std::getenv("MLIP_GPU_TIMING"))
         timing_ = std::atoi(t) != 0;
 }
 
@@ -77,21 +80,47 @@ MLMTPR_cuda::~MLMTPR_cuda()
     mtpr_cuda_free(dev_);
 }
 
+void MLMTPR_cuda::SelectDevice()
+{
+    const cudaError_t e = cudaSetDevice(device_);
+    if (e != cudaSuccess)
+        throw MtprCudaError(std::string("cudaSetDevice failed: ") + cudaGetErrorString(e));
+}
+
+void MLMTPR_cuda::DisableGpu(const std::string& why)
+{
+    mtpr_cuda_free(dev_);  // waits for outstanding work; never throws during recovery
+    dev_ = nullptr;
+    cudaGetLastError();
+    std::fprintf(stderr, "WARNING: CUDA inference on rank %d unavailable (%s); using the CPU\n",
+                 mpi.rank, why.c_str());
+}
+
 void MLMTPR_cuda::CalcEFS(Configuration& cfg)
 {
-    ResetEFS(cfg);                                  // zero E/F/S, set has_* flags
-    if (cfg.nbh_cutoff != CutOff())
-        cfg.InitNbhs(CutOff());
-
-    if (!CalcEFS_positions(cfg)) {
-        if (!warned_explicit_)
-            Warning("MLMTPR_cuda: neighbor vectors are not lattice translates of atom positions; "
-                    "using the slower explicit-vector GPU path for such configurations");
-        warned_explicit_ = true;
-        CalcEFS_explicit(cfg);
+    if (dev_ != nullptr) {
+        try {
+            SelectDevice();
+            ResetEFS(cfg);
+            if (cfg.nbh_cutoff != CutOff())
+                cfg.InitNbhs(CutOff());
+            if (!CalcEFS_positions(cfg)) {
+                if (!warned_explicit_)
+                    Warning("MLMTPR_cuda: neighbor vectors are not lattice translates of atom positions; "
+                            "using the explicit-vector GPU path for such configurations");
+                warned_explicit_ = true;
+                CalcEFS_explicit(cfg);
+            }
+            cfg.features["EFS_by"] = "MultiMTP" + std::to_string(alpha_count);
+            return;
+        } catch (const MtprCudaError& e) {
+            DisableGpu(e.what());
+        } catch (const std::bad_alloc&) {
+            DisableGpu("not enough host memory for CUDA evaluation");
+        }
     }
-
-    cfg.features["EFS_by"] = "MultiMTP" + std::to_string(alpha_count);
+    // CalcEFS resets all outputs, so no partial GPU result can survive a failed batch.
+    MLMTPR::CalcEFS(cfg);
 }
 
 //! Inverse of a 3x3 matrix (rows = lattice vectors); false if singular.
@@ -118,7 +147,11 @@ bool MLMTPR_cuda::CalcEFS_positions(Configuration& cfg)
     const int nsites = (int)cfg.nbhs.size();
     const int natoms = cfg.size();
     int total = 0;
-    for (int s = 0; s < nsites; s++) total += cfg.nbhs[s].count;
+    for (int s = 0; s < nsites; s++) {
+        if (cfg.nbhs[s].count > INT_MAX - total)
+            throw MtprCudaError("neighbor count exceeds CUDA index range");
+        total += cfg.nbhs[s].count;
+    }
 
     double lat[9], ilat[9];
     for (int a = 0; a < 3; a++)
@@ -237,6 +270,25 @@ bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* nu
                              const int* types, double** f, double& en, double* stresses,
                              double* site_en)
 {
+    if (dev_ == nullptr) return false;
+    try {
+        SelectDevice();
+        return CalcLammpsGpu(inum, nall, ilist, numneigh, firstneigh, lattice, x,
+                             types, f, en, stresses, site_en);
+    } catch (const MtprCudaError& e) {
+        DisableGpu(e.what());
+    } catch (const std::bad_alloc&) {
+        DisableGpu("not enough host memory for CUDA evaluation");
+    }
+    // The device path only touches caller outputs after all CUDA operations succeed.
+    return false;
+}
+
+bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
+                             int* const* firstneigh, const double* lattice, double* const* x,
+                             const int* types, double** f, double& en, double* stresses,
+                             double* site_en)
+{
     const double t0 = timing_ ? wall() : 0.0;
 
     // relative types of all local + ghost atoms (LAMMPS types are 1-based)
@@ -259,7 +311,7 @@ bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* nu
 
     long total = 0;
     for (int ii = 0; ii < inum; ii++) total += numneigh[ilist[ii]];
-    if (total > 0x7fffffffL) return false;
+    if (total > INT_MAX) throw MtprCudaError("neighbor count exceeds CUDA index range");
 
     MtprCudaHost H = mtpr_cuda_host(dev_, inum, (int)total, nall, lattice, CutOff());
     if (nall > 0) {

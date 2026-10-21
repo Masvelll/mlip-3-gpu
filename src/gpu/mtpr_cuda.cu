@@ -46,14 +46,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <limits>
 #include <vector>
 
 #define CUDA_CHECK(call) do {                                            \
     cudaError_t _e = (call);                                             \
     if (_e != cudaSuccess) {                                             \
-        std::fprintf(stderr, "CUDA error %s at %s:%d: %s\n",            \
-            #call, __FILE__, __LINE__, cudaGetErrorString(_e));         \
-        std::abort();                                                    \
+        throw MtprCudaError(std::string(#call) + ": " + cudaGetErrorString(_e)); \
     } } while (0)
 
 //! Max Chebyshev basis size supported by the block kernel (per-thread register array).
@@ -107,11 +107,14 @@ struct DevBuf
     size_t cap = 0;
     template <class T> T* get(size_t n)
     {
+        if (n > (std::numeric_limits<size_t>::max() - 256) / sizeof(T) / 2)
+            throw MtprCudaError("device buffer size exceeds address range");
         const size_t bytes = n * sizeof(T);
         if (bytes > cap) {
-            if (p) CUDA_CHECK(cudaFree(p));
-            cap = bytes + bytes / 4 + 256;     // slack so slowly growing nbh counts don't realloc each step
-            CUDA_CHECK(cudaMalloc(&p, cap));
+            release();
+            const size_t next = bytes + bytes / 4 + 256;
+            CUDA_CHECK(cudaMalloc(&p, next));
+            cap = next;     // publish capacity only after a successful allocation
         }
         return static_cast<T*>(p);
     }
@@ -125,10 +128,13 @@ struct PinnedBuf
     size_t cap = 0;
     void* get(size_t bytes)
     {
+        if (bytes > (std::numeric_limits<size_t>::max() - 256) / 2)
+            throw MtprCudaError("pinned buffer size exceeds address range");
         if (bytes > cap) {
-            if (p) CUDA_CHECK(cudaFreeHost(p));
-            cap = bytes + bytes / 4 + 256;
-            CUDA_CHECK(cudaMallocHost(&p, cap));
+            release();
+            const size_t next = bytes + bytes / 4 + 256;
+            CUDA_CHECK(cudaMallocHost(&p, next));
+            cap = next;
         }
         return p;
     }
@@ -147,7 +153,7 @@ struct SlabLayout
     {
         nsites = ns; total = nt; natoms = na;
         size_t b = 0;
-        off    = b; b += sizeof(int) * (ns + 1);
+        off    = b; b += sizeof(int) * ((size_t)ns + 1);
         center = b; b += sizeof(int) * ns;
         nbr    = b; b += sizeof(int) * nt;
         shift  = b; b += sizeof(int) * nt;
@@ -171,6 +177,7 @@ template <class T> static T* at(void* base, size_t off)
 //! Persistent device tables + a copy of the scalar potential params + per-call workspace.
 struct MtprCudaPot
 {
+    int device = -1;
     MtprFlatPot Pd;          // same struct, but the pointer members reference device memory
     double* d_coeffs = nullptr;
     int*    d_aib = nullptr;
@@ -641,7 +648,9 @@ static bool build_chain_sched(const MtprFlatPot& Ph, std::vector<int>& buf, int 
 
 MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
 {
-    MtprCudaPot* P = new MtprCudaPot();
+    std::unique_ptr<MtprCudaPot, void (*)(MtprCudaPot*)> owner(new MtprCudaPot(), mtpr_cuda_free);
+    MtprCudaPot* P = owner.get();
+    CUDA_CHECK(cudaGetDevice(&P->device));
     P->Pd = Ph;              // copies scalar fields; pointers overwritten below
 
     const int coeff_count = Ph.Rsize + Ph.C + Ph.alpha_scalar_moments; // radial + linear
@@ -718,12 +727,18 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
                      P->tpb, fa.maxThreadsPerBlock, v);
         P->tpb = v;
     }
-    return P;
+    return owner.release();
 }
 
 void mtpr_cuda_free(MtprCudaPot* P)
 {
     if (!P) return;
+    int previous = -1;
+    cudaGetDevice(&previous);
+    if (P->device >= 0) {
+        cudaSetDevice(P->device);
+        cudaDeviceSynchronize();  // staging arrays may still be used by an interrupted batch
+    }
     cudaFree(P->d_coeffs); cudaFree(P->d_aib); cudaFree(P->d_ait); cudaFree(P->d_amm);
     if (P->d_chain) cudaFree(P->d_chain);
     for (cudaEvent_t e : P->ev) cudaEventDestroy(e);
@@ -740,6 +755,7 @@ void mtpr_cuda_free(MtprCudaPot* P)
     for (DevBuf* b : bufs) b->release();
     P->h_in.release(); P->h_out.release();
     delete P;
+    if (previous >= 0) cudaSetDevice(previous);
 }
 
 //! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets *shmem.
@@ -890,8 +906,7 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     const SlabLayout& L = P->L;
     if (e <= b) return;
     if (b != P->sub_end || e > L.nsites) {
-        std::fprintf(stderr, "mtpr_cuda_submit: sites must be submitted in order\n");
-        std::abort();
+        throw MtprCudaError("sites must be submitted in order");
     }
     P->sub_end = e;
 
@@ -927,9 +942,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         copy(L.shift, sizeof(int), nb0, nn);
 
     if ((int)P->ev.size() <= P->nsub) {
-        cudaEvent_t ev;
-        CUDA_CHECK(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming));
-        P->ev.push_back(ev);
+        P->ev.push_back(nullptr);
+        CUDA_CHECK(cudaEventCreateWithFlags(&P->ev.back(), cudaEventDisableTiming));
     }
     CUDA_CHECK(cudaEventRecord(P->ev[P->nsub], P->cs));
     cudaStream_t ks = P->ks[P->nsub % MtprCudaPot::NKS];

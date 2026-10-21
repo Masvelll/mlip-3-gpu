@@ -21,6 +21,14 @@
 #define MLIP_GPU_MTPR_CUDA_H
 
 #include "../mtpr_flat_core.h"
+#include <stdexcept>
+
+//! Recoverable device failure. Production callers discard the batch and evaluate it on the CPU.
+class MtprCudaError : public std::runtime_error
+{
+public:
+    explicit MtprCudaError(const std::string& why) : std::runtime_error(why) {}
+};
 
 //! Lattice shift (i, j, k) of a neighbor image, |i|,|j|,|k| <= MTPR_CUDA_SHIFT_MAX, packed
 //! in one int. The shift vector is i*lat[0] + j*lat[1] + k*lat[2] (lattice rows).
