@@ -25,6 +25,16 @@ else
 fi
 if [ ! -d "$LAMMPS_PATH/src" ]; then echo "Error: run ./preinstall.sh <path-to-lammps>"; exit 1; fi
 
+# Old serial archives export global C++ MPI symbols with MLIP-specific datatype
+# encodings. Weakening those symbols makes MLIP call LAMMPS's incompatible stubs.
+# Require an archive built with the private mlip_serial_mpi namespace instead.
+if nm -C --defined-only "$MLIP_LIB" 2>/dev/null | grep -Eq '[[:space:]][TW][[:space:]]MPI_Init\('; then
+  echo "Error: the MLIP archive contains legacy MPI stubs incompatible with LAMMPS."
+  echo "       Rebuild with 'make libinterface' using the updated MLIP sources."
+  echo "       Replace any older interface-lammps/lib_mlip_interface.a copy."
+  exit 1
+fi
+
 # CUDA runtime link flags, only for a GPU-enabled MLIP library
 CUDA_LINK=""
 if nm "$MLIP_LIB" 2>/dev/null | grep -q "mtpr_cuda_upload"; then
@@ -43,15 +53,6 @@ fi
 echo "Using MLIP library $MLIP_LIB"
 mkdir -p $LAMMPS_PATH/lib/mlip
 cp "$MLIP_LIB" $LAMMPS_PATH/lib/mlip/lib_mlip_interface.a
-# Weaken MLIP's embedded MPI stubs (serial MLIP build) so they don't collide with
-# LAMMPS's own STUBS library when building the serial LAMMPS target. No-op for MPI builds.
-if command -v objcopy >/dev/null 2>&1; then
-  ( cd $LAMMPS_PATH/lib/mlip \
-    && ar x lib_mlip_interface.a mpi_stubs.cpp.o 2>/dev/null \
-    && objcopy --weaken mpi_stubs.cpp.o \
-    && ar r lib_mlip_interface.a mpi_stubs.cpp.o \
-    && rm -f mpi_stubs.cpp.o )
-fi
 sed "s|@MLIP_CUDA_LINK@|$CUDA_LINK|" LAMMPS/Makefile.lammps.template > $LAMMPS_PATH/lib/mlip/Makefile.lammps
 cp -r LAMMPS/USER-MLIP/ $LAMMPS_PATH/src/
 cp LAMMPS/Install.sh $LAMMPS_PATH/src/USER-MLIP/
