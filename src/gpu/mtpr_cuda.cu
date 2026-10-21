@@ -34,6 +34,8 @@
  *     MLIP_GPU_KERNEL=site       force the thread-per-site kernel
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
+ *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
+ *                                free device memory); larger batches run in chunks of sites
  */
 #include "mtpr_cuda.h"
 
@@ -203,6 +205,8 @@ struct MtprCudaPot
     bool tpb_env = false;     // block size set by MLIP_GPU_TPB
     int  max_shmem = 0;       // dynamic shared memory limit of mtpr_block_kernel on this device
                               // (device opt-in limit minus the kernel's static shared memory)
+    size_t scratch_limit = 0; // bytes of thread-per-site scratch per launch (MLIP_GPU_SCRATCH_MB;
+                              // 0: half the free device memory)
 };
 
 // ---------------------------------------------------------------------------------------
@@ -521,29 +525,31 @@ __global__ void mtpr_virial_reduce(const double* vir_site, int nsites, double* v
     if (tid == 0) virial[c] = buf[0];
 }
 
-//! One thread == one site (Phase 2 kernel; fallback).
+//! One thread == one site (Phase 2 kernel; fallback), for sites s0 .. s0+nsites-1. The scratch
+//! holds only these sites (per-neighbor scratch counted from site_off[s0]).
 __global__ void mtpr_site_kernel(
-    MtprFlatPot P, int nsites,
+    MtprFlatPot P, int s0, int nsites,
     const int* count, const int* type_central, const int* site_off,
     const double* vx, const double* vy, const double* vz,
     const double* dists, const int* ntype,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
-    // per-site scratch bases (pre-sized to config maxima)
+    // per-site scratch bases (pre-sized to chunk maxima)
     double* g_rb_vals, double* g_rb_ders, double* g_mom, double* g_seders, double* g_nbr,
     int R, int amc)
 {
-    int s = blockIdx.x * blockDim.x + threadIdx.x;
-    if (s >= nsites) return;
+    const int ls = blockIdx.x * blockDim.x + threadIdx.x;    // site within the chunk
+    if (ls >= nsites) return;
+    const int s = s0 + ls;
 
     const int off = site_off[s];
     const int cnt = count[s];
 
     MtprFlatScratch S;
-    S.rb_vals     = g_rb_vals + (size_t)s * R;
-    S.rb_ders     = g_rb_ders + (size_t)s * R;
-    S.moment_vals = g_mom     + (size_t)s * amc;
-    S.se_ders     = g_seders  + (size_t)s * amc;
-    S.nbr         = g_nbr     + (size_t)mtpr_flat_nbr_scratch(P) * off;   // this site's slice
+    S.rb_vals     = g_rb_vals + (size_t)ls * R;
+    S.rb_ders     = g_rb_ders + (size_t)ls * R;
+    S.moment_vals = g_mom     + (size_t)ls * amc;
+    S.se_ders     = g_seders  + (size_t)ls * amc;
+    S.nbr         = g_nbr     + (size_t)mtpr_flat_nbr_scratch(P) * (off - site_off[s0]);   // this site's slice
 
     double energy = 0.0;
     mtpr_flat_site(P, S, cnt, type_central[s],
@@ -675,6 +681,8 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
         const int v = std::atoi(t);
         if (v >= 32 && v <= 1024 && v % 32 == 0) { P->tpb = v; P->tpb_env = true; }
     }
+    if (const char* m = std::getenv("MLIP_GPU_SCRATCH_MB"))
+        P->scratch_limit = (size_t)std::max(0, std::atoi(m)) << 20;
 
     CUDA_CHECK(cudaStreamCreate(&P->cs));
     for (int k = 0; k < MtprCudaPot::NKS; k++) {
@@ -789,18 +797,45 @@ void mtpr_cuda_eval(MtprCudaPot* P,
         mtpr_block_kernel<<<nsites, P->tpb, shmem>>>(Ph, P->chain, B, 0,
             d_e, d_dx, d_dy, d_dz, nullptr, nullptr);
     } else {
-        double* g_rb_vals = P->rb_vals.get<double>((size_t)nsites*R);
-        double* g_rb_ders = P->rb_ders.get<double>((size_t)nsites*R);
-        double* g_mom     = P->mom.get<double>((size_t)nsites*amc);
-        double* g_seders  = P->seders.get<double>((size_t)nsites*amc);
-        double* g_nbr     = P->nbr.get<double>((size_t)mtpr_flat_nbr_scratch(Ph)*nn);
+        // The thread-per-site scratch (per site 2*(R + amc) doubles, per neighbor
+        // mtpr_flat_nbr_scratch doubles: ~205 KiB per site at level 24 with 90 neighbors) is
+        // bounded by running the sites in chunks; sites are independent, so the results do not
+        // depend on the chunking. Default limit: half the free memory, counting the scratch
+        // already held (it is freed when it grows).
+        const size_t per_site = sizeof(double) * 2 * ((size_t)R + amc);
+        const size_t per_nbr  = sizeof(double) * mtpr_flat_nbr_scratch(Ph);
+        size_t limit = P->scratch_limit;
+        if (limit == 0) {
+            size_t free_b = 0, total_b = 0;
+            CUDA_CHECK(cudaMemGetInfo(&free_b, &total_b));
+            limit = (free_b + P->rb_vals.cap + P->rb_ders.cap + P->mom.cap + P->seders.cap + P->nbr.cap) / 2;
+        }
+        std::vector<int> cut(1, 0);           // chunk c = sites cut[c] .. cut[c+1]-1, at least one
+        size_t bytes = 0, max_sites = 0, max_nbrs = 1;
+        for (int s = 0; s < nsites; s++) {
+            const size_t b = per_site + per_nbr * count[s];
+            if (s > cut.back() && bytes + b > limit) { cut.push_back(s); bytes = 0; }
+            bytes += b;
+        }
+        cut.push_back(nsites);
+        for (size_t c = 0; c + 1 < cut.size(); c++) {
+            max_sites = std::max(max_sites, (size_t)(cut[c + 1] - cut[c]));
+            max_nbrs  = std::max(max_nbrs, (size_t)(site_off[cut[c + 1]] - site_off[cut[c]]));
+        }
+        double* g_rb_vals = P->rb_vals.get<double>(max_sites * R);
+        double* g_rb_ders = P->rb_ders.get<double>(max_sites * R);
+        double* g_mom     = P->mom.get<double>(max_sites * amc);
+        double* g_seders  = P->seders.get<double>(max_sites * amc);
+        double* g_nbr     = P->nbr.get<double>((size_t)mtpr_flat_nbr_scratch(Ph) * max_nbrs);
         const int TPB = 128;
-        const int blocks = (nsites + TPB - 1) / TPB;
-        mtpr_site_kernel<<<blocks, TPB>>>(
-            Ph, nsites, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
-            d_e, d_dx, d_dy, d_dz,
-            g_rb_vals, g_rb_ders, g_mom, g_seders, g_nbr,
-            R, amc);
+        for (size_t c = 0; c + 1 < cut.size(); c++) {      // same stream: chunks reuse the scratch
+            const int n = cut[c + 1] - cut[c];
+            mtpr_site_kernel<<<(n + TPB - 1) / TPB, TPB>>>(
+                Ph, cut[c], n, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
+                d_e, d_dx, d_dy, d_dz,
+                g_rb_vals, g_rb_ders, g_mom, g_seders, g_nbr,
+                R, amc);
+        }
     }
     CUDA_CHECK(cudaGetLastError());
 
