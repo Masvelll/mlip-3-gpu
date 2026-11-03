@@ -30,6 +30,7 @@ private:
     double bfgs_f;                                      // Holder of loss_function value in BFGS
     Array1D bfgs_g;                                     // Holder of loss_function gradient in BFGS
     bool reg_init=true;                       			// Whether the reg_vector needs to be rebuilt (based on changing of diagonal elements of SLAE)
+    bool AddToSLAEGpu(std::vector<Configuration>& training_set);   // AddToSLAE over the set on the GPU (use_gpu); false where it does not apply
 	
 public: 
     int maxits = 1000;                          		// Max. number of steps in BFGS

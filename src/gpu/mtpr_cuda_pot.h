@@ -2,7 +2,7 @@
  *   MLIP can only be used for non-commercial research and cannot be re-distributed.
  *   See the LICENSE file for details.
  *
- *   Production GPU-backed MLMTPR. Reuses MLMTPR_flat's flat tables, uploads them to the
+ *   Production GPU-backed MLMTPR. Builds flat tables, uploads them to the
  *   device once at construction (with cudaSetDevice(rank % deviceCount)), and overrides
  *   CalcEFS to evaluate all neighborhoods of a configuration on the GPU. Neighbor vectors
  *   are sent as (atom index, lattice shift) and rebuilt from positions on the device;
@@ -13,12 +13,12 @@
 #ifndef MLIP_GPU_MTPR_CUDA_POT_H
 #define MLIP_GPU_MTPR_CUDA_POT_H
 
-#include "mtpr_flat.h"
+#include "../mtpr.h"
 #include "mtpr_cuda.h"
 #include <string>
 #include <vector>
 
-class MLMTPR_cuda : public MLMTPR_flat
+class MLMTPR_cuda : public MLMTPR
 {
 public:
     explicit MLMTPR_cuda(const std::string& fnm);
@@ -26,10 +26,17 @@ public:
 
     void CalcEFS(Configuration& cfg) override;
 
-    //! The CPU site-by-site LAMMPS path of MLMTPR must not be taken for the GPU potential
-    //! (its LAMMPS path is CalcLammps below, otherwise CalcEFS).
-    bool CalcEFSLammps(int, int, const int*, const int*, int* const*, double* const*,
-                       const int*, double**, double&, double*, double*) override { return false; }
+    //! After a device failure the ordinary CPU direct path remains available.
+    bool CalcEFSLammps(int inum, int nall, const int* ilist, const int* numneigh,
+                       int* const* firstneigh, double* const* x, const int* types,
+                       double** f, double& en, double* stresses, double* site_en) override
+    {
+        return dev_ == nullptr && MLMTPR::CalcEFSLammps(inum, nall, ilist, numneigh,
+                                                       firstneigh, x, types, f, en, stresses, site_en);
+    }
+
+    bool GpuActive() const { return dev_ != nullptr; }
+    const MtprFlatPot& flat_pot() const { return flat_; }
 
     //! Direct LAMMPS path (bypasses Configuration/Neighborhood construction): takes the
     //! raw full neighbor list, filters by cutoff on the device and writes energy, forces
@@ -43,6 +50,12 @@ public:
                     double* site_en);
 
 private:
+    void DisableGpu(const std::string& why);
+    void SelectDevice();
+    bool CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
+                       int* const* firstneigh, const double* lattice, double* const* x,
+                       const int* types, double** f, double& en, double* stresses,
+                       double* site_en);
     //! Positions-mode evaluation; returns false (with nothing changed in cfg) if some
     //! neighbor vector cannot be expressed as (pos[n] + lattice shift) - pos[c].
     bool CalcEFS_positions(Configuration& cfg);
@@ -50,6 +63,9 @@ private:
     void CalcEFS_explicit(Configuration& cfg);
 
     MtprCudaPot* dev_ = nullptr;
+    int device_ = 0;
+    MtprFlatPot flat_{};
+    std::vector<int> flat_aib_, flat_ait_, flat_amm_;
     std::vector<int> atype_;        // relative type per atom, -1 if not in the potential
     std::vector<int> ltype_map_;    // LAMMPS type - 1 -> relative type (-1 if absent)
     bool warned_explicit_ = false;

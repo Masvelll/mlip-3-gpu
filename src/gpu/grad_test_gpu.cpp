@@ -107,7 +107,7 @@ int main(int argc, char** argv)
     S.nsites = (int)site_center.size(); S.nnbrs = (int)vx.size(); S.natoms = (int)natoms; S.ncfgs = ncfg;
     S.site_off = site_off.data(); S.site_center = site_center.data(); S.site_type = site_type.data();
     S.site_cfg = site_cfg.data(); S.vx = vx.data(); S.vy = vy.data(); S.vz = vz.data(); S.dist = dist.data();
-    S.nbr_type = nbr_type.data(); S.nbr_atom = nbr_atom.data();
+    S.nbr_type = nbr_type.data(); S.nbr_atom = nbr_atom.data(); S.cfg_atom_off = cfg_atom_off.data();
 
     std::vector<double> dLdE(ew), dLdF(3 * natoms), dLdS(9 * ncfg);
     for (int c = 0; c < ncfg; c++) {

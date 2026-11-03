@@ -8,6 +8,9 @@
 #include "mtpr_trainer.h"
 #include <sstream>
 #include <algorithm>
+#ifdef MLIP_CUDA
+#include "gpu/mtpr_cuda_loss.h"
+#endif
 
 
 using namespace std;
@@ -227,8 +230,9 @@ void MTPR_trainer::LinOptimize(vector<Configuration>& training_set)
 
     ClearSLAE();
 
-    for (auto& cfg : training_set)
-        AddToSLAE(cfg);
+    if (!(use_gpu && AddToSLAEGpu(training_set)))
+        for (auto& cfg : training_set)
+            AddToSLAE(cfg);
 
     int m = (int)training_set.size(); // train set size on the current core
     int K = m;                     		// train set size over all cores
@@ -271,6 +275,86 @@ void MTPR_trainer::LinOptimize(vector<Configuration>& training_set)
     MPI_Bcast(&p_mlmtpr->Coeff()[0], p_mlmtpr->CoeffCount(), MPI_DOUBLE, 0, mpi.comm);
     MPI_Bcast(&p_mlmtpr->reg_vector[0], (int)p_mlmtpr->reg_vector.size(), MPI_DOUBLE, 0, mpi.comm);
     MPI_Bcast(&reg_init, 1, MPI_C_BOOL, 0, mpi.comm);
+#endif
+}
+
+// AddToSLAE (weight 1) over the training set with the system assembled on the GPU (see
+// gpu/mtpr_cuda_loss.h): the weights and targets of each configuration's rows, the scalar and the
+// equation count are formed here as in AddToSLAE; the GPU process of each group adds the group's
+// matrix and vector to its lin_matrix and lin_vector. Every rank of an MPI run must call it at the
+// same time. Returns false where it does not apply; the caller then uses AddToSLAE.
+bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
+{
+#ifdef MLIP_CUDA
+    if (gpu_loss_ == nullptr)
+        gpu_loss_ = new MtprCudaLoss();
+    if (!gpu_loss_->Prepare(*p_mlmtpr, training_set) || !gpu_loss_->SlaeAvailable())
+        return false;
+
+    logstrm1.precision(8);          // as AddToSLAE does, which the log output relies on
+
+    const double saved_scalar = lin_scalar;
+    const auto saved_eqn_count = lin_eqn_count;
+    const double weight = 1;
+    std::vector<double> w, y;
+    for (int q = 0; q < gpu_loss_->LocalCount(); q++) {
+        Configuration& cfg = training_set[gpu_loss_->LocalIndex(q)];
+        const int N = cfg.nbhs.size();
+        int fn = norm_by_forces;
+        double d = 0.1;
+        double avef = 0;
+        if (cfg.has_forces())
+            for (int ind = 0; ind < N; ind++)
+                avef += cfg.force(ind).NormSq() / N;
+        const double den = d + fn*avef;
+
+        // rows: energy, forces (atom-major), stresses
+        w.assign(1 + 3*cfg.size() + 9, 0.0);
+        y.assign(1 + 3*cfg.size() + 9, 0.0);
+        if (cfg.has_energy()) {
+            const double we = weight * wgt_energy(cfg);
+            w[0] = we * d / den;
+            y[0] = cfg.energy;
+            lin_scalar += we * cfg.energy * cfg.energy *d / den;
+            lin_eqn_count += (weight > 0) ? 1 : ((weight < 0) ? -1 : 0);
+        }
+        if ((wgt_eqtn_forces > 0) && (cfg.has_forces())) {
+            for (int ind = 0; ind < N; ind++)
+                for (int a = 0; a < 3; a++) {
+                    const double wf = weight * wgt_forces(cfg, ind, a);
+                    const int atom = cfg.nbhs[ind].my_ind;
+                    w[1 + 3*atom + a] = wf * d / den;
+                    y[1 + 3*atom + a] = cfg.force(atom, a);
+                }
+            for (int ind = 0; ind < cfg.size(); ind++) {
+                for (int a = 0; a < 3; a++)
+                    lin_scalar += weight * wgt_forces(cfg, ind, a) * cfg.force(ind, a) * cfg.force(ind, a) *d / den;
+                lin_eqn_count += 3 * ((weight > 0) ? 1 : ((weight < 0) ? -1 : 0));
+            }
+        }
+        if ((wgt_eqtn_stress > 0) && (cfg.has_stresses())) {
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++) {
+                    const double ws = weight * wgt_stress(cfg, a, b);
+                    w[1 + 3*cfg.size() + 3*a + b] = ws;
+                    y[1 + 3*cfg.size() + 3*a + b] = cfg.stresses[a][b];
+                }
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    lin_scalar += weight * wgt_stress(cfg, a, b) * cfg.stresses[a][b] * cfg.stresses[a][b];
+            lin_eqn_count += 6 * ((weight > 0) ? 1 : ((weight < 0) ? -1 : 0));
+        }
+        gpu_loss_->SetSlaeRows(q, w.data(), y.data());
+    }
+    if (!gpu_loss_->Slae(lin_matrix, lin_vector)) {
+        lin_scalar = saved_scalar;
+        lin_eqn_count = saved_eqn_count;
+        return false;
+    }
+    return true;
+#else
+    (void)training_set;
+    return false;
 #endif
 }
 

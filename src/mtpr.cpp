@@ -15,6 +15,7 @@ using namespace std;
 
 void MLMTPR::Load(const string& filename)
 {
+    grad_cache_cfg_ = nullptr;
     alpha_count = 0;
 
     ifstream ifs(filename);
@@ -815,6 +816,7 @@ void MLMTPR::CalcBasisFuncsDers(const Neighborhood& nbh)
 
 void MLMTPR::MemAlloc()
 {
+    grad_cache_cfg_ = nullptr;
     int n = alpha_count - 1 + species_count;
 
     energy_cmpnts.resize(n);
@@ -928,7 +930,7 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
             memcpy(c, S.moment_vals, alpha_moments_count * sizeof(double));
             memcpy(c + alpha_moments_count, S.se_ders, alpha_moments_count * sizeof(double));
             grad_cache_count_[s] = count;
-            grad_cache_d0_[s] = (count > 0) ? nbh.dists[0] : 0.0;
+            grad_cache_nbhs_[s] = nbh;
         }
     }
 
@@ -974,18 +976,60 @@ bool MLMTPR::GetFlatPot(MtprFlatPot& P, std::vector<int>& aib, std::vector<int>&
     return true;
 }
 
+// Compare actual inputs rather than hashes: coefficients, basis parameters and neighborhoods
+// are publicly mutable, and cache reuse must never turn such edits into a stale gradient.
+bool MLMTPR::GradCacheModelState(std::vector<int>& ints, std::vector<double>& doubles)
+{
+    const std::string rb_type = p_RadialBasis->GetRBTypeString();
+    if (mbasis_size != 1 || (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls"))
+        return false;
+    ints = {species_count, radial_func_count, p_RadialBasis->size, mbasis_size,
+            alpha_moments_count, alpha_index_basic_count, alpha_index_times_count,
+            alpha_scalar_moments, rb_type == "RBChebyshev_repuls" ? 1 : 0};
+    ints.insert(ints.end(), atomic_numbers.begin(), atomic_numbers.end());
+    for (int i = 0; i < alpha_index_basic_count; ++i)
+        ints.insert(ints.end(), alpha_index_basic[i], alpha_index_basic[i] + 4);
+    for (int i = 0; i < alpha_index_times_count; ++i)
+        ints.insert(ints.end(), alpha_index_times[i], alpha_index_times[i] + 4);
+    ints.insert(ints.end(), alpha_moment_mapping, alpha_moment_mapping + alpha_scalar_moments);
+    doubles = {scaling, p_RadialBasis->min_val, p_RadialBasis->max_val, p_RadialBasis->scaling};
+    doubles.insert(doubles.end(), regression_coeffs.begin(), regression_coeffs.end());
+    return true;
+}
+
+template <class T>
+static bool GradCacheSameValues(const std::vector<T>& a, const std::vector<T>& b)
+{
+    return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+
+static bool GradCacheSameNeighborhood(const Neighborhood& a, const Neighborhood& b)
+{
+    if (a.count != b.count || a.my_type != b.my_type || a.my_ind != b.my_ind ||
+        a.inds != b.inds || a.types != b.types || !GradCacheSameValues(a.dists, b.dists) ||
+        a.vecs.size() != b.vecs.size())
+        return false;
+    // Compare components, without depending on Vector3's object representation.
+    for (size_t j = 0; j < a.vecs.size(); ++j)
+        for (int k = 0; k < 3; ++k)
+            if (memcmp(&a.vecs[j][k], &b.vecs[j][k], sizeof(double)) != 0)
+                return false;
+    return true;
+}
+
 void MLMTPR::CalcEFSForGrad(Configuration& cfg)
 {
+    grad_cache_cfg_ = nullptr;
     if (cfg.nbh_cutoff != CutOff())
         cfg.InitNbhs(CutOff());
 
     const size_t sites = cfg.nbhs.size();
     grad_cache_.resize(sites * 2 * alpha_moments_count);
     grad_cache_count_.assign(sites, -1);
-    grad_cache_d0_.assign(sites, 0.0);
-    grad_cache_cfg_ = &cfg;
+    grad_cache_nbhs_.resize(sites);
+    grad_cache_cfg_ = GradCacheModelState(grad_cache_model_ints_, grad_cache_model_doubles_) ? &cfg : nullptr;
 
-    grad_cache_fill_ = true;
+    grad_cache_fill_ = (grad_cache_cfg_ != nullptr);
     try {
         CalcEFS(cfg);
     } catch (...) {
@@ -1005,6 +1049,12 @@ void MLMTPR::AccumulateEFSCombinationGrad(Configuration& cfg,
     // the cache serves this call only
     grad_training_ = true;
     grad_cache_use_ = (grad_cache_cfg_ == &cfg && grad_cache_count_.size() == cfg.nbhs.size());
+    if (grad_cache_use_) {
+        std::vector<int> ints;
+        std::vector<double> doubles;
+        grad_cache_use_ = GradCacheModelState(ints, doubles) && ints == grad_cache_model_ints_ &&
+                          GradCacheSameValues(doubles, grad_cache_model_doubles_);
+    }
     try {
         AnyLocalMLIP::AccumulateEFSCombinationGrad(cfg, ene_weight, frc_weights, str_weights, out_grads_accumulator);
     } catch (...) {
@@ -1321,7 +1371,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
     if (grad_cache_use_) {
         const int s = nbh.my_ind;
         if (s >= 0 && s < (int)grad_cache_count_.size() && grad_cache_count_[s] == count &&
-            (count == 0 || grad_cache_d0_[s] == nbh.dists[0]))
+            GradCacheSameNeighborhood(grad_cache_nbhs_[s], nbh))
             cached = &grad_cache_[(size_t)s * 2 * amc];
     }
 

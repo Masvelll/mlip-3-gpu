@@ -6,6 +6,7 @@
 
 using namespace std;
 
+namespace mlip_serial_mpi {
 
 int stubs_sizeof(MPI_Datatype datatype)
 {
@@ -123,5 +124,7 @@ void MPI_Gatherv(void* sendbuf, int sendcount, MPI_Datatype sendtype, void* recv
     memcpy(recvbuf, sendbuf, sendcount*stubs_sizeof(sendtype));
 #endif 
 }
+
+} // namespace mlip_serial_mpi
 
 #endif
