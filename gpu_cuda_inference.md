@@ -8,7 +8,7 @@ where things stand; the numbered sections are the dated design notes with the me
 
 ---
 
-## 0. Performance changes at a glance (as of 9ded1c9, GPU checks of §28, GPU training §29–§30)
+## 0. Performance changes at a glance (as of 9ded1c9, GPU checks of §28, GPU training §29–§30, GPU occupancy §31)
 
 All CPU timings are on Xeon E5-2695 v2 (`mpi` partition, 24 cores per node); GPU timings on
 an A100 (`cnode69`) or K40s (`gpu` partition). Scripts and inputs are in `bench/` (git-ignored).
@@ -27,6 +27,7 @@ an A100 (`cnode69`) or K40s (`gpu` partition). Scripts and inputs are in `bench/
 | training | least-squares step (`LinOptimize`): weights evaluated once per equation instead of per matrix element, matrix filled row by row | `MTPR_trainer::AddToSLAE` | bit-identical | 5ee5d19 | 24 |
 | training | gradient reuses the moments of the forward pass (`CalcEFSForGrad` cache) and skips the site-energy derivatives nobody reads; radial tables formed as in the forward pass | `basic_mlip.h`, `non_linear_regression.cpp`, `mtpr.cpp` | round-off (the table change); the cache itself none | 3638b94 | 25, 26 |
 | training + inference | merged chain sweep, fused per-neighbor loops, column-wise gradient tables, four in-order sums at a time | `mtpr.cpp`, `src/mtpr_flat_core.h` | bit-identical | 9ded1c9 | 27 |
+| GPU inference | block-kernel variants (moments in shared memory or in a global slot per block, register caps), the fastest chosen at run time by timing the first force calls; levels 26–28 and level 24 on a K40 now run on the block kernel instead of the thread-per-site fallback | `src/gpu/mtpr_cuda.cu` | GPU vs CPU: round-off as before (thermo identical to 12 digits) | uncommitted | 31 |
 | GPU training | CUDA loss + gradient w.r.t. all coefficients (forward kernel keeping the moments per site, gradient kernel, level-scheduled chain with grouped sums); `mlp train --gpu=true`, one GPU process per GPU serving its share of the node's ranks | `src/gpu/mtpr_cuda_train.{h,cu}`, `src/gpu/mtpr_cuda_loss.{h,cpp}`, `non_linear_regression.cpp` | GPU vs CPU: gradient round-off (≤ 2e-14 relative), fits after 30 iterations ~1e-9 in the loss; CPU path bit-identical | uncommitted | 29, 30 |
 
 "Bit-identical" / "none" means the change leaves every result that was checked unchanged
@@ -84,7 +85,7 @@ remeasured against the current CPU code.
   use it as the reference); `MLIP_LAMMPS_DIRECT=0` makes LAMMPS go through
   `Wrapper::Process()` instead of the direct path; `./configure --avx` and `--gpu=sm_XX`
   select the builds; `pair_style mlip ... gpu=true` selects the GPU at run time, and the
-  `MLIP_GPU_*` variables tune it (§10).
+  `MLIP_GPU_*` variables tune it (§10; `MLIP_GPU_VARIANT` forces a block-kernel variant, §31).
 - `src/tools/parity_test.cpp`: CPU inference vs the general loop (expect 0.0).
   `src/tools/grad_parity_test.cpp`: training gradient vs the general loop (~1e-14).
   `src/gpu/parity_test_gpu.cpp`: GPU vs CPU. `mlp test`: 75 unit tests, including MTP fitting
@@ -102,8 +103,12 @@ remeasured against the current CPU code.
   2.91 s on 48 cores; fits agree with the CPU to ~1e-9 in the loss after 30 iterations. Next: M3, a
   full fit, where `LinOptimize` (CPU) needs enough cores in the GPU job. The loss is normalized by
   the rank-padded configuration count, so fits depend on the rank count (§30, pre-existing).
+- GPU block-kernel occupancy (§31): automatic variant choice, 1.3× (level 16) to 2–2.5× (levels
+  24–26) and 4.6–5.8× (level 28) over the previous kernel on A100 / H200; ahead of lammps-mtp-kokkos
+  everywhere except large potassium cells (H200, RTX 4500). Not yet measured: V100, several MPI ranks
+  per GPU. The benchmark dashboard is not updated yet.
 - GPU at level 24 (§28): the A100 runs the level-24 forward pass of MD ~55× an E5 core; the K40
-  cannot (shared memory) and is slower than one core. The training forward kernel of §29 computes
+  could not (shared memory) and was slower than one core — since §31 it runs the global variant. The training forward kernel of §29 computes
   the same forces ~3.7× faster than that inference kernel (different measurements); not tried for
   MD. Not rerun: 2× A100 MPI; the GPU vs CPU comparison of §12 for bulk systems.
 
@@ -429,7 +434,8 @@ in that path the host fill (~8 ns/neighbor) is the limit, the GPU work is hidden
 
 **Where the remaining time is**: single-launch kernel ≈ 0.58 µs/site (13824 sites:
 8 ms), ~10% of A100 FP64 peak. Register-limited occupancy (~100 regs);
-`__launch_bounds__` variants gained ≤ 6% (not adopted). A further 2–4× needs an
+`__launch_bounds__` variants gained ≤ 6% (not adopted here; adopted with a run-time choice
+among variants in §31, where they gain 1.3× at level 16). A further 2–4× needs an
 algorithmic restructure (e.g. factor each basic moment into shared radial (mu, k) and
 angular (ax, ay, az) parts per neighbor, transposed stage 1 with warp reductions).
 
@@ -1087,7 +1093,8 @@ earlier unshared speed. Forces agree with the CPU to ~1e-13 everywhere.
 On the K40 the block kernel cannot run at level 24: it keeps per site
 `8·((4 + 2K)·cnt + 2·amc + 12)` bytes in shared memory, ~91 KB here, above the K40's 48 KB, so
 every site falls back to the thread-per-site kernel and the GPU is 2× slower than one CPU core.
-Level-24 MD therefore belongs on the CPU nodes or the A100, not the K40s.
+Level-24 MD therefore belongs on the CPU nodes or the A100, not the K40s. (Superseded by §31: the
+global variants keep the moments out of shared memory and run level 24 on the K40 block kernel.)
 
 K40 `parity_test_gpu` passes for `learned.mtp`, `PdAg_20g_str.mtp` and the level-24 C/N potential
 with both kernels (worst 1.6e-12), the first K40 check since §18.
@@ -1308,3 +1315,113 @@ measured: ~5 evaluations × 0.65 s per iteration ≈ 25 min of GPU time on one A
 20–25 `LinOptimize` calls (~2400 E5 core-seconds each, extrapolated) need many cores in the same job,
 e.g. ~10 min in total on 64 cores of `cnode69`, otherwise they dominate. Not tested: 2 A100s
 (both are usually busy), the whole fit including the closing least-squares steps on the A100.
+
+## 31. Block-kernel occupancy: variants and automatic choice (2026-10-21 – 2026-10-26)
+
+Uncommitted on branch `gpu-occupancy-autoselect`; working notes and every job script in
+`gpu_occupancy_handoff.md`, raw outputs in `mlip2paper_bench/logs/kernel_auto/`, summary in
+`mlip2paper_bench/logs/kernel_auto_results.txt`. Measured on calc (one LAMMPS rank, µs/atom/step) and
+on the local K40s.
+
+**Why.** The §10 kernel is latency-bound, not arithmetic-bound. 102 registers per thread allow 4 blocks of
+128 threads per SM (25 % occupancy), and from level 22 the moments and their derivatives (2·amc doubles in
+shared memory) dominate a block: ~88 KB at level 24, ~156 KB at 26, ~281 KB at 28. So 1 block per SM at
+levels 24–26 on A100/H200, and level 26 on a V100 or level 28 anywhere fell back to the thread-per-site
+kernel. Nsight Systems (calc): the kernel gains 1.38–1.45× from A100 to H200, about SMs × clock.
+
+**Variants** (`bk_variants` in `src/gpu/mtpr_cuda.cu`; the per-site arithmetic is the same in all):
+
+| variant | moments + derivatives | register cap (`__launch_bounds__(128, n)`) | sm_80 |
+|---|---|---|---|
+| `shared` (§10 kernel) | shared memory | – | 102 regs, no spills |
+| `shared8` / `shared6` | shared memory | 8 / 6 blocks per SM | 64 / 80 regs, ~200 / ~45 B spill stores |
+| `global` | one slot per block in a global workspace; a fixed grid (SMs × blocks per SM) loops over the sites | – | 96 regs, no spills |
+| `global8` / `global6` | as `global` | 8 / 6 blocks per SM | ~210 / ~85 B spill stores |
+
+The workspace has 4 regions (one per compute stream) of max-grid × 2·amc doubles: ~20–30 MB at level 16,
+~0.8–1.4 GB at levels 26–28 (H200).
+
+**Automatic choice** (`MLIP_GPU_VARIANT=auto`, the default; `shared` … `global6` force one):
+- The production path times whole calls (`mtpr_cuda_host` → end of `mtpr_cuda_finish`, wall time per
+  site): it skips the first call (allocations), times each variant once in table order, gives a second
+  call only to variants within 1.25× of the best, keeps the fastest and prints one line on stderr
+  (`mtpr_cuda: block kernel global8 chosen; us/site per call: ...; tuning 8 calls, 0.38 s (0.15 s more
+  than global8)`). Calls with fewer sites than 8 × SMs are not timed (they do not fill the GPU; small
+  `mlp calc-efs` configurations keep the default, the §10 kernel).
+- LAMMPS re-creates the potential on every `run` with setup (`PairMLIP::init_style` →
+  `MLIP_finalize` + `MLIP_init`), so the choice is kept per process, device, block size and potential
+  (hash of the sizes and coefficients) and reused; without that the timed run of a benchmark re-tuned and
+  lost the tuning cost, 1.2–1.5 % at level 26.
+- In auto mode a chunk whose neighborhoods do not fit the chosen shared variant runs with the fastest global
+  variant instead of the thread-per-site kernel. A forced variant keeps the old behavior.
+- The register-capped variants need 128-thread blocks: with any other block size (`MLIP_GPU_TPB`, or 160
+  on Kepler) auto leaves them out, and forcing one caps the block size at 128.
+
+**Results, calc** (before = the benchmarked e182d95 kernel; auto picked `shared8` at level 16 and `global8`
+from level 22 on both GPUs, both repeats):
+
+| GPU | K16 | Al16 | Si-O L22 | L24 | L26 | L28 |
+|---|---|---|---|---|---|---|
+| A100 before | 0.1637 | 0.3532 | 1.337 | 4.724 | 7.142 | 32.57 (thread-per-site) |
+| A100 auto | 0.1297 | 0.2682 | 1.021 | 1.939 | 3.643 | 7.080 |
+| gain | 1.26× | 1.32× | 1.31× | 2.44× | 1.96× | 4.60× |
+| H200 before | 0.1235 | 0.2525 | 0.856 | 1.950 | 5.257 | 21.76 (thread-per-site) |
+| H200 auto | 0.0966 | 0.1873 | 0.668 | 1.172 | 2.089 | 3.786 |
+| gain | 1.28× | 1.35× | 1.28× | 1.66× | 2.52× | 5.75× |
+
+Auto is within ±2.5 % of the best forced variant in every case and within 0.5 % at levels 22–28 (separate
+12 s runs scatter by ~±3 % at level 16; interleaved repeats agree within 0.4 %). Tuning takes 7–11 calls,
+0.09–0.89 s per run, of which 0.01–0.18 s is extra over running the winner throughout. Thermo over 10 MD steps
+is identical to the CPU path in all 12 printed digits for every variant (K level 16, c-Si at level 26,
+c-Si and quartz at level 28; the last `press` digit, 2–6e-12 relative, differs as it already did for
+e182d95), and `parity_test_gpu` passes for every variant. V100: not measured (its node was drained).
+
+**Against lammps-mtp-kokkos** (§14; `mlip2paper_bench` sweeps rerun with the final build on 2026-10-27, both codes in the
+same job, one rank per GPU; `scripts/calc/gpu_sweep*.sh`, `gpu_levels_sio.sh` with `OURS=lmp_serial_gpu_auto`, outputs in
+`mlip2paper_bench/logs/m3/`): time of their faster variant (`mtp/small/kk` block or `mtp/kk` thread) divided by ours,
+> 1 = we are faster; in brackets the same ratio for e182d95 in the 2026-10-20/21 sweeps. The RTX 4500 Ada (calc, low FP64
+rate) takes the V100's place, whose node was drained; their code was built for it with Kokkos `ADA89`.
+
+| GPU | K L16 128k | Al L16 131k | Mo L16 128k | c-Si L18 | c-Si L22 | c-Si L24 | c-Si L26 | quartz L26 |
+|---|---|---|---|---|---|---|---|---|
+| A100 | 1.30 (1.13) | 2.43 (1.94) | 2.59 (1.91) | 2.39 (1.92) | 1.77 (1.49) | 1.53 (0.68) | 1.46 (0.74) | 1.74 (0.85) |
+| H200 | 0.94 (0.77) | 1.81 (1.35) | 1.94 (1.38) | 1.86 (1.29) | 1.66 (1.30) | 1.57 (0.94) | 1.48 (0.59) | 1.92 (0.65) |
+| RTX 4500 Ada | 0.68 | 1.30 | 1.55 | 1.09 | 1.16 | 1.14 | 1.16 | 1.44 |
+
+(Si-O cells: c-Si 13 824 atoms, α-quartz 15 552.) The level-24/26 deficit is gone on every GPU. What is left is potassium, their
+own benchmark with 8 neighbors per atom, where one 128-thread block per atom leaves most threads idle: we lead at every size on
+the A100 (1.27–2.47×) but their thread-per-atom variant is faster from 128 000 atoms on the H200 (0.87–0.94×) and from 8 000 atoms
+on the RTX 4500 (0.64–0.76×). On the RTX 4500 all six variants are within ~5 % of each other (FP64 throughput, not occupancy,
+limits it). Thermo of every run is identical to the CPU path in 12 digits (pressure 1.8e-12 at level 20, as before).
+lammps-mtp-kokkos was not run at level 28.
+
+**K40** (`gpu` partition, CUDA 11.8, `--gpu=sm_35,sm_80`, `bench_gpu` on the 4096-atom diamond cells of §28,
+µs per atom; register-capped variants forced at 128 threads):
+
+| case | before (§28) | `shared` | `global` | `shared8` / `global8` / `global6` | auto (pick) |
+|---|---:|---:|---:|---:|---:|
+| level-16 C/N | 12.65 | 10.90 | 11.79 | 12.32 / 11.16 / 10.85 | 10.90 (`shared`) |
+| level-24 C/N | 1147 (thread-per-site) | thread-per-site | 107.2 | – / 114.2 / 111.7 | 107.2 (`global`) |
+
+1.16× at level 16 and 10.7× at level 24: one K40 is now ~8.5× and ~5× a core of its node (92.5 and
+539 µs/atom, §28) instead of 0.5× at level 24. Auto compares `shared` and `global` (160-thread blocks).
+`parity_test_gpu` passes for every variant (worst 1.7e-12); auto ran 5000 calls at level 16 and 600 at
+level 24 without a fault.
+
+**Kepler fault.** With the site body inlined into the kernels, the CUDA 11.8 ptxas -O3 code faulted on the K40
+("illegal memory access"): `shared` at 128 threads in ~35 % of short runs, `global6` in ~40 %, and the
+default path (`shared` at 160 threads) within 3–40 s of a 2000-call run. The original kernel did not (0/24
+short runs, 2000 calls). `cuda-memcheck` (memcheck, racecheck, synccheck) found nothing and did not
+reproduce it; the per-thread stack limit, the frame size and the shared-memory atomics were ruled out by
+experiment (bisection on four nodes); ptxas -O1, or making the site body a real call, removed it. Most
+likely a ptxas code-generation problem for sm_35, not root-caused. The code therefore makes the site body
+`__noinline__` for sm < 50 only: newer GPUs keep the inlined body, also in a fat binary. A K40-only build can
+add `-Xptxas -O1` to `NVCCFLAGS` in `make/config.mk` (also stable in all tests) for more speed on the K40:
+level 16 8.06, level 24 77 µs/atom. Not for builds that include newer GPUs: ptxas options apply to every
+target, and -O1 costs them 2–8 % (H200) to 21 % (A100, level 28) on calc.
+
+**Other findings.** The global variants are sensitive to the L1 / shared-memory split: forcing the maximum
+shared carveout makes them 12–20 % slower on the H200, so the code leaves the split to the driver.
+`parity_test_gpu`'s absolute energy tolerance (1e-9) fails on a 4096-atom cell in its LAMMPS path, which
+sums site energies in its shuffled `ilist` order (1.9e-8 of 2·10⁴ eV, identical for every variant
+including `shared`, the old kernel's code); use a relative tolerance or 1e-7 for large cells.
