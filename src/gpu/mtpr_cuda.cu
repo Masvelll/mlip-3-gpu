@@ -22,6 +22,14 @@
  *   Recomputing the jacobian in stage 3 avoids an aib_count*count*3 global scratch
  *   (hundreds of MB for large potentials). All buffers are persistent and grow-only.
  *
+ *   The kernel comes in variants (bk_variants) that differ only in where the moments live
+ *   (shared memory, or a global slot per block of a fixed grid) and in a register cap for
+ *   more blocks per SM; occupancy, not arithmetic, limits it. Which is fastest depends on the
+ *   level and the GPU, so by default the variants are timed on the first force calls of the
+ *   production path and the fastest is kept (one line on stderr); the same potential loaded
+ *   again in the process (LAMMPS: every run with setup) reuses that choice. The register-capped
+ *   variants need 128-thread blocks, so on Kepler (160) auto compares shared and global only.
+ *
  *   Production path (mtpr_cuda_host/submit/finish) uses "positions mode": the host sends
  *   atom positions + types once and, per neighbor, only its atom index and a packed
  *   integer lattice shift (8 bytes instead of 40), in chunks that are copied on one
@@ -30,10 +38,13 @@
  *   mtpr_cuda_eval (explicit vectors of its kept neighbors); the other chunks still run here.
  *
  *   The Phase 2 thread-per-site kernel (mtpr_site_kernel, which runs the shared
- *   mtpr_flat_site core) is kept as a fallback when a neighborhood is too large for
- *   shared memory or R / max power exceed MTPR_CUDA_MAX_R / MTPR_CUDA_MAX_POW.
+ *   mtpr_flat_site core) is kept as a fallback when a neighborhood is too large for the
+ *   block kernel's shared memory (in auto mode: for every variant, global ones included) or
+ *   R / max power exceed MTPR_CUDA_MAX_R / MTPR_CUDA_MAX_POW.
  *   Environment overrides (for testing/tuning):
  *     MLIP_GPU_KERNEL=site       force the thread-per-site kernel
+ *     MLIP_GPU_VARIANT=<v>       block-kernel variant: auto (default), shared, shared8, shared6,
+ *                                global, global8, global6
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
@@ -42,10 +53,12 @@
 #include "mtpr_cuda.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #define CUDA_CHECK(call) do {                                            \
@@ -168,6 +181,30 @@ template <class T> static T* at(void* base, size_t off)
     return reinterpret_cast<T*>(static_cast<char*>(base) + off);
 }
 
+typedef void (*BkFn)(MtprFlatPot, ChainSched, SiteBatch, int, int, double*, double*, double*,
+                     double*, double*, double*, double*);
+
+//! A block-kernel entry point (see bk_variants).
+struct BkVariant
+{
+    const char* name;
+    BkFn fn;
+    bool wsg;                 // moments + their derivatives in a global slot per block
+    int  minb;                // __launch_bounds__(128, minb), 0: unbounded
+};
+
+//! A block-kernel variant as set up on this device, with its timings in auto mode.
+struct BkCand
+{
+    const BkVariant* v = nullptr;
+    int    max_shmem = 0;     // dynamic shared memory limit (device opt-in limit minus static)
+    int    regs = 0, local = 0, nb = 0;   // registers, local memory bytes, blocks/SM at 128 neighbors
+    int    G = 0;             // global variants: blocks per launch (SMs x nb)
+    bool   fits = true;       // false once a neighborhood did not fit (then not timed any more)
+    int    n = 0;             // timed calls
+    double t = 0.0;           // best wall time per site of a timed call [s]
+};
+
 //! Persistent device tables + a copy of the scalar potential params + per-call workspace.
 struct MtprCudaPot
 {
@@ -206,10 +243,26 @@ struct MtprCudaPot
     bool force_site_kernel = false;
     int  tpb = 128;
     bool tpb_env = false;     // block size set by MLIP_GPU_TPB
-    int  max_shmem = 0;       // dynamic shared memory limit of mtpr_block_kernel on this device
-                              // (device opt-in limit minus the kernel's static shared memory)
     size_t scratch_limit = 0; // bytes of thread-per-site scratch per launch (MLIP_GPU_SCRATCH_MB;
                               // 0: half the free device memory)
+
+    // Block-kernel variants (bk_variants): the candidates (one if forced), the one launched
+    // by this call (cur) and, in auto mode, the global one that takes neighborhoods too large
+    // for a shared cur (glob). Auto mode times the candidates on the first production calls
+    // (mtpr_cuda_host .. mtpr_cuda_finish) and keeps the fastest.
+    std::vector<BkCand> bk;
+    int    bk_cur = 0, bk_glob = -1;
+    bool   bk_auto = false, bk_tuning = false;
+    int    bk_dev = 0;                // key of the choice in bk_choices
+    unsigned long long bk_key = 0;
+    int    bk_min_sites = 0;  // smaller calls are not timed (they do not fill the GPU)
+    int    bk_calls = 0;      // calls seen while tuning (the first one is not timed)
+    double bk_t0 = 0.0;       // start of the timed call (0: this call is not timed)
+    int    bk_timed = 0;      // timed calls, their wall time and sites
+    double bk_tsum = 0.0;
+    long   bk_sites = 0;
+    size_t gws_region = 0;    // doubles per workspace region: largest G x 2*amc
+    DevBuf gws;               // NKS regions (region k: chunks on stream ks[k]; mtpr_cuda_eval: 0)
 };
 
 // ---------------------------------------------------------------------------------------
@@ -217,9 +270,9 @@ struct MtprCudaPot
 // ---------------------------------------------------------------------------------------
 
 //! Shared memory needed by mtpr_block_kernel for a neighborhood of `cnt`.
-static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt)
+static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt, bool wsg = false)
 {
-    return sizeof(double) * ((size_t)(4 + 2 * P.K) * cnt + 2 * (size_t)P.alpha_moments_count + 12)
+    return sizeof(double) * ((size_t)(4 + 2 * P.K) * cnt + (wsg ? 0 : 2 * (size_t)P.alpha_moments_count) + 12)
          + sizeof(int) * 2 * (size_t)cnt;
 }
 
@@ -255,16 +308,23 @@ __device__ inline void nbr_vec(const SiteBatch& B, int c, int n, int sh,
     }
 }
 
+// Kepler: with the body inlined into the kernels, CUDA 11.8 ptxas -O3 code faults intermittently
+// on a K40 (illegal address within a few thousand calls; gpu_cuda_inference.md §31). A real call
+// avoids it there; newer GPUs keep the inlined body.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 500
+#define MTPR_SITE_INLINE __noinline__
+#else
+#define MTPR_SITE_INLINE __forceinline__
+#endif
+
 //! One block == one site. Writes per-neighbor derivatives if out_derx != nullptr and
 //! scatters forces / per-site virials if force != nullptr (positions mode only).
-__global__ void mtpr_block_kernel(MtprFlatPot P, ChainSched CS, SiteBatch B, int s0,
+template <bool WSG>
+__device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const ChainSched& CS,
+    const SiteBatch& B, const int s,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
-    double* force, double* vir_site)
+    double* force, double* vir_site, double* sh, int* warp_tot, double* gmom)
 {
-    extern __shared__ double sh[];
-    __shared__ int warp_tot[32];
-
-    const int s   = s0 + blockIdx.x;
     const int tid = threadIdx.x;
     const int nt  = blockDim.x;
     const int off = B.off[s];
@@ -283,9 +343,9 @@ __global__ void mtpr_block_kernel(MtprFlatPot P, ChainSched CS, SiteBatch B, int
     double* sz  = sy + cap;
     double* rv  = sz + cap;            // [K][cap] scaled radial function values
     double* rd  = rv + K * cap;        // [K][cap] scaled radial function derivatives
-    double* mom = rd + K * cap;        // [amc] moment values
-    double* sed = mom + amc;           // [amc] d(site energy)/d(moment)
-    double* red = sed + amc;           // [12] block sums: central-atom force (3) + virial (9)
+    double* mom = WSG ? gmom : rd + K * cap;       // [amc] moment values (global slot with WSG)
+    double* sed = mom + amc;                        // [amc] d(site energy)/d(moment)
+    double* red = WSG ? rd + K * cap : sed + amc;   // [12] block sums: central-atom force (3) + virial (9)
     int*    sn  = reinterpret_cast<int*>(red + 12);   // [cap] neighbor atom index
     int*    stn = sn + cap;                           // [cap] neighbor relative type
 
@@ -512,6 +572,63 @@ __global__ void mtpr_block_kernel(MtprFlatPot P, ChainSched CS, SiteBatch B, int
     }
 }
 
+// Entry points. Shared: one block per site, all its data in shared memory. Global: a fixed
+// grid whose blocks loop over the sites and keep the moments and their derivatives (2*amc
+// doubles, most of the shared memory from level 22 on) in slot blockIdx.x of the workspace
+// gws, so high levels fit and more blocks share an SM. _lb / _glb cap the registers so that
+// MINB blocks of 128 threads fit an SM (a few spills).
+#define MTPR_BK_ARGS MtprFlatPot P, ChainSched CS, SiteBatch B, int s0, int n, double* out_energy, \
+    double* out_derx, double* out_dery, double* out_derz, double* force, double* vir_site, double* gws
+#define MTPR_BK_SHARED \
+    extern __shared__ double sh[]; __shared__ int warp_tot[32]; \
+    mtpr_block_site<false>(P, CS, B, s0 + blockIdx.x, out_energy, out_derx, out_dery, out_derz, \
+                           force, vir_site, sh, warp_tot, nullptr);
+#define MTPR_BK_GLOBAL \
+    extern __shared__ double sh[]; __shared__ int warp_tot[32]; \
+    double* slot = gws + (size_t)blockIdx.x * 2 * P.alpha_moments_count; \
+    for (int s = s0 + blockIdx.x; s < s0 + n; s += gridDim.x) { \
+        mtpr_block_site<true>(P, CS, B, s, out_energy, out_derx, out_dery, out_derz, \
+                              force, vir_site, sh, warp_tot, slot); \
+        __syncthreads(); \
+    }
+__global__ void mtpr_block_kernel(MTPR_BK_ARGS) { MTPR_BK_SHARED }
+template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lb(MTPR_BK_ARGS) { MTPR_BK_SHARED }
+__global__ void mtpr_block_kernel_g(MTPR_BK_ARGS) { MTPR_BK_GLOBAL }
+template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_glb(MTPR_BK_ARGS) { MTPR_BK_GLOBAL }
+
+//! Block-kernel variants (MLIP_GPU_VARIANT), in the order auto mode times them. None is
+//! fastest everywhere (V100/A100/H200, levels 16-26): shared8 wins at level 16, global8 (V100:
+//! global6 or global) from level 22. Before tuning, and for mtpr_cuda_eval-only use, auto
+//! mode runs the first one (the original kernel) and global for what it cannot take.
+static const BkVariant bk_variants[] = {
+    {"shared",  mtpr_block_kernel,        false, 0},
+    {"shared8", mtpr_block_kernel_lb<8>,  false, 8},
+    {"shared6", mtpr_block_kernel_lb<6>,  false, 6},
+    {"global",  mtpr_block_kernel_g,      true,  0},
+    {"global8", mtpr_block_kernel_glb<8>, true,  8},
+    {"global6", mtpr_block_kernel_glb<6>, true,  6},
+};
+
+//! Variants chosen in this process per device, block size and potential (bk_potential_key):
+//! LAMMPS re-creates the potential on every run with setup, and later runs reuse the choice
+//! instead of tuning again (inside the run).
+struct BkChoice { int dev, tpb; unsigned long long key; const BkVariant *cur, *glob; };
+static std::vector<BkChoice> bk_choices;
+
+//! FNV-1a hash of the potential's sizes and coefficients.
+static unsigned long long bk_potential_key(const MtprFlatPot& Ph, int coeff_count)
+{
+    unsigned long long h = 14695981039346656037ull;
+    auto add = [&h](const void* p, size_t n) {
+        for (size_t i = 0; i < n; i++) { h ^= static_cast<const unsigned char*>(p)[i]; h *= 1099511628211ull; }
+    };
+    const int dims[] = {Ph.K, Ph.R, Ph.C, Ph.Rsize, Ph.aib_count, Ph.ait_count, Ph.alpha_moments_count,
+                        Ph.alpha_scalar_moments};
+    add(dims, sizeof(dims));
+    add(Ph.coeffs, sizeof(double) * coeff_count);
+    return h;
+}
+
 //! Fixed-order reduction of per-site virials: block b sums component b.
 __global__ void mtpr_virial_reduce(const double* vir_site, int nsites, double* virial)
 {
@@ -698,26 +815,87 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     CUDA_CHECK(cudaGetDevice(&dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
-    // Static + dynamic shared memory must fit the opt-in limit. The kernel's dynamic limit
-    // (default 48 KB minus its static part, warp_tot) is a per-device setting shared by all
-    // potentials, so raise it once to the device maximum: every potential on the device sets
-    // the same value, and none can lower it under another.
-    cudaFuncAttributes fa;
-    CUDA_CHECK(cudaFuncGetAttributes(&fa, mtpr_block_kernel));
-    P->max_shmem = optin - (int)fa.sharedSizeBytes;
-    if (P->max_shmem > fa.maxDynamicSharedSizeBytes)
-        CUDA_CHECK(cudaFuncSetAttribute(mtpr_block_kernel,
-                   cudaFuncAttributeMaxDynamicSharedMemorySize, P->max_shmem));
+    const char* vv = std::getenv("MLIP_GPU_VARIANT");
+    const std::string want = vv ? vv : "auto";
+    for (const BkVariant& v : bk_variants)
+        if (want == v.name) P->bk.push_back(BkCand{&v});
+    if (P->bk.empty()) {
+        if (want != "auto")
+            std::fprintf(stderr, "mtpr_cuda: unknown MLIP_GPU_VARIANT=%s (auto, shared, shared8, shared6, "
+                         "global, global8, global6), using auto\n", want.c_str());
+        P->bk_auto = true;
+        for (const BkVariant& v : bk_variants) P->bk.push_back(BkCand{&v});
+    }
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
-    // registers cap the block size; a larger MLIP_GPU_TPB would fail to launch
-    if (P->tpb > fa.maxThreadsPerBlock) {
-        const int v = fa.maxThreadsPerBlock / 32 * 32;
-        std::fprintf(stderr, "mtpr_cuda: MLIP_GPU_TPB=%d exceeds the block kernel limit %d, using %d\n",
-                     P->tpb, fa.maxThreadsPerBlock, v);
+    // the register caps are sized for (and cannot launch more than) 128 threads per block
+    if (P->bk_auto && P->tpb != 128)
+        P->bk.erase(std::remove_if(P->bk.begin(), P->bk.end(), [](const BkCand& c) { return c.v->minb != 0; }),
+                    P->bk.end());
+    // Static + dynamic shared memory must fit the opt-in limit. A kernel's dynamic limit
+    // (default 48 KB minus its static part, warp_tot) is a per-device setting shared by all
+    // potentials, so raise it once to the device maximum: every potential on the device sets
+    // the same value, and none can lower it under another.
+    int max_tpb = 1024;
+    for (BkCand& c : P->bk) {
+        cudaFuncAttributes fa;
+        CUDA_CHECK(cudaFuncGetAttributes(&fa, c.v->fn));
+        c.max_shmem = optin - (int)fa.sharedSizeBytes;
+        if (c.max_shmem > fa.maxDynamicSharedSizeBytes)
+            CUDA_CHECK(cudaFuncSetAttribute(c.v->fn, cudaFuncAttributeMaxDynamicSharedMemorySize, c.max_shmem));
+        c.regs = fa.numRegs;
+        c.local = (int)fa.localSizeBytes;
+        max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
+    }
+    // registers cap the block size; a larger one would fail to launch
+    if (P->tpb > max_tpb) {
+        const int v = max_tpb / 32 * 32;
+        std::fprintf(stderr, "mtpr_cuda: block size %d exceeds the block kernel limit %d, using %d\n",
+                     P->tpb, max_tpb, v);
         P->tpb = v;
     }
+    // occupancy at 128 neighbors -> grid of the global variants (all of whose blocks are resident)
+    int nsm = 0, max_G = 0;
+    CUDA_CHECK(cudaDeviceGetAttribute(&nsm, cudaDevAttrMultiProcessorCount, dev));
+    std::string line;
+    for (size_t i = 0; i < P->bk.size(); i++) {
+        BkCand& c = P->bk[i];
+        const size_t sh = block_shmem_bytes(Ph, 128, c.v->wsg);
+        if (sh <= (size_t)c.max_shmem)
+            CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&c.nb, c.v->fn, P->tpb, sh));
+        if (c.v->wsg) {
+            c.G = nsm * std::max(1, c.nb);
+            max_G = std::max(max_G, c.G);
+            if (P->bk_auto && P->bk_glob < 0) P->bk_glob = (int)i;
+        }
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "%s %s (%d regs, %d B local, %d blocks/SM)", i ? "," : "",
+                      c.v->name, c.regs, c.local, c.nb);
+        line += buf;
+    }
+    P->bk_tuning = P->bk_auto && P->bk.size() > 1;
+    P->bk_min_sites = 8 * nsm;
+    const char* earlier = nullptr;
+    if (P->bk_tuning) {
+        P->bk_dev = dev;
+        P->bk_key = bk_potential_key(Ph, coeff_count);
+        for (const BkChoice& ch : bk_choices)
+            if (ch.dev == dev && ch.tpb == P->tpb && ch.key == P->bk_key) {
+                for (size_t i = 0; i < P->bk.size(); i++) {
+                    if (P->bk[i].v == ch.cur)  P->bk_cur = (int)i;
+                    if (P->bk[i].v == ch.glob) P->bk_glob = (int)i;
+                }
+                P->bk_tuning = false;
+                earlier = ch.cur->name;
+            }
+    }
+    P->gws_region = (size_t)max_G * 2 * Ph.alpha_moments_count;
+    if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
+        P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
+    std::fprintf(stderr, "mtpr_cuda: block kernel %s:%s; workspace %.0f MB%s%s\n", P->bk_auto ? "auto" : "forced",
+                 line.c_str(), P->gws.cap / 1048576.0, earlier ? "; chosen earlier in this process: " : "",
+                 earlier ? earlier : "");
     return P;
 }
 
@@ -736,19 +914,126 @@ void mtpr_cuda_free(MtprCudaPot* P)
     DevBuf* bufs[] = { &P->count, &P->tc, &P->off, &P->ntype, &P->vx, &P->vy, &P->vz,
                        &P->dists, &P->e, &P->dx, &P->dy, &P->dz,
                        &P->rb_vals, &P->rb_ders, &P->mom,
-                       &P->seders, &P->nbr, &P->d_in, &P->d_out, &P->vir_site };
+                       &P->seders, &P->nbr, &P->d_in, &P->d_out, &P->vir_site, &P->gws };
     for (DevBuf* b : bufs) b->release();
     P->h_in.release(); P->h_out.release();
     delete P;
 }
 
-//! True if the block kernel can run sites with these CSR offsets (off[0..n]); sets *shmem.
-static bool block_kernel_ok(const MtprCudaPot* P, const int* off, int n, size_t* shmem)
+//! Block-kernel variant for sites with these CSR offsets (off[0..n]), setting *shmem, or
+//! nullptr if none can run them (thread-per-site path). A neighborhood too large for the
+//! current shared variant goes to the global fallback (auto mode only), and the shared one is
+//! no longer timed.
+static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, size_t* shmem)
 {
+    if (P->force_site_kernel) return nullptr;
     int max_cnt = 0;
     for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
-    *shmem = block_shmem_bytes(P->Pd, max_cnt);
-    return !P->force_site_kernel && *shmem <= (size_t)P->max_shmem;
+    BkCand* c = &P->bk[P->bk_cur];
+    *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg);
+    if (*shmem <= (size_t)c->max_shmem) return c;
+    c->fits = false;
+    if (c->v->wsg || P->bk_glob < 0) return nullptr;
+    c = &P->bk[P->bk_glob];
+    *shmem = block_shmem_bytes(P->Pd, max_cnt, true);
+    return *shmem <= (size_t)c->max_shmem ? c : nullptr;
+}
+
+//! Launch variant c on sites s0 .. s0+n-1 (global variants: workspace region `reg`).
+static void launch_block_kernel(MtprCudaPot* P, const BkCand* c, cudaStream_t st, size_t shmem,
+    const SiteBatch& B, int s0, int n, int reg, double* out_energy,
+    double* out_derx, double* out_dery, double* out_derz, double* force, double* vir_site)
+{
+    // the workspace is freed when a shared variant is chosen; a fallback allocates it again
+    double* ws = c->v->wsg ? P->gws.get<double>(MtprCudaPot::NKS * P->gws_region) + reg * P->gws_region
+                           : nullptr;
+    c->v->fn<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, P->chain, B, s0, n,
+        out_energy, out_derx, out_dery, out_derz, force, vir_site, ws);
+}
+
+// ---------------------------------------------------------------------------------------
+// Auto mode: time the variants on the first production calls, keep the fastest
+// ---------------------------------------------------------------------------------------
+
+//! Timed calls per variant; a second one only for variants within kBkPrune of the best.
+static const int    kBkReps  = 2;
+static const double kBkPrune = 1.25;
+
+static double wall_seconds()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+//! Next variant to time: fewest timed calls, then table order; -1 when done.
+static int bk_next(const MtprCudaPot* P)
+{
+    double best = 0.0;
+    for (const BkCand& c : P->bk)
+        if (c.fits && c.n > 0 && (best == 0.0 || c.t < best)) best = c.t;
+    int next = -1;
+    for (size_t i = 0; i < P->bk.size(); i++) {
+        const BkCand& c = P->bk[i];
+        if (!c.fits || c.n >= kBkReps || (c.n > 0 && c.t > kBkPrune * best)) continue;
+        if (next < 0 || c.n < P->bk[next].n) next = (int)i;
+    }
+    return next;
+}
+
+//! Keep the fastest timed variant (and the fastest global one as the fallback).
+static void bk_choose(MtprCudaPot* P)
+{
+    P->bk_tuning = false;
+    int best = -1, glob = -1;
+    for (size_t i = 0; i < P->bk.size(); i++) {
+        const BkCand& c = P->bk[i];
+        if (!c.fits || c.n == 0) continue;
+        if (best < 0 || c.t < P->bk[best].t) best = (int)i;
+        if (c.v->wsg && (glob < 0 || c.t < P->bk[glob].t)) glob = (int)i;
+    }
+    if (best < 0) return;                     // nothing could be timed: keep the current one
+    P->bk_cur = best;
+    if (glob >= 0) P->bk_glob = glob;
+    if (!P->bk[best].v->wsg) P->gws.release();
+    bk_choices.push_back({P->bk_dev, P->tpb, P->bk_key, P->bk[best].v, glob >= 0 ? P->bk[glob].v : nullptr});
+
+    std::string line;
+    for (const BkCand& c : P->bk) {
+        char buf[64];
+        if (c.n > 0 && c.fits) std::snprintf(buf, sizeof(buf), " %s %.4g", c.v->name, 1e6 * c.t);
+        else                   std::snprintf(buf, sizeof(buf), " %s %s", c.v->name, c.fits ? "-" : "(too large)");
+        line += buf;
+    }
+    std::fprintf(stderr, "mtpr_cuda: block kernel %s chosen; us/site per call:%s; tuning %d calls, %.3f s "
+                 "(%.3f s more than %s)\n", P->bk[best].v->name, line.c_str(), P->bk_timed, P->bk_tsum,
+                 P->bk_tsum - P->bk[best].t * P->bk_sites, P->bk[best].v->name);
+}
+
+//! Start of a production call of `nsites` sites: time it with the next variant if tuning
+//! (not the first call, which allocates the buffers, nor calls too small to fill the GPU).
+static void bk_call_begin(MtprCudaPot* P, int nsites)
+{
+    if (!P->bk_tuning || nsites < P->bk_min_sites || P->bk_calls++ == 0) return;
+    const int next = bk_next(P);              // -1 if mtpr_cuda_eval found the rest too small
+    if (next < 0) { bk_choose(P); return; }
+    P->bk_cur = next;
+    P->bk_t0 = wall_seconds();
+}
+
+//! End of a production call (outputs ready): record its time.
+static void bk_call_end(MtprCudaPot* P)
+{
+    if (P->bk_t0 == 0.0) return;
+    const double dt = wall_seconds() - P->bk_t0;
+    P->bk_t0 = 0.0;
+    P->bk_timed++;
+    P->bk_tsum += dt;
+    P->bk_sites += P->L.nsites;
+    BkCand& c = P->bk[P->bk_cur];
+    if (c.fits) {                             // else part of the call ran with the fallback
+        const double t = dt / P->L.nsites;
+        c.t = c.n++ ? std::min(c.t, t) : t;
+    }
+    if (bk_next(P) < 0) bk_choose(P);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -793,12 +1078,11 @@ void mtpr_cuda_eval(MtprCudaPot* P,
     }
 
     size_t shmem = 0;
-    if (block_kernel_ok(P, site_off, nsites, &shmem)) {
+    if (const BkCand* c = pick_block_kernel(P, site_off, nsites, &shmem)) {
         SiteBatch B;
         B.off = d_off; B.tc = d_tc; B.ntype = d_ntype;
         B.vx = d_vx; B.vy = d_vy; B.vz = d_vz; B.dists = d_dists;
-        mtpr_block_kernel<<<nsites, P->tpb, shmem>>>(Ph, P->chain, B, 0,
-            d_e, d_dx, d_dy, d_dz, nullptr, nullptr);
+        launch_block_kernel(P, c, 0, shmem, B, 0, nsites, 0, d_e, d_dx, d_dy, d_dz, nullptr, nullptr);
     } else {
         // The thread-per-site scratch (per site 2*(R + amc) doubles, per neighbor
         // mtpr_flat_nbr_scratch doubles: ~205 KiB per site at level 24 with 90 neighbors) is
@@ -858,6 +1142,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
                             const double lattice[9], double filter_cutoff)
 {
+    bk_call_begin(P, nsites);
     SlabLayout& L = P->L;
     L.set(nsites, total_nbrs, natoms);
     std::memcpy(P->lat, lattice, sizeof(P->lat));
@@ -901,7 +1186,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     const int* off = at<int>(h_in, L.off);
 
     size_t shmem = 0;
-    if (!block_kernel_ok(P, off + b, e - b, &shmem)) {
+    const BkCand* c = pick_block_kernel(P, off + b, e - b, &shmem);
+    if (!c) {
         P->host_chunks.emplace_back(b, e);
         return;
     }
@@ -945,7 +1231,7 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     B.pos = at<double>(d_in, L.pos);
     std::memcpy(B.lat, P->lat, sizeof(B.lat));
     B.cutoff = P->cutoff;
-    mtpr_block_kernel<<<e - b, P->tpb, shmem, ks>>>(P->Pd, P->chain, B, b,
+    launch_block_kernel(P, c, ks, shmem, B, b, e - b, (P->nsub - 1) % MtprCudaPot::NKS,
         at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
         at<double>(d_out, L.force), static_cast<double*>(P->vir_site.p));
     CUDA_CHECK(cudaGetLastError());
@@ -1039,6 +1325,7 @@ void mtpr_cuda_cancel(MtprCudaPot* P)
     P->nsub = 0;
     P->sub_end = 0;
     P->host_chunks.clear();
+    P->bk_t0 = 0.0;                           // not timed
 }
 
 void mtpr_cuda_finish(MtprCudaPot* P)
@@ -1071,4 +1358,5 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     }
     if (!P->host_chunks.empty())
         eval_host_chunks(P);
+    bk_call_end(P);
 }
