@@ -320,6 +320,7 @@ void MLMTPR::Load(const string& filename)
             if (last[alpha_index_times[i][0]] >= i || last[alpha_index_times[i][1]] >= i)
                 chain_ordered_ = false;
     }
+    BuildFlatChain();
 
     ifs.ignore(1000, '\n');
 
@@ -843,6 +844,107 @@ MLMTPR::~MLMTPR()
     delete p_RadialBasis;
 }
 
+// Groups of mtpr_flat_gather from the terms of each destination, in order, and the destinations' dependency levels
+// (0: no terms). Level by level, the destinations sorted by their number of terms are taken 4 at a time and summed in
+// lockstep; when the 4 have different numbers of terms, the common part is one group and the rest of the longer ones
+// follows in groups of fewer lanes, which load the partial sums stored by the previous group.
+static void ArrangeFlatGather(const std::vector<std::vector<MtprChainTerm>>& terms, const std::vector<int>& level,
+                              std::vector<int>& grp, std::vector<int>& dst, std::vector<MtprChainTerm>& out)
+{
+    const int levels = level.empty() ? 0 : *std::max_element(level.begin(), level.end());
+    for (int lv = 1; lv <= levels; lv++) {
+        std::vector<int> xs;
+        for (int x = 0; x < (int)terms.size(); x++)
+            if (level[x] == lv)
+                xs.push_back(x);
+        std::stable_sort(xs.begin(), xs.end(), [&](int a, int b) { return terms[a].size() > terms[b].size(); });
+        for (size_t b = 0; b < xs.size(); b += 4) {
+            const int lanes = (int)std::min<size_t>(4, xs.size() - b);
+            int done = 0;                           // terms summed so far in each lane
+            for (int L = lanes; L >= 1; L--) {      // the first L lanes have at least terms[xs[b + L - 1]].size() terms
+                const int n = (int)terms[xs[b + L - 1]].size() - done;
+                if (n == 0)
+                    continue;
+                grp.push_back(L | n << 3);
+                for (int l = 0; l < L; l++)
+                    dst.push_back(xs[b + l]);
+                for (int k = 0; k < n; k++)
+                    for (int l = 0; l < L; l++)
+                        out.push_back(terms[xs[b + l]][done + k]);
+                done += n;
+            }
+        }
+    }
+}
+
+// alpha_index_times in the gather form of mtpr_flat_gather, for CalcSiteEnergyDersFlat. Each destination sums its terms
+// in the order of the loops over alpha_index_times. The destinations are processed by dependency level (a level reads
+// only sums of lower levels), so every value read must be complete before it is used: the chain must be ordered.
+// Left empty (the loops are used) if it is not, if an index needs more than 16 bits or if a multiplicity is not exact
+// in a float. The terms are stored as MtprChainTerm, or in the compact form (MLIP_FLAT_CHAIN=5, if there are at most
+// 256 distinct multiplicities).
+void MLMTPR::BuildFlatChain()
+{
+    flat_chain_ints_.clear();
+    flat_chain_terms_.clear();
+    flat_chain_pq_.clear();
+    flat_chain_ci_.clear();
+    flat_chain_ctab_.clear();
+    for (int k = 0; k < 4; k++)
+        flat_chain_n_[k] = 0;
+    const char* env = getenv("MLIP_FLAT_CHAIN");    // 0: keep the loops, 5: compact terms (A/B tests)
+    if (!chain_ordered_ || alpha_moments_count > 65536 || (env != nullptr && strcmp(env, "0") == 0))
+        return;
+    for (int i = 0; i < alpha_index_times_count; i++)
+        if ((double)(float)alpha_index_times[i][2] != (double)alpha_index_times[i][2])
+            return;
+
+    const int nm = alpha_moments_count;
+    std::vector<std::vector<MtprChainTerm>> fw(nm), bw(nm);
+    std::vector<int> fw_level(nm, 0), bw_level(nm, 0);
+    for (int i = 0; i < alpha_index_times_count; i++) {         // forward: i3 sums (c * m[i0]) * m[i1]
+        const int i0 = alpha_index_times[i][0], i1 = alpha_index_times[i][1];
+        const int c = alpha_index_times[i][2], i3 = alpha_index_times[i][3];
+        fw[i3].push_back(MtprChainTerm{ (uint32_t)i0 | (uint32_t)i1 << 16, (float)c });
+        fw_level[i3] = max(fw_level[i3], 1 + max(fw_level[i0], fw_level[i1]));
+    }
+    for (int i = alpha_index_times_count - 1; i >= 0; i--) {    // backward: i1 sums (d[i3] * c) * m[i0], then i0 sums (d[i3] * c) * m[i1]
+        const int i0 = alpha_index_times[i][0], i1 = alpha_index_times[i][1];
+        const int c = alpha_index_times[i][2], i3 = alpha_index_times[i][3];
+        bw[i1].push_back(MtprChainTerm{ (uint32_t)i3 | (uint32_t)i0 << 16, (float)c });
+        bw[i0].push_back(MtprChainTerm{ (uint32_t)i3 | (uint32_t)i1 << 16, (float)c });
+        bw_level[i1] = max(bw_level[i1], 1 + bw_level[i3]);
+        bw_level[i0] = max(bw_level[i0], 1 + bw_level[i3]);
+    }
+
+    std::vector<int> fw_grp, fw_dst, bw_grp, bw_dst;
+    std::vector<MtprChainTerm> bw_terms;
+    ArrangeFlatGather(fw, fw_level, fw_grp, fw_dst, flat_chain_terms_);
+    ArrangeFlatGather(bw, bw_level, bw_grp, bw_dst, bw_terms);
+    flat_chain_n_[0] = (int)fw_grp.size();
+    flat_chain_n_[1] = (int)fw_dst.size();
+    flat_chain_n_[2] = (int)flat_chain_terms_.size();
+    flat_chain_n_[3] = (int)bw_grp.size();
+    for (const std::vector<int>* v : { &fw_grp, &fw_dst, &bw_grp, &bw_dst })
+        flat_chain_ints_.insert(flat_chain_ints_.end(), v->begin(), v->end());
+    flat_chain_terms_.insert(flat_chain_terms_.end(), bw_terms.begin(), bw_terms.end());
+
+    if (env != nullptr && strcmp(env, "5") == 0) {
+        std::vector<double> ctab;
+        for (const MtprChainTerm& t : flat_chain_terms_)
+            if (std::find(ctab.begin(), ctab.end(), (double)t.c) == ctab.end())
+                ctab.push_back(t.c);
+        if (ctab.size() <= 256) {
+            for (const MtprChainTerm& t : flat_chain_terms_) {
+                flat_chain_pq_.push_back(t.pq);
+                flat_chain_ci_.push_back((uint8_t)(std::find(ctab.begin(), ctab.end(), (double)t.c) - ctab.begin()));
+            }
+            flat_chain_ctab_ = ctab;
+            std::vector<MtprChainTerm>().swap(flat_chain_terms_);
+        }
+    }
+}
+
 // Site energy and its derivatives for a non-magnetic MTP with the RBChebyshev[_repuls] radial basis.
 // Runs the flat evaluator shared with the GPU code (mtpr_flat_core.h), which performs the same
 // operations as the general loop below, arranged so that the radial functions are evaluated once per
@@ -884,26 +986,30 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     P.rb_scaling = p_RadialBasis->scaling;
     P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
 
-    // one buffer for all the work arrays: [rb_vals | rb_ders | vecs (SoA) | ders (SoA) | per-neighbor tables]
-    const size_t n_fixed = 2 * (size_t)P.R;
-    const size_t n_total = n_fixed + (6 + (size_t)mtpr_flat_nbr_scratch(P)) * count;
+    // one buffer for all the work arrays: [rb_vals | rb_ders | vecs (SoA) | ders (SoA) | per-neighbor tables], from a
+    // 64-byte boundary, with columns of mtpr_flat_stride(count) doubles: every column is aligned for AVX, whatever the
+    // heap placement of the buffer (which changes when LAMMPS re-creates the potential at each run)
+    const size_t m = mtpr_flat_stride(count);
+    const size_t n_fixed = (2 * (size_t)P.R + 7) & ~(size_t)7;
+    const size_t n_total = 8 + n_fixed + (6 + (size_t)mtpr_flat_nbr_scratch(P)) * m;
     if (flat_scratch_.size() < n_total)
         flat_scratch_.resize(n_total);
     if ((int)flat_types_.size() < count)
         flat_types_.resize(count);
+    double* const base = flat_scratch_.data() + (8 - ((uintptr_t)flat_scratch_.data() / sizeof(double)) % 8) % 8;
 
     MtprFlatScratch S;
-    S.rb_vals = flat_scratch_.data();
+    S.rb_vals = base;
     S.rb_ders = S.rb_vals + P.R;
     S.moment_vals = moment_vals.data();
     S.se_ders = site_energy_ders_wrt_moments_.data();
-    double* vx = flat_scratch_.data() + n_fixed;
-    double* vy = vx + count;
-    double* vz = vy + count;
-    double* derx = vz + count;
-    double* dery = derx + count;
-    double* derz = dery + count;
-    S.nbr = derz + count;
+    double* vx = base + n_fixed;
+    double* vy = vx + m;
+    double* vz = vy + m;
+    double* derx = vz + m;
+    double* dery = derx + m;
+    double* derz = dery + m;
+    S.nbr = derz + m;
 
     const int type_central = type_from_atomic_number(nbh.my_type);
     for (int j = 0; j < count; j++) {
@@ -913,8 +1019,20 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
         flat_types_[j] = type_from_atomic_number(nbh.types[j]);
     }
 
+    MtprFlatChain CH;
+    const int* ci = flat_chain_ints_.data();
+    const int* const n = flat_chain_n_;
+    const bool compact = flat_chain_terms_.empty();
+    const MtprChainTerm* t = compact ? nullptr : flat_chain_terms_.data();
+    const uint32_t* pq = flat_chain_pq_.data();
+    const uint8_t* cx = flat_chain_ci_.data();
+    const double* ct = flat_chain_ctab_.data();
+    CH.fw = MtprFlatGather{ ci, ci + n[0], t, pq, cx, ct, n[0] };
+    CH.bw = MtprFlatGather{ ci + n[0] + n[1], ci + n[0] + n[1] + n[3], compact ? nullptr : t + n[2],
+                            pq + (compact ? n[2] : 0), cx + (compact ? n[2] : 0), ct, n[3] };
+
     mtpr_flat_site(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
-                   &buff_site_energy_, derx, dery, derz);
+                   &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH);
 
     buff_site_energy_ders_.resize(count);
     for (int j = 0; j < count; j++)

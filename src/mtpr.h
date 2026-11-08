@@ -6,11 +6,10 @@
 
 #include "basic_mlip.h"
 #include "common/multidimensional_arrays.h"
+#include "mtpr_flat_core.h"
 
 #ifndef MLIP_MTPR_H
 #define MLIP_MTPR_H
-
-struct MtprFlatPot;
 
 class MLMTPR : virtual public AnyLocalMLIP
 {
@@ -56,6 +55,13 @@ protected:
     bool grad_cache_use_ = false;                                           //AccumulateCombinationGradFlat may read the cache
     bool grad_training_ = false;                                            //Called from AccumulateEFSCombinationGrad: buff_site_energy_ and buff_site_energy_ders_ are not needed
     bool chain_ordered_ = false;                                            //Every moment is complete before alpha_index_times uses it as a factor (set by Load)
+    std::vector<int> flat_chain_ints_;                                      //alpha_index_times in gather form (BuildFlatChain): forward groups and destinations, then backward; empty if not applicable
+    std::vector<MtprChainTerm> flat_chain_terms_;                           //Its terms, forward then backward
+    std::vector<uint32_t> flat_chain_pq_;                                   //Or the compact form of the terms: indices,
+    std::vector<uint8_t> flat_chain_ci_;                                    //multiplicities as indices into
+    std::vector<double> flat_chain_ctab_;                                   //this table
+    int flat_chain_n_[4] = {0, 0, 0, 0};                                    //Forward groups, destinations and terms, backward groups
+    void BuildFlatChain();                                                  //Fills the above from alpha_index_times (Load)
 
     Array2D moment_jacobian_wrt_magmom_neigh; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of neighboring atoms  
     Array1D moment_jacobian_wrt_magmom_central; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of central atom
