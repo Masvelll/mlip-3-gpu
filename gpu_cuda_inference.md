@@ -30,6 +30,7 @@ an A100 (`cnode69`) or K40s (`gpu` partition). Scripts and inputs are in `bench/
 | GPU training | CUDA loss + gradient w.r.t. all coefficients (forward kernel keeping the moments per site, gradient kernel, level-scheduled chain with grouped sums); `mlp train --gpu=true`, one GPU process per GPU serving its share of the node's ranks | `src/gpu/mtpr_cuda_train.{h,cu}`, `src/gpu/mtpr_cuda_loss.{h,cpp}`, `non_linear_regression.cpp` | GPU vs CPU: gradient round-off (≤ 2e-14 relative), fits after 30 iterations ~1e-9 in the loss; CPU path bit-identical | 733d3ac, 277c495 | 29–31 |
 | GPU training | least-squares steps (`LinOptimize`) on the GPU: per-site forward derivatives of the scalar moments, row assembly, weighted SYRK/GEMV kernels | `src/gpu/mtpr_cuda_train.cu`, `mtpr_trainer.cpp`, `src/gpu/slae_test_gpu.cpp` | GPU vs CPU system ≤ 1.4e-14 relative; fits as above; CPU path bit-identical | dbba477 | 32 |
 | GPU inference | block-kernel variants (moments in shared memory or in a global slot per block, register caps), the fastest chosen at run time by timing the first force calls; levels 26–28 and level 24 on a K40 now run on the block kernel instead of the thread-per-site fallback | `src/gpu/mtpr_cuda.cu` | GPU vs CPU: round-off as before (thermo identical to 12 digits) | 0adb7d0 | 33 |
+| CPU inference | moment chain summed per destination in registers, four destinations at a time (gather form, 8- or 5-byte terms); per-neighbor scratch 64-byte aligned | `src/mtpr_flat_core.h`, `MLMTPR::BuildFlatChain`, `CalcSiteEnergyDersFlat` | bit-identical (configure's builds; FMA builds: last bits) | f49c56e | 34 |
 
 "Bit-identical" / "none" means the change leaves every result that was checked unchanged
 to the last bit (energies, forces, stresses, gradients, fitted potentials: `parity_test`
@@ -87,6 +88,7 @@ remeasured against the current CPU code.
   `Wrapper::Process()` instead of the direct path; `./configure --avx` and `--gpu=sm_XX`
   select the builds; `pair_style mlip ... gpu=true` selects the GPU at run time, and the
   `MLIP_GPU_*` variables tune it (§10; `MLIP_GPU_VARIANT` forces a block-kernel variant, §33).
+  `MLIP_FLAT_CHAIN=0` keeps the CPU moment chain as loops, `=5` stores its terms in 5 bytes (§34).
 - `src/tools/parity_test.cpp`: CPU inference vs the general loop (expect 0.0).
   `src/tools/grad_parity_test.cpp`: training gradient vs the general loop (~1e-14).
   `src/gpu/parity_test_gpu.cpp`: GPU vs CPU. `mlp test`: 75 unit tests, including MTP fitting
@@ -1561,3 +1563,71 @@ shared carveout makes them 12–20 % slower on the H200, so the code leaves the 
 `parity_test_gpu`'s absolute energy tolerance (1e-9) fails on a 4096-atom cell in its LAMMPS path, which
 sums site energies in its shuffled `ilist` order (1.9e-8 of 2·10⁴ eV, identical for every variant
 including `shared`, the old kernel's code); use a relative tolerance or 1e-7 for large cells.
+
+## 34. CPU moment chain in gather form; aligned scratch (2026-11-07 – 2026-11-08)
+
+**Why.** At high levels the times chain (`alpha_index_times`) is almost all of a CPU evaluation: Si-O
+level 26 has 82 520 entries (Al level 16: 969), ~85 % of the time on an EPYC 9554 core (forward 161 +
+backward 113 of 321 µs per atom-step). Both loops add into memory: the forward loop's consecutive entries
+mostly share their target (runs of 9.5 on average), so each waits ~7 cycles on store-to-load forwarding;
+the backward loop does 10 loads and 2 stores per entry. That is why the lead over MLIP-2 at level 26 was
+1.9× on the EPYC (the same loops, faster per neighbor in MLIP-2 there).
+
+**What.** `mtpr_flat_site` takes an optional `MtprFlatChain` (built once in `Load` by
+`MLMTPR::BuildFlatChain`) and then runs both directions with `mtpr_flat_gather`:
+- *Gather form*: every destination sums its own terms, in the order the loops would add them, in a
+  register, and is stored once. Forward: `m[i3]` sums `(c·m[i0])·m[i1]`; backward: `d[i1]` sums
+  `(d[i3]·c)·m[i0]` and `d[i0]` sums `(d[i3]·c)·m[i1]`, entries in backward order, the `i1` term of an
+  entry before its `i0` term. Same operations in the same order for every value: bit-identical.
+- *Levels and lanes*: destinations are processed by dependency level (3 levels at level 26–28), so every
+  value read is complete; this needs the chain to be ordered (`chain_ordered_`). Within a level the
+  destinations, sorted by number of terms, are summed four at a time in lockstep, so four independent
+  sums overlap; unequal lengths are split into groups of fewer lanes that continue the stored partial sums.
+- *Terms*: 8 bytes (`p | q << 16` and `c` as a float) by default; `MLIP_FLAT_CHAIN=5` stores 5 bytes
+  (indices, plus `c` as an index into a table of the ≤ 48 distinct multiplicities): 2.7 MB instead of
+  4.3 MB per rank at Ta-V-Cr-W level 28 (the loops' table: 2.9 MB). The loops are kept when the chain is
+  not ordered, an index needs more than 16 bits, a multiplicity is not exact in a float, or
+  `MLIP_FLAT_CHAIN=0`. Host code only: the GPU fallback kernel keeps the loops (its machine code differs
+  only by register renaming).
+- *Aligned scratch*: LAMMPS' `pair_style mlip` re-creates the potential at every `run` with setup, so the
+  per-neighbor buffer lands somewhere new each time; at 16-byte alignment that alone gave 10–30 % swings
+  between runs on the Xeon (Al: 39.6 or 50.6 µs/atom-step for the same binary). The buffer now starts on
+  64 bytes and its columns are padded to 4 doubles (`mtpr_flat_stride`; the device keeps the count).
+
+Rejected on the way (standalone benchmark `mlip2paper_bench/chain/bench_chain.cpp`, real level-26/28
+chains): register sums per run of equal targets (2.6× forward on the EPYC, but branch misses at run
+ends); interleaved lanes with reset masks (more µops than they save); packed 8-byte entries for the
+backward loop (unpacking costs more than the loads on Ivy Bridge); computing `d[i3]·c` once in the
+backward loop (+11 %, kept by the gather anyway).
+
+**Checks.** `parity_test` 0.0 on the self-test potentials (incl. PdAg ×0.7), Si-O level 26 (×1 and ×0.9)
+and Ta-V-Cr-W level 28, with 8-byte terms, 5-byte terms and the loops; `mlp test` 75/75 with identical
+logs; LAMMPS thermo and force dumps (`%.17g`, 20 steps, 1 and 4 ranks; Si-O L26, Ta-V-Cr-W L24/L28)
+byte-identical to the f5cc519 binary on both CPUs. A `-march=znver4` build (FMA) differs in the last
+bits: GCC fuses the loops' in-memory additions into FMAs but not the register sums (it avoids FMA chains
+on Zen); configure's builds (plain, `--avx`) have no FMA.
+
+**Speed** (µs per atom-step, LAMMPS, speedup over the f5cc519 binary; scripts `chain_ab_xeon.sh` and
+calc `chain_ab_epyc.sh`, 2 rounds in alternating order; "loops" = this build with `MLIP_FLAT_CHAIN=0`,
+i.e. only the aligned scratch):
+
+| | f5cc519 | loops | 8-byte terms | 5-byte terms |
+|---|---:|---:|---:|---:|
+| EPYC 9554, 1 core, c-Si 512, Si-O L26 | 316.7 | 319.8 | **155.3 (2.04×)** | 188.6 (1.68×) |
+| EPYC 1 core, Ta-V-Cr-W L28, 1024 atoms | 665.3 | 671.4 | **301.3 (2.21×)** | 372.7 (1.78×) |
+| EPYC 1 core, fcc Al 6912, L16 | 15.1 | 14.1 | **12.7 (1.19×)** | 13.1 |
+| EPYC 128 ranks, c-Si 110 592 | 2.826 | 2.851 | **1.646 (1.72×)** | 1.831 (1.54×) |
+| EPYC 128 ranks, Ta-V-Cr-W 128 000 | 5.872 | 5.995 | 3.829 (1.53×) | **3.611 (1.63×)** |
+| EPYC 128 ranks, Al 131 072 | 0.142 | 0.133 | 0.126 (1.13×) | 0.125 (1.14×) |
+| Xeon E5-2695 v2, 1 core, c-Si 512 | 563.3 | 554.2 | 466.2 (1.21×) | **443.4 (1.27×)** |
+| Xeon 1 core, Ta-V-Cr-W 1024 | 1105.2 | 1096.0 | 903.9 (1.22×) | **857.9 (1.29×)** |
+| Xeon 1 core, Al 6912 | 40.07 | 37.59 | 36.92 (1.09×) | **36.82 (1.09×)** |
+| Xeon 24 ranks, c-Si 13 824 | 26.66 | 23.78 | 20.38 (1.31×) | **18.95 (1.41×)** |
+| Xeon 24 ranks, Ta-V-Cr-W 27 648 | 54.52 | 54.35 | 47.45 (1.15×) | **37.50 (1.45×)** |
+| Xeon 24 ranks, Al 131 072 | 1.896 | 1.613 | 1.583 (1.20×) | **1.571 (1.21×)** |
+
+Against MLIP-2 on the EPYC (campaign numbers): level 26 at 1 core 1.87× → 3.70×, at 128 ranks
+1.87× → 3.18×; Ta-V-Cr-W level 28 at 128 ranks 1.47× → 2.39×; Al 4.90× → 5.50×. The 8-byte terms win on
+Zen 4 unless the tables outgrow the L3 share of a fully loaded node (level 28); on the Xeon the 5-byte
+terms win everywhere. The default is 8 bytes; choosing by table size (5 bytes above ~3 MB per rank) is
+open.
