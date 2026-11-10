@@ -27,7 +27,8 @@
  *   more blocks per SM; occupancy, not arithmetic, limits it. Which is fastest depends on the
  *   level and the GPU, so by default the variants are timed on the first force calls of the
  *   production path and the fastest is kept (one line on stderr); the same potential loaded
- *   again in the process (LAMMPS: every run with setup) reuses that choice. The register-capped
+ *   again in the process (LAMMPS: every run with setup) reuses that choice. Calls too small to
+ *   fill the GPU are not timed: they take the variant that keeps all their blocks resident. The register-capped
  *   variants need 128-thread blocks, so on Kepler (160) auto compares shared and global only.
  *
  *   Production path (mtpr_cuda_host/submit/finish) uses "positions mode": the host sends
@@ -47,6 +48,8 @@
  *                                global, global8, global6
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
+ *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
+ *                                every call (default: longest first for calls too small to time)
  *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
  *                                free device memory); larger batches run in chunks of sites
  */
@@ -220,8 +223,14 @@ struct MtprCudaPot
     int*    d_aib = nullptr;
     int*    d_ait = nullptr;
     int*    d_amm = nullptr;
-    ChainSched chain;
+    // chain schedule with the targets of a level in moment order, and with the longest first:
+    // faster for calls that do not fill the GPU (4-9 % at levels 24-28 on an H200), a few
+    // per cent slower for those that do. chain_cur: the one of the current call.
+    ChainSched chain, chain_sorted;
+    const ChainSched* chain_cur = &chain;
+    int     chain_sort = -1;  // MLIP_GPU_CHAIN_SORT: 0 never, 1 always, -1 by call size
     int*    d_chain = nullptr;
+    int*    d_chain_sorted = nullptr;
 
     // production path: pinned host slabs mirrored by device slabs, + per-site virials
     SlabLayout L;
@@ -259,6 +268,9 @@ struct MtprCudaPot
     // (mtpr_cuda_host .. mtpr_cuda_finish) and keeps the fastest.
     std::vector<BkCand> bk;
     int    bk_cur = 0, bk_glob = -1;
+    int    bk_best = 0;               // auto mode: variant of the calls that fill the GPU (bk_small: others)
+    int    bk_nsm = 0;                // SMs of the device
+    int    bk_small_said = -1;        // variant of the last "too small to time" message
     bool   bk_auto = false, bk_tuning = false;
     int    bk_dev = 0;                // key of the choice in bk_choices
     unsigned long long bk_key = 0;
@@ -605,8 +617,8 @@ template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kern
 
 //! Block-kernel variants (MLIP_GPU_VARIANT), in the order auto mode times them. None is
 //! fastest everywhere (V100/A100/H200, levels 16-26): shared8 wins at level 16, global8 (V100:
-//! global6 or global) from level 22. Before tuning, and for mtpr_cuda_eval-only use, auto
-//! mode runs the first one (the original kernel) and global for what it cannot take.
+//! global6 or global) from level 22. Before tuning, auto mode runs the first one (the original
+//! kernel) and global for what it cannot take; calls too small to be timed: see bk_small.
 static const BkVariant bk_variants[] = {
     {"shared",  mtpr_block_kernel,        false, 0},
     {"shared8", mtpr_block_kernel_lb<8>,  false, 8},
@@ -694,9 +706,23 @@ __global__ void mtpr_site_kernel(
 //! [f_ent (4*nf)] [b_ent (4*nb)] [f_lvl] [f_tgt] [f_es] [b_lvl] [b_tgt] [b_es].
 //! Returns false unless every moment is fully written before it is first read (then the
 //! level order reproduces the sequential chain exactly).
-static bool build_chain_sched(const MtprFlatPot& Ph, std::vector<int>& buf, int off[8],
+static bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, std::vector<int>& buf, int off[8],
                               int* nlev)
 {
+    // Targets of a level, longest first (or in moment order): the threads of a warp take 32
+    // consecutive targets and the warp runs for as long as the longest of them takes, so
+    // targets of similar length belong together. The order of a target's terms is not touched.
+    auto level_targets = [by_length](const std::vector<int>& lvl, int L, const std::vector<std::vector<int>>& ent,
+                                     int per_entry) {
+        std::vector<int> t;
+        for (int m = 0; m < (int)lvl.size(); m++)
+            if (lvl[m] == L && !ent[m].empty()) t.push_back(m);
+        if (by_length)
+            std::stable_sort(t.begin(), t.end(), [&](int a, int b) {
+                return ent[a].size() / per_entry > ent[b].size() / per_entry; });
+        return t;
+    };
+
     const int n = Ph.ait_count, amc = Ph.alpha_moments_count;
     const int* A = Ph.ait;
     std::vector<int> last_write(amc, -1), lvl(amc, 0);
@@ -718,13 +744,12 @@ static bool build_chain_sched(const MtprFlatPot& Ph, std::vector<int>& buf, int 
     std::vector<int> f_lvl, f_tgt, f_es, f_ent;
     for (int L = 1; L <= maxl; L++) {
         f_lvl.push_back((int)f_tgt.size());
-        for (int m = 0; m < amc; m++)
-            if (lvl[m] == L && !fw[m].empty()) {
-                f_tgt.push_back(m);
-                f_es.push_back((int)f_ent.size() / 4);
-                for (int i : fw[m]) { f_ent.push_back(A[4*i]); f_ent.push_back(A[4*i+1]);
-                                      f_ent.push_back(A[4*i+2]); f_ent.push_back(0); }
-            }
+        for (int m : level_targets(lvl, L, fw, 1)) {
+            f_tgt.push_back(m);
+            f_es.push_back((int)f_ent.size() / 4);
+            for (int i : fw[m]) { f_ent.push_back(A[4*i]); f_ent.push_back(A[4*i+1]);
+                                  f_ent.push_back(A[4*i+2]); f_ent.push_back(0); }
+        }
     }
     f_lvl.push_back((int)f_tgt.size());
     f_es.push_back((int)f_ent.size() / 4);
@@ -740,15 +765,14 @@ static bool build_chain_sched(const MtprFlatPot& Ph, std::vector<int>& buf, int 
     std::vector<int> b_lvl, b_tgt, b_es, b_ent;
     for (int L = maxl - 1; L >= 0; L--) {
         b_lvl.push_back((int)b_tgt.size());
-        for (int m = 0; m < amc; m++)
-            if (lvl[m] == L && !bw[m].empty()) {
-                b_tgt.push_back(m);
-                b_es.push_back((int)b_ent.size() / 4);
-                for (size_t k = 0; k < bw[m].size(); k += 3) {
-                    b_ent.push_back(bw[m][k]); b_ent.push_back(bw[m][k+1]);
-                    b_ent.push_back(bw[m][k+2]); b_ent.push_back(0);
-                }
+        for (int m : level_targets(lvl, L, bw, 3)) {
+            b_tgt.push_back(m);
+            b_es.push_back((int)b_ent.size() / 4);
+            for (size_t k = 0; k < bw[m].size(); k += 3) {
+                b_ent.push_back(bw[m][k]); b_ent.push_back(bw[m][k+1]);
+                b_ent.push_back(bw[m][k+2]); b_ent.push_back(0);
             }
+        }
     }
     b_lvl.push_back((int)b_tgt.size());
     b_es.push_back((int)b_ent.size() / 4);
@@ -787,20 +811,23 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     P->Pd.ait = P->d_ait;
     P->Pd.amm = P->d_amm;
 
-    std::vector<int> cbuf;
-    int coff[8], nlev = 0;
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
-    if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0) &&
-        build_chain_sched(Ph, cbuf, coff, &nlev)) {
-        CUDA_CHECK(cudaMalloc(&P->d_chain, sizeof(int) * cbuf.size()));
-        CUDA_CHECK(cudaMemcpy(P->d_chain, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
-        ChainSched& c = P->chain;
-        c.valid = 1; c.nlev_f = nlev; c.nlev_b = nlev;
-        c.f_ent = reinterpret_cast<const int4*>(P->d_chain + coff[0]);
-        c.b_ent = reinterpret_cast<const int4*>(P->d_chain + coff[1]);
-        c.f_lvl = P->d_chain + coff[2]; c.f_tgt = P->d_chain + coff[3]; c.f_es = P->d_chain + coff[4];
-        c.b_lvl = P->d_chain + coff[5]; c.b_tgt = P->d_chain + coff[6]; c.b_es = P->d_chain + coff[7];
-    }
+    if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
+    if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0))
+        for (int by_length = 0; by_length < 2; by_length++) {
+            std::vector<int> cbuf;
+            int coff[8], nlev = 0;
+            if (!build_chain_sched(Ph, by_length != 0, cbuf, coff, &nlev)) break;
+            int*& d = by_length ? P->d_chain_sorted : P->d_chain;
+            CUDA_CHECK(cudaMalloc(&d, sizeof(int) * cbuf.size()));
+            CUDA_CHECK(cudaMemcpy(d, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
+            ChainSched& c = by_length ? P->chain_sorted : P->chain;
+            c.valid = 1; c.nlev_f = nlev; c.nlev_b = nlev;
+            c.f_ent = reinterpret_cast<const int4*>(d + coff[0]);
+            c.b_ent = reinterpret_cast<const int4*>(d + coff[1]);
+            c.f_lvl = d + coff[2]; c.f_tgt = d + coff[3]; c.f_es = d + coff[4];
+            c.b_lvl = d + coff[5]; c.b_tgt = d + coff[6]; c.b_es = d + coff[7];
+        }
 
     const char* k = std::getenv("MLIP_GPU_KERNEL");
     P->force_site_kernel = (k && std::strcmp(k, "site") == 0) || Ph.R > MTPR_CUDA_MAX_R ||
@@ -885,6 +912,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     }
     P->bk_tuning = P->bk_auto && P->bk.size() > 1;
     P->bk_min_sites = 8 * nsm;
+    P->bk_nsm = nsm;
     const char* earlier = nullptr;
     if (P->bk_tuning) {
         P->bk_dev = dev;
@@ -892,7 +920,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
         for (const BkChoice& ch : bk_choices)
             if (ch.dev == dev && ch.tpb == P->tpb && ch.key == P->bk_key) {
                 for (size_t i = 0; i < P->bk.size(); i++) {
-                    if (P->bk[i].v == ch.cur)  P->bk_cur = (int)i;
+                    if (P->bk[i].v == ch.cur)  P->bk_cur = P->bk_best = (int)i;
                     if (P->bk[i].v == ch.glob) P->bk_glob = (int)i;
                 }
                 P->bk_tuning = false;
@@ -919,6 +947,7 @@ void mtpr_cuda_free(MtprCudaPot* P)
     }
     cudaFree(P->d_coeffs); cudaFree(P->d_aib); cudaFree(P->d_ait); cudaFree(P->d_amm);
     if (P->d_chain) cudaFree(P->d_chain);
+    if (P->d_chain_sorted) cudaFree(P->d_chain_sorted);
     for (cudaEvent_t e : P->ev) cudaEventDestroy(e);
     if (P->cs) cudaStreamDestroy(P->cs);
     for (int k = 0; k < MtprCudaPot::NKS; k++) {
@@ -963,7 +992,7 @@ static void launch_block_kernel(MtprCudaPot* P, const BkCand* c, cudaStream_t st
     // the workspace is freed when a shared variant is chosen; a fallback allocates it again
     double* ws = c->v->wsg ? P->gws.get<double>(MtprCudaPot::NKS * P->gws_region) + reg * P->gws_region
                            : nullptr;
-    c->v->fn<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, P->chain, B, s0, n,
+    c->v->fn<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, *P->chain_cur, B, s0, n,
         out_energy, out_derx, out_dery, out_derz, force, vir_site, ws);
 }
 
@@ -1007,7 +1036,7 @@ static void bk_choose(MtprCudaPot* P)
         if (c.v->wsg && (glob < 0 || c.t < P->bk[glob].t)) glob = (int)i;
     }
     if (best < 0) return;                     // nothing could be timed: keep the current one
-    P->bk_cur = best;
+    P->bk_cur = P->bk_best = best;
     if (glob >= 0) P->bk_glob = glob;
     if (!P->bk[best].v->wsg) P->gws.release();
     bk_choices.push_back({P->bk_dev, P->tpb, P->bk_key, P->bk[best].v, glob >= 0 ? P->bk[glob].v : nullptr});
@@ -1024,10 +1053,47 @@ static void bk_choose(MtprCudaPot* P)
                  P->bk_tsum - P->bk[best].t * P->bk_sites, P->bk[best].v->name);
 }
 
+//! Auto mode, call too small to be timed: the variant that keeps a block of every site resident
+//! (blocks per SM x SMs >= nsites) with the least intrusion - shared before global, then the
+//! weakest register cap - or else the one with the most resident blocks. Without this a small
+//! cell at a high level (e.g. one of several GPUs' share) ran `shared` at 1 block per SM.
+static int bk_small(const MtprCudaPot* P, int nsites)
+{
+    auto rank = [](const BkCand& c) { return (c.v->wsg ? 100 : 0) + c.v->minb; };
+    int hold = -1, most = -1;
+    for (size_t i = 0; i < P->bk.size(); i++) {
+        const BkCand& c = P->bk[i];
+        if (!c.fits || c.nb <= 0) continue;
+        if ((long)c.nb * P->bk_nsm >= nsites) {
+            if (hold < 0 || rank(c) < rank(P->bk[hold])) hold = (int)i;
+        } else if (most < 0 || c.nb > P->bk[most].nb ||
+                   (c.nb == P->bk[most].nb && rank(c) < rank(P->bk[most])))
+            most = (int)i;
+    }
+    return hold >= 0 ? hold : most >= 0 ? most : P->bk_best;
+}
+
+//! Variant of a call of `nsites` sites in auto mode, outside the timed calls, and its chain
+//! schedule (both give the same results: a target's terms keep their order).
+static void bk_set_variant(MtprCudaPot* P, int nsites)
+{
+    const bool sorted = P->chain_sort < 0 ? nsites < P->bk_min_sites : P->chain_sort != 0;
+    P->chain_cur = sorted && P->chain_sorted.valid ? &P->chain_sorted : &P->chain;
+    if (!P->bk_auto) return;
+    if (nsites >= P->bk_min_sites) { P->bk_cur = P->bk_best; return; }
+    P->bk_cur = bk_small(P, nsites);
+    if (P->bk_cur != P->bk_small_said) {
+        P->bk_small_said = P->bk_cur;
+        std::fprintf(stderr, "mtpr_cuda: block kernel %s for calls too small to time (%d sites)\n",
+                     P->bk[P->bk_cur].v->name, nsites);
+    }
+}
+
 //! Start of a production call of `nsites` sites: time it with the next variant if tuning
 //! (not the first call, which allocates the buffers, nor calls too small to fill the GPU).
 static void bk_call_begin(MtprCudaPot* P, int nsites)
 {
+    bk_set_variant(P, nsites);
     if (!P->bk_tuning || nsites < P->bk_min_sites || P->bk_calls++ == 0) return;
     const int next = bk_next(P);              // -1 if mtpr_cuda_eval found the rest too small
     if (next < 0) { bk_choose(P); return; }
@@ -1065,6 +1131,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
                     double* out_derx, double* out_dery, double* out_derz)
 {
     if (nsites <= 0) return;
+    if (P->bk_t0 == 0.0) bk_set_variant(P, nsites);   // not inside a timed call (eval_host_chunks)
     const MtprFlatPot& Ph = P->Pd;
     const int R = Ph.R, amc = Ph.alpha_moments_count;
     const size_t nn = total_nbrs > 0 ? (size_t)total_nbrs : 1;
