@@ -81,18 +81,24 @@
 
 //! Level schedule of the alpha_index_times chain (device pointers).
 //! Forward: targets f_tgt[f_lvl[L] .. f_lvl[L+1]) of level L are independent; target t
-//! gets f_ent[f_es[t] .. f_es[t+1]) = (x, y, c, -) in original order: mom[w] += c*x*y.
+//! gets f_ent[f_es[t] .. f_es[t+1]) = (x, y, c) in original order: mom[w] += c*x*y.
 //! Backward: targets b_tgt[...] grouped by descending level; target t gets
-//! b_ent[...] = (other, w, c, -) in reverse-chain order: sed[t] += sed[w]*c*mom[other].
+//! b_ent[...] = (other, w, c) in reverse-chain order: sed[t] += sed[w]*c*mom[other].
+//! A term is packed into 8 bytes, (x, y, c) = bits 0-23, 24-47, 48-63 (c signed): the tables
+//! are read once per site and term, and their size limits the kernel at high levels.
 struct ChainSched
 {
     int valid = 0;
     int nlev_f = 0, nlev_b = 0;
     const int  *f_lvl = nullptr, *f_tgt = nullptr, *f_es = nullptr;
-    const int4 *f_ent = nullptr;
+    const unsigned long long *f_ent = nullptr;
     const int  *b_lvl = nullptr, *b_tgt = nullptr, *b_es = nullptr;
-    const int4 *b_ent = nullptr;
+    const unsigned long long *b_ent = nullptr;
 };
+
+__host__ __device__ inline int chain_x(unsigned long long a) { return (int)(a & 0xffffffu); }
+__host__ __device__ inline int chain_y(unsigned long long a) { return (int)((a >> 24) & 0xffffffu); }
+__host__ __device__ inline int chain_c(unsigned long long a) { return (int)((long long)a >> 48); }
 
 //! Device-side view of a batch of sites. Either explicit neighbor vectors (tc, vx..ntype)
 //! or positions mode (pos != nullptr: center, nbr, shift, atype, pos, lat).
@@ -510,8 +516,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 const int w = CS.f_tgt[t];
                 double m = mom[w];
                 for (int e = CS.f_es[t]; e < CS.f_es[t + 1]; e++) {
-                    const int4 a = CS.f_ent[e];
-                    m += a.z * mom[a.x] * mom[a.y];
+                    const unsigned long long a = CS.f_ent[e];
+                    m += chain_c(a) * mom[chain_x(a)] * mom[chain_y(a)];
                 }
                 mom[w] = m;
             }
@@ -559,8 +565,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 const int x = CS.b_tgt[t];
                 double g = sed[x];
                 for (int e = CS.b_es[t]; e < CS.b_es[t + 1]; e++) {
-                    const int4 a = CS.b_ent[e];
-                    g += sed[a.y] * a.z * mom[a.x];
+                    const unsigned long long a = CS.b_ent[e];
+                    g += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
                 }
                 sed[x] = g;
             }
@@ -820,10 +826,19 @@ static bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, std::vector
     const int n = Ph.ait_count, amc = Ph.alpha_moments_count;
     const int* A = Ph.ait;
     std::vector<int> last_write(amc, -1), lvl(amc, 0);
+    if (amc > (1 << 24)) return false;
     for (int i = 0; i < n; i++) {
         if (A[4*i] == A[4*i+3] || A[4*i+1] == A[4*i+3]) return false;
+        if (A[4*i+2] < -32768 || A[4*i+2] > 32767) return false;      // does not fit a packed term
         last_write[A[4*i+3]] = i;
     }
+    // a packed term as two ints of the buffer (little endian)
+    auto push_term = [](std::vector<int>& v, int x, int y, int c) {
+        const unsigned long long a = (unsigned long long)x | ((unsigned long long)y << 24) |
+                                     ((unsigned long long)(unsigned short)c << 48);
+        v.push_back((int)(unsigned)(a & 0xffffffffu));
+        v.push_back((int)(unsigned)(a >> 32));
+    };
     for (int i = 0; i < n; i++) {
         const int x = A[4*i], y = A[4*i+1], w = A[4*i+3];
         if (last_write[x] > i || last_write[y] > i) return false;
@@ -840,13 +855,12 @@ static bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, std::vector
         f_lvl.push_back((int)f_tgt.size());
         for (int m : level_targets(lvl, L, fw, 1)) {
             f_tgt.push_back(m);
-            f_es.push_back((int)f_ent.size() / 4);
-            for (int i : fw[m]) { f_ent.push_back(A[4*i]); f_ent.push_back(A[4*i+1]);
-                                  f_ent.push_back(A[4*i+2]); f_ent.push_back(0); }
+            f_es.push_back((int)f_ent.size() / 2);
+            for (int i : fw[m]) push_term(f_ent, A[4*i], A[4*i+1], A[4*i+2]);
         }
     }
     f_lvl.push_back((int)f_tgt.size());
-    f_es.push_back((int)f_ent.size() / 4);
+    f_es.push_back((int)f_ent.size() / 2);
 
     // backward: contributions to sed[t] in reverse-chain order (y before x per entry,
     // as in the sequential code); targets grouped by descending level
@@ -861,20 +875,17 @@ static bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, std::vector
         b_lvl.push_back((int)b_tgt.size());
         for (int m : level_targets(lvl, L, bw, 3)) {
             b_tgt.push_back(m);
-            b_es.push_back((int)b_ent.size() / 4);
-            for (size_t k = 0; k < bw[m].size(); k += 3) {
-                b_ent.push_back(bw[m][k]); b_ent.push_back(bw[m][k+1]);
-                b_ent.push_back(bw[m][k+2]); b_ent.push_back(0);
-            }
+            b_es.push_back((int)b_ent.size() / 2);
+            for (size_t k = 0; k < bw[m].size(); k += 3) push_term(b_ent, bw[m][k], bw[m][k+1], bw[m][k+2]);
         }
     }
     b_lvl.push_back((int)b_tgt.size());
-    b_es.push_back((int)b_ent.size() / 4);
+    b_es.push_back((int)b_ent.size() / 2);
 
     const std::vector<int>* parts[8] = {&f_ent, &b_ent, &f_lvl, &f_tgt, &f_es, &b_lvl, &b_tgt, &b_es};
     buf.clear();
     for (int k = 0; k < 8; k++) {
-        off[k] = (int)buf.size();               // int4 parts come first -> 16B aligned
+        off[k] = (int)buf.size();               // the 8-byte terms come first -> aligned
         buf.insert(buf.end(), parts[k]->begin(), parts[k]->end());
     }
     *nlev = maxl;
@@ -917,8 +928,8 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
             CUDA_CHECK(cudaMemcpy(d, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
             ChainSched& c = by_length ? P->chain_sorted : P->chain;
             c.valid = 1; c.nlev_f = nlev; c.nlev_b = nlev;
-            c.f_ent = reinterpret_cast<const int4*>(d + coff[0]);
-            c.b_ent = reinterpret_cast<const int4*>(d + coff[1]);
+            c.f_ent = reinterpret_cast<const unsigned long long*>(d + coff[0]);
+            c.b_ent = reinterpret_cast<const unsigned long long*>(d + coff[1]);
             c.f_lvl = d + coff[2]; c.f_tgt = d + coff[3]; c.f_es = d + coff[4];
             c.b_lvl = d + coff[5]; c.b_tgt = d + coff[6]; c.b_es = d + coff[7];
         }
