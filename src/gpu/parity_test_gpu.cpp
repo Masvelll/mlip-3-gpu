@@ -248,6 +248,34 @@ int main(int argc, char** argv)
         rl.site.assign(site_en.begin(), site_en.begin() + n);
         for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++) rl.stress[p][q] = vir[3*p + q];
         compare(lmp, a, rl);
+
+        // the same list with moved atoms, as between two neighbor list builds: keeping the
+        // list on the device (list_unchanged) must give what sending it again gives
+        for (int k = 0; k < L.nall; k++)
+            for (int q = 0; q < 3; q++) L.x[k][q] += 0.01 * std::sin(1.0 + 3 * L.owner[k] + q);
+        EFS rm[2];
+        for (int keep = 0; keep < 2; keep++) {
+            std::fill(fbuf.begin(), fbuf.end(), 0.0);
+            std::fill(site_en.begin(), site_en.end(), NAN);
+            en = NAN;
+            std::fill(vir, vir + 9, NAN);
+            if (!prod.CalcLammps(L.inum, L.nall, L.ilist.data(), L.numneigh.data(), L.firstneigh.data(),
+                                 L.lattice, L.x.data(), L.type.data(), f.data(), en, vir, site_en.data(),
+                                 keep != 0))
+                en = NAN;
+            rm[keep].energy = en;
+            rm[keep].force.assign(n, Vector3(0,0,0));
+            for (int k = 0; k < L.nall; k++) rm[keep].force[L.owner[k]] += Vector3(f[k][0], f[k][1], f[k][2]);
+            rm[keep].site.assign(site_en.begin(), site_en.begin() + n);
+            for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++) rm[keep].stress[p][q] = vir[3*p + q];
+        }
+        upd(lmp.e, std::fabs(rm[1].energy - rm[0].energy));
+        for (int i = 0; i < n; i++) {
+            for (int q = 0; q < 3; q++) upd(lmp.f, std::fabs(rm[1].force[i][q] - rm[0].force[i][q]));
+            upd(lmp.se, std::fabs(rm[1].site[i] - rm[0].site[i]));
+        }
+        for (int p = 0; p < 3; p++)
+            for (int q = 0; q < 3; q++) upd(lmp.s, std::fabs(rm[1].stress[p][q] - rm[0].stress[p][q]));
     }
 
     mtpr_cuda_free(gpu);

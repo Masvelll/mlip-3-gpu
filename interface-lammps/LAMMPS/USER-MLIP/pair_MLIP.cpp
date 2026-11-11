@@ -149,6 +149,8 @@ void PairMLIP::compute(int eflag, int vflag)
 //                                printf("\tPairMLIP:: x[0] = %e %e %e\n", x[0][0], x[0][1], x[0][2]);
 //                                printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", lattice[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
     
+    // lets the GPU path keep the neighbor list on the device between two builds
+    MLIP_SetNeighAge(mlip_wrapper_ptr, neighbor->ago);
     MLIP_CalcCfgForLammps(mlip_wrapper_ptr,
                           this, 
                           list->inum,              // input parameter: number of neighborhoods

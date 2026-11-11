@@ -70,6 +70,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     };
     void SetUpMLIP(const Settings&);    // Initialize object state according to settings
     bool efs_only = false;                  // true if Process() only calculates EFS with MLIP (no ab initio, fitting, sampling, selection, error checking, LOTF or cfg writing)
+    int neigh_ago = -1;                     // see SetNeighAge
 #ifdef MLIP_CUDA
     MLMTPR_cuda* p_gpu_direct = nullptr;    // set if LAMMPS calls may bypass Process() (see GpuDirect)
 #endif
@@ -87,6 +88,10 @@ class Wrapper : protected InitBySettings //, public LogWriting
     bool EFSOnly() const { return efs_only; }
     //! Bookkeeping and log line that Process() does, for a direct call.
     void CountDirect();
+    //! Steps since LAMMPS built its neighbor lists, told by the pair style before a call
+    //! (MLIP_SetNeighAge); -1: unknown. TakeListUnchanged() is true once if it was > 0.
+    void SetNeighAge(int ago) { neigh_ago = ago; }
+    bool TakeListUnchanged() { const bool u = neigh_ago > 0; neigh_ago = -1; return u; }
 #ifdef MLIP_CUDA
     //! Non-null if, in addition, MLIP is the GPU MTP: the LAMMPS interface may then call
     //! MLMTPR_cuda::CalcLammps directly.

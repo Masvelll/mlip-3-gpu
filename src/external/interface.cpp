@@ -78,10 +78,11 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
             ERROR("A pointer to the MLIP Wrapper is nullptr");
 
 #ifdef MLIP_CUDA
+        const bool list_unchanged = MLIP_wrp->TakeListUnchanged();
         // GPU fast path: hand the raw LAMMPS neighbor list to the device (no Configuration)
         if (MLMTPR_cuda* p_gpu = MLIP_wrp->GpuDirect())
             if (p_gpu->CalcLammps(inum, inum + nghost, ilist, numneigh, firstneigh, lattice,
-                                  x, types, f, en, stresses, site_en))
+                                  x, types, f, en, stresses, site_en, list_unchanged))
             {
                 MLIP_wrp->CountDirect();
                 return;
@@ -224,6 +225,16 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
 
 
 // destroys MLIP object
+// Optional, before a MLIP_CalcCfgForLammps call: the number of steps since LAMMPS built its
+// neighbor lists (Neighbor::ago). If it is not 0, the next call has the same list (and atom
+// indices) as the previous one, which the GPU path then does not send to the device again.
+// Pair styles that do not call this work as before.
+void MLIP_SetNeighAge(void* p_void_mlip, int ago)
+{
+    if (p_void_mlip != nullptr)
+        static_cast<Wrapper*>(p_void_mlip)->SetNeighAge(ago);
+}
+
 void MLIP_finalize(void* p_void_mlip)
 {
     Wrapper* MLIP_wrp = static_cast<Wrapper*>(p_void_mlip);

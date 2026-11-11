@@ -246,6 +246,9 @@ struct MtprCudaPot
     double lat[9];
     double cutoff = 0.0;      // > 0: raw LAMMPS lists (see SiteBatch::cutoff)
     PinnedBuf h_in, h_out;
+    // the neighbor list of the last finished batch is still in h_in / d_in (off, center, nbr,
+    // shift); list_kept: the current batch reuses it (mtpr_cuda_host with keep_list)
+    bool list_valid = false, list_kept = false;
     DevBuf    d_in, d_out, vir_site;
     // mtpr_cuda_eval() path (explicit vectors, per-neighbor derivatives)
     DevBuf count, tc, off, ntype, vx, vy, vz, dists, e, dx, dy, dz;
@@ -1333,10 +1336,14 @@ void mtpr_cuda_eval(MtprCudaPot* P,
 // ---------------------------------------------------------------------------------------
 
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
-                            const double lattice[9], double filter_cutoff)
+                            const double lattice[9], double filter_cutoff, bool keep_list)
 {
     bk_call_begin(P, nsites);
     SlabLayout& L = P->L;
+    // same sizes and list kind as the batch that left its list in the buffers
+    P->list_kept = keep_list && P->list_valid && L.nsites == nsites && L.total == total_nbrs &&
+                   L.natoms == natoms && (P->cutoff > 0.0) == (filter_cutoff > 0.0);
+    P->list_valid = false;
     L.set(nsites, total_nbrs, natoms);
     std::memcpy(P->lat, lattice, sizeof(P->lat));
     P->cutoff = filter_cutoff;
@@ -1360,6 +1367,7 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     H.site_e = at<double>(out, L.site_e);
     H.force  = at<double>(out, L.force);
     H.virial = at<double>(out, L.virial);
+    H.list_kept = P->list_kept;
     return H;
 }
 
@@ -1397,12 +1405,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         copy(L.atype, sizeof(int), 0, L.natoms);
         copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
     }
-    const size_t nb0 = off[b], nn = off[e] - off[b];
-    copy(L.off,    sizeof(int), b, e - b + 1);
-    copy(L.center, sizeof(int), b, e - b);
-    copy(L.nbr,    sizeof(int), nb0, nn);
-    if (P->cutoff <= 0.0)
-        copy(L.shift, sizeof(int), nb0, nn);
+    if (!P->list_kept) {
+        const size_t nb0 = off[b], nn = off[e] - off[b];
+        copy(L.off,    sizeof(int), b, e - b + 1);
+        copy(L.center, sizeof(int), b, e - b);
+        copy(L.nbr,    sizeof(int), nb0, nn);
+        if (P->cutoff <= 0.0)
+            copy(L.shift, sizeof(int), nb0, nn);
+    }
 
     if ((int)P->ev.size() <= P->nsub) {
         P->ev.push_back(nullptr);
@@ -1550,5 +1560,6 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     }
     if (!P->host_chunks.empty())
         eval_host_chunks(P);
+    P->list_valid = true;
     bk_call_end(P);
 }

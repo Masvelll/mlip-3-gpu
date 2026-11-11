@@ -73,6 +73,8 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
         chunks_ = std::atoi(c);
     if (const char* t = std::getenv("MLIP_GPU_TIMING"))
         timing_ = std::atoi(t) != 0;
+    if (const char* r = std::getenv("MLIP_GPU_LIST_REUSE"))
+        list_reuse_ = std::atoi(r) != 0;
 }
 
 MLMTPR_cuda::~MLMTPR_cuda()
@@ -268,13 +270,13 @@ bool MLMTPR_cuda::CalcEFS_positions(Configuration& cfg)
 bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* numneigh,
                              int* const* firstneigh, const double* lattice, double* const* x,
                              const int* types, double** f, double& en, double* stresses,
-                             double* site_en)
+                             double* site_en, bool list_unchanged)
 {
     if (dev_ == nullptr) return false;
     try {
         SelectDevice();
         return CalcLammpsGpu(inum, nall, ilist, numneigh, firstneigh, lattice, x,
-                             types, f, en, stresses, site_en);
+                             types, f, en, stresses, site_en, list_unchanged && list_reuse_);
     } catch (const MtprCudaError& e) {
         DisableGpu(e.what());
     } catch (const std::bad_alloc&) {
@@ -287,7 +289,7 @@ bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* nu
 bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
                              int* const* firstneigh, const double* lattice, double* const* x,
                              const int* types, double** f, double& en, double* stresses,
-                             double* site_en)
+                             double* site_en, bool list_unchanged)
 {
     const double t0 = timing_ ? wall() : 0.0;
 
@@ -313,7 +315,7 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
     for (int ii = 0; ii < inum; ii++) total += numneigh[ilist[ii]];
     if (total > INT_MAX) throw MtprCudaError("neighbor count exceeds CUDA index range");
 
-    MtprCudaHost H = mtpr_cuda_host(dev_, inum, (int)total, nall, lattice, CutOff());
+    MtprCudaHost H = mtpr_cuda_host(dev_, inum, (int)total, nall, lattice, CutOff(), list_unchanged);
     if (nall > 0) {
         std::memcpy(H.pos, x[0], sizeof(double) * 3 * nall);
         std::memcpy(H.atype, at.data(), sizeof(int) * nall);
@@ -324,13 +326,15 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
     const int nchunks = std::max(1, std::min(inum, chunks_ > 0 ? chunks_ : std::min(16, (inum + 127) / 128)));
     int chunk_b = 0, chunk = 1;
     int chunk_e = (int)((long)inum * chunk / nchunks);
-    H.off[0] = 0;
+    if (!H.list_kept) H.off[0] = 0;
     for (int ii = 0; ii < inum; ii++) {
-        const int i = ilist[ii];
-        const int n = numneigh[i];
-        H.center[ii] = i;
-        H.off[ii + 1] = H.off[ii] + n;
-        std::memcpy(H.nbr + H.off[ii], firstneigh[i], sizeof(int) * n);   // masked on device
+        if (!H.list_kept) {                    // else the list of the previous call is in place
+            const int i = ilist[ii];
+            const int n = numneigh[i];
+            H.center[ii] = i;
+            H.off[ii + 1] = H.off[ii] + n;
+            std::memcpy(H.nbr + H.off[ii], firstneigh[i], sizeof(int) * n);   // masked on device
+        }
         if (ii + 1 == chunk_e) {
             const double ts = timing_ ? wall() : 0.0;
             mtpr_cuda_submit(dev_, chunk_b, chunk_e);

@@ -37,6 +37,7 @@ struct CallbackWrapper
 
 extern void* MLIP_init(std::map<std::string, std::string>, double&, MPI_Comm&, void(*CallbackComm)(void*, double*));
 extern void  MLIP_CalcCfgForLammps(void*, void*, int, int, int*, int*, int**, double*, double**, int*, bool, double**, double&, double*, double*, double**);
+extern void  MLIP_SetNeighAge(void*, int);
 extern void  MLIP_finalize(void*);
 
 
