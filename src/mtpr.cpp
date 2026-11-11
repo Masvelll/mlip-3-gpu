@@ -2129,6 +2129,29 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
 		
 }
 
+std::vector<int> MLMTPR::LinBasisDegrees() const
+{
+    std::vector<int> deg(alpha_moments_count, 0);
+    for (int i = 0; i < alpha_index_basic_count; i++)
+        deg[i] = 1;
+    for (int i = 0; i < alpha_index_times_count; i++) {
+        const int* t = alpha_index_times[i];
+        if (deg[t[0]] == 0 || deg[t[1]] == 0)
+            return std::vector<int>();
+        const int d = deg[t[0]] + deg[t[1]];
+        if (t[3] < alpha_index_basic_count || (deg[t[3]] != 0 && deg[t[3]] != d))
+            return std::vector<int>();
+        deg[t[3]] = d;
+    }
+    std::vector<int> res(species_count + alpha_scalar_moments, 0);
+    for (int i = 0; i < alpha_scalar_moments; i++) {
+        res[species_count + i] = deg[alpha_moment_mapping[i]];
+        if (res[species_count + i] == 0)
+            return std::vector<int>();
+    }
+    return res;
+}
+
 void MLMTPR::Orthogonalize()
 {
     const int C = species_count;

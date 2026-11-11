@@ -167,6 +167,7 @@ public:
 
     std::vector<double> reg_vector;             //!< this will be added to the diagonal of SLAE matrix during training
     void Orthogonalize();                       //!<Orthogonalize the basic functions
+    std::vector<int> LinBasisDegrees() const;   //!< Number of radial factors in each linear basis function (0 for the species constants); empty if they are not homogeneous in the radial functions
 
     void AddSpecies(std::set<int> species, bool init_random=true);
 };

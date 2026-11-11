@@ -224,10 +224,10 @@ void MTPR_trainer::AddToSLAE(Configuration& cfg, double weight)
     }
 }
 
-void MTPR_trainer::LinOptimize(vector<Configuration>& training_set)
+// Assembles the SLAE of the training set for the current coefficients: after it rank 0 holds the
+// system summed over the cores (upper triangle, not regularized). Returns the set size over all cores.
+int MTPR_trainer::BuildSLAE(vector<Configuration>& training_set)
 {
-    p_mlmtpr->Orthogonalize();      //orthogonalize the radial functions
-
     ClearSLAE();
 
     if (!(use_gpu && AddToSLAEGpu(training_set)))
@@ -264,18 +264,117 @@ void MTPR_trainer::LinOptimize(vector<Configuration>& training_set)
         memcpy(&lin_matrix[0], &lin_matrix_mpi[0], n*n * sizeof(double));
         memcpy(&lin_vector[0], &lin_vector_mpi[0], n * sizeof(double));
         lin_scalar = scalar;
-
-        SolveSLAE(K);
     }
-
-#else
-    SolveSLAE(K);
 #endif
+    return K;
+}
+
+// Solves the assembled SLAE (rank 0) and spreads the results to all cores
+void MTPR_trainer::SolveAndSpreadSLAE(int K)
+{
+#ifdef MLIP_MPI
+    if (mpi.rank == 0) //we solve the SLAE in serial and then broadcast the results
+#endif
+        SolveSLAE(K);
 #ifdef MLIP_MPI                //spread the results to all cores
     MPI_Bcast(&p_mlmtpr->Coeff()[0], p_mlmtpr->CoeffCount(), MPI_DOUBLE, 0, mpi.comm);
     MPI_Bcast(&p_mlmtpr->reg_vector[0], (int)p_mlmtpr->reg_vector.size(), MPI_DOUBLE, 0, mpi.comm);
     MPI_Bcast(&reg_init, 1, MPI_C_BOOL, 0, mpi.comm);
 #endif
+}
+
+void MTPR_trainer::LinOptimize(vector<Configuration>& training_set)
+{
+    p_mlmtpr->Orthogonalize();      //orthogonalize the radial functions
+
+    int K = BuildSLAE(training_set);
+
+    // keep the system and what it was assembled for (see LinOptimizeRescaled)
+    slae_base_radial_.assign(p_mlmtpr->regression_coeffs.begin(), p_mlmtpr->regression_coeffs.begin() + p_mlmtpr->Rsize());
+    slae_base_scaling_ = p_mlmtpr->scaling;
+    slae_base_min_ = p_mlmtpr->p_RadialBasis->min_val;
+    slae_base_max_ = p_mlmtpr->p_RadialBasis->max_val;
+    slae_base_set_ = training_set.data();
+    slae_base_set_size_ = training_set.size();
+    slae_base_K_ = K;
+    if (mpi.rank == 0) {
+        slae_base_matrix_ = lin_matrix;
+        slae_base_vector_ = lin_vector;
+    }
+
+    SolveAndSpreadSLAE(K);
+}
+
+// LinOptimize for a potential that differs from the one of the last LinOptimize only in `scaling`.
+// `scaling` multiplies every radial function, so a basis function with k radial factors is
+// multiplied by (scaling ratio)^k and the system is D*M*D, D*v of the kept one, D = diag(ratio^k):
+// no pass over the training set. Returns false, having done nothing, if the kept system is not
+// for these radial coefficients and this set; the caller then uses LinOptimize. Environment
+// MLIP_RESCALE_DIAG: 0 always returns false; "check" also assembles the system and reports the
+// largest deviation (rank 0, stderr).
+bool MTPR_trainer::LinOptimizeRescaled(vector<Configuration>& training_set)
+{
+    const char* env = std::getenv("MLIP_RESCALE_DIAG");
+    const std::string mode = (env != nullptr) ? env : "";
+    if (mode == "0")
+        return false;
+
+    const int n = p_mlmtpr->alpha_count - 1 + p_mlmtpr->species_count;        // Matrix size
+
+    if (slae_degree_.empty())
+        slae_degree_ = p_mlmtpr->LinBasisDegrees();
+
+    int ok = (int)slae_degree_.size() == n
+        && slae_base_scaling_ != 0
+        && slae_base_set_ == training_set.data() && slae_base_set_size_ == training_set.size()
+        && slae_base_min_ == p_mlmtpr->p_RadialBasis->min_val
+        && slae_base_max_ == p_mlmtpr->p_RadialBasis->max_val
+        && (int)slae_base_radial_.size() == p_mlmtpr->Rsize()
+        && std::equal(slae_base_radial_.begin(), slae_base_radial_.end(), p_mlmtpr->regression_coeffs.begin());
+    if (mpi.rank == 0)
+        ok = ok && (int)slae_base_matrix_.size() == n*n && (int)slae_base_vector_.size() == n;
+#ifdef MLIP_MPI
+    int ok_all = 0;
+    MPI_Allreduce(&ok, &ok_all, 1, MPI_INT, MPI_LAND, mpi.comm);
+    ok = ok_all;
+#endif
+    if (!ok)
+        return false;
+
+    if (mode == "check")
+        BuildSLAE(training_set);
+
+    if (mpi.rank == 0) {
+        const double ratio = p_mlmtpr->scaling / slae_base_scaling_;
+        std::vector<double> dg(n);
+        for (int i = 0; i < n; i++)
+            dg[i] = std::pow(ratio, slae_degree_[i]);
+
+        if (mode == "check") {
+            double dev_m = 0, max_m = 0, dev_v = 0, max_v = 0;
+            for (int i = 0; i < n; i++) {
+                for (int j = i; j < n; j++) {
+                    dev_m = std::max(dev_m, fabs(lin_matrix[i*n + j] - dg[i] * slae_base_matrix_[i*n + j] * dg[j]));
+                    max_m = std::max(max_m, fabs(lin_matrix[i*n + j]));
+                }
+                dev_v = std::max(dev_v, fabs(lin_vector[i] - dg[i] * slae_base_vector_[i]));
+                max_v = std::max(max_v, fabs(lin_vector[i]));
+            }
+            fprintf(stderr, "MLIP_RESCALE_DIAG check: scaling ratio %.6f, matrix %.3e, vector %.3e (max deviation / max element)\n",
+                    ratio, dev_m / max_m, dev_v / max_v);
+        }
+
+        lin_matrix.resize(n*n);
+        lin_vector.resize(n);
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++)
+                lin_matrix[i*n + j] = dg[i] * slae_base_matrix_[i*n + j] * dg[j];
+            lin_vector[i] = dg[i] * slae_base_vector_[i];
+        }
+    }
+
+    SolveAndSpreadSLAE(slae_base_K_);
+    return true;
 }
 
 // AddToSLAE (weight 1) over the training set with the system assembled on the GPU (see
@@ -759,6 +858,31 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 }
 void MTPR_trainer::Rescale(std::vector<Configuration>& training_set)
 {
+    // One Orthogonalize() does not make the radial functions orthonormal (after BFGS a few calls
+    // are needed). Each trial below used to repeat it through LinOptimize, so the trials and the
+    // final system were formed with the converged functions; LinOptimizeRescaled keeps the radial
+    // coefficients, so they are converged here.
+    {
+        const char* env = std::getenv("MLIP_RESCALE_DIAG");
+        if (env == nullptr || std::string(env) != "0") {
+            const int rsize = p_mlmtpr->Rsize();
+            std::vector<double> prev(rsize);
+            for (int it = 0; it < 20; it++) {
+                std::copy(p_mlmtpr->regression_coeffs.begin(), p_mlmtpr->regression_coeffs.begin() + rsize, prev.begin());
+                p_mlmtpr->Orthogonalize();
+                double change = 0, largest = 0;
+                for (int i = 0; i < rsize; i++) {
+                    change = std::max(change, fabs(p_mlmtpr->regression_coeffs[i] - prev[i]));
+                    largest = std::max(largest, fabs(prev[i]));
+                }
+                if (change <= 1e-15 * largest) {
+                    // converged before this call: keep those coefficients, so that a system kept for them stays usable
+                    std::copy(prev.begin(), prev.end(), p_mlmtpr->regression_coeffs.begin());
+                    break;
+                }
+            }
+        }
+    }
 
     double min_scaling = p_mlmtpr->scaling;       //
     double max_scaling = p_mlmtpr->scaling;       //
@@ -785,7 +909,8 @@ void MTPR_trainer::Rescale(std::vector<Configuration>& training_set)
                 MLP_LOG("fit", logstrm1.str()); logstrm1.str("");
             }
             p_mlmtpr->scaling = scalings[j];
-            LinOptimize(training_set);
+            if (!LinOptimizeRescaled(training_set))
+                LinOptimize(training_set);
             double rms = 0;
 
             for (int i = 0; i < p_mlmtpr->LinSize(); i++) {
@@ -816,7 +941,8 @@ void MTPR_trainer::Rescale(std::vector<Configuration>& training_set)
         {
             logstrm1 << "Rescaling to " << p_mlmtpr->scaling << "... "; MLP_LOG("fit", logstrm1.str()); logstrm1.str("");
         }
-        LinOptimize(training_set);
+        if (!LinOptimizeRescaled(training_set))
+            LinOptimize(training_set);
 #ifdef MLIP_MPI
         if (mpi.rank == 0)
 #endif 

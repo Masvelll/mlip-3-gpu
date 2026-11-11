@@ -31,6 +31,20 @@ private:
     Array1D bfgs_g;                                     // Holder of loss_function gradient in BFGS
     bool reg_init=true;                       			// Whether the reg_vector needs to be rebuilt (based on changing of diagonal elements of SLAE)
     bool AddToSLAEGpu(std::vector<Configuration>& training_set);   // AddToSLAE over the set on the GPU (use_gpu); false where it does not apply
+    int BuildSLAE(std::vector<Configuration>& training_set);       // Assemble the SLAE over the set and the cores (sum on rank 0); returns the set size
+    void SolveAndSpreadSLAE(int K);                                // Solve the assembled SLAE and broadcast the coefficients
+    bool LinOptimizeRescaled(std::vector<Configuration>& training_set); // LinOptimize after a change of scaling only, from the kept system; false if it does not apply
+
+    // The system of the last LinOptimize (summed over the cores, not regularized; rank 0) and what it was assembled for
+    std::vector<double> slae_base_matrix_;
+    std::vector<double> slae_base_vector_;
+    std::vector<double> slae_base_radial_;              // radial coefficients
+    double slae_base_scaling_ = 0;                      // 0: nothing kept
+    double slae_base_min_ = 0, slae_base_max_ = 0;      // radial basis range
+    const Configuration* slae_base_set_ = nullptr;      // training set (address and size on this core)
+    size_t slae_base_set_size_ = 0;
+    int slae_base_K_ = 0;                               // set size over all cores
+    std::vector<int> slae_degree_;                      // number of radial factors in each linear basis function
 	
 public: 
     int maxits = 1000;                          		// Max. number of steps in BFGS

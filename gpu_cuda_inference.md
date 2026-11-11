@@ -1561,3 +1561,50 @@ shared carveout makes them 12–20 % slower on the H200, so the code leaves the 
 `parity_test_gpu`'s absolute energy tolerance (1e-9) fails on a 4096-atom cell in its LAMMPS path, which
 sums site energies in its shuffled `ilist` order (1.9e-8 of 2·10⁴ eV, identical for every variant
 including `shared`, the old kernel's code); use a relative tolerance or 1e-7 for large cells.
+
+## 34. Training: rescaling trials without reassembling the least-squares system (2026-11-11)
+
+`MTPR_trainer::Rescale` tries five values of `scaling` per round and solved each with a full
+`LinOptimize`: 12 of the 17 least-squares assemblies of the level-24 fit of §32 (44 of its 61 s on the
+H200), and almost all of the time after BFGS on the CPU. `scaling` multiplies every radial function, so
+a linear basis function with k radial factors is multiplied by (s′/s)^k, and the system for s′ is
+D·M·D, D·v of the system for s, D = diag((s′/s)^k) (k = 0 for the species constants;
+`MLMTPR::LinBasisDegrees` from the chain). CPU and GPU paths alike.
+
+- `LinOptimize` (now `BuildSLAE` + `SolveAndSpreadSLAE`) keeps the assembled system (summed over the
+  cores, not regularized; rank 0) with the radial coefficients, radial range, `scaling` and set it was
+  built for. `LinOptimizeRescaled` uses it when those are bitwise unchanged, else the caller runs
+  `LinOptimize`.
+- One `Orthogonalize()` does not make the radial functions orthonormal after BFGS (its projection
+  divides by the wrong norm; overlaps up to 0.09 remain, three calls converge to 1e-16). The old trials
+  each repeated it, so all but the first two used converged functions. `Rescale` now repeats it until
+  the coefficients stop changing (1e-15) before the trials; the first trial then assembles the system
+  once and the rest rescale it. Without this the fast path gave other potentials (median coefficient
+  difference 9e-3 at level 24; another final scaling for `unlearned3.mtp`).
+- `MLIP_RESCALE_DIAG=0`: the old path, byte-identical to before (fitted `.mtp` and logs: Pd, level-16
+  and level-24 C/N, `unlearned3`, `PdAg_20g_str`, serial; the first three also on 4 ranks).
+  `MLIP_RESCALE_DIAG=check` also assembles each trial's system and prints the largest deviation:
+  ≤ 1.3e-14 of the largest element in those cases, 3.3e-16 on the H200 at level 24. `mlp test` 75/75.
+
+**Full level-24 fit** (§31–§32; 1 H200 + 8 ranks, `calc`, both runs in one job, `bench/rescale/calc/`):
+
+| | new | `MLIP_RESCALE_DIAG=0` |
+|---|---:|---:|
+| total wall time | 273.8 s | 313.1 s |
+| after the last BFGS iteration | 15.9 s | 55.5 s |
+| least-squares assemblies | 6 | 17 |
+| two rescaling rounds | 4.2 s | 43.7 s |
+
+Same fit: BFGS traces identical, the same scaling chosen in both rounds, condition numbers of the
+trials within 4.7e-6 (the first trial, where the old path was not yet converged; the old path's own
+values for one scaling differ by 1.6e-6 between rounds), radial coefficients within 1.5e-15, linear
+coefficients median 1.1e-7 (largest difference 6e-7 of the largest coefficient), training errors equal
+in all printed digits (4.34012 meV/atom, 0.332676 eV/Å, 15.2733). The old path's potential is
+byte-identical to the fit of §32. On the CPU (one core, `bench/rescale/`): the rescaling phase of a
+level-24 test (2 configurations) 466 → 22 s, level-16 (8 configurations) 66.5 → 2.6 s; chosen scalings
+and round sequences equal in all eight runs, condition numbers within 3e-4 (first trials after BFGS)
+and 1.5e-4 (others), error reports equal to 5 digits.
+
+Not explained: an earlier job with the first version of this change followed another BFGS trajectory
+from iteration 71 (last loss 0.24634029 instead of 0.24634154) in both of its runs, although the two
+builds differ only in code that runs after BFGS; runs within a job agree.
