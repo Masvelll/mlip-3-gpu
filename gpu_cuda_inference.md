@@ -1608,3 +1608,31 @@ and 1.5e-4 (others), error reports equal to 5 digits.
 Not explained: an earlier job with the first version of this change followed another BFGS trajectory
 from iteration 71 (last loss 0.24634029 instead of 0.24634154) in both of its runs, although the two
 builds differ only in code that runs after BFGS; runs within a job agree.
+
+## 35. GPU training on two H200s (2026-11-11)
+
+The fit of §34 (commit 4af4b6e, fast rescaling) with the job's GPUs restricted by
+`CUDA_VISIBLE_DEVICES`, three runs in one job on `calc` (`bench/rescale/calc/multigpu/`). No code
+change: the ranks of a node are split over the visible GPUs (§30); each of the two groups gets 238
+configurations and 51067 atoms.
+
+| full level-24 fit | 1 H200, 8 ranks | 2 H200, 8 ranks | 2 H200, 16 ranks |
+|---|---:|---:|---:|
+| total wall time | 275.2 s | 151.3 s (1.82×) | 142.4 s (1.93×) |
+| BFGS iterations (832 evaluations) | 258.0 s | 137.7 s | 132.6 s |
+| forward + gradient kernels per evaluation | 272.2 ms | 136.0 ms | 136.3 ms |
+| other time per evaluation | 19.9 ms | 20.1 ms | 14.0 ms |
+| least-squares assembly (6 per fit) | 3.58 s | 1.80 s | 1.80 s |
+| after BFGS | 15.9 s | 12.3 s | 8.6 s |
+
+The GPU work scales 2.00× (kernels) and 1.99× (least squares); both GPUs show the same utilization
+and memory (12.8 GB each). What does not scale is ~20 ms of host time per evaluation (BFGS update,
+saving the potential, reductions; less with more ranks) and the error report and selection step after
+BFGS (CPU ranks, ~8 s on 8 ranks, half on 16). Same fit within the spread between rank counts (§31):
+250 iterations, printed losses first differ at iteration 71 (≤ 7.3e-7), the same scaling chosen,
+training errors 4.3407 / 4.3408 meV/atom, 0.33272 / 0.33273 eV/Å. Four GPUs were not free; estimate
+from these parts, not measured: ~85 ms per evaluation, 80–95 s per fit.
+
+The two BFGS trajectories of §34 are not a code difference: this job's 1-GPU run, with the binary
+that reproduced the fit of §32 in another job, follows the other trajectory (last loss 0.24634029).
+Runs within a job agree; which GPU or CPU pinning a job gets is the suspect, not checked.
