@@ -185,7 +185,7 @@ bool NonLinearRegression::CalcObjectiveFunctionGradGpu(vector<Configuration>& tr
     }
     if (gpu_loss_ == nullptr)
         gpu_loss_ = new MtprCudaLoss();
-    if (!gpu_loss_->Prepare(*mtp, training_set))
+    if (!gpu_loss_->Prepare(*mtp, training_set, gpu_set_unchanged_))
         return false;
 
     if (!gpu_loss_->Forward()) return false;

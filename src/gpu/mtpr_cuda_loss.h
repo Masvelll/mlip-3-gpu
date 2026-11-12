@@ -41,8 +41,11 @@ public:
     //! Collective over mpi.comm. Sets the GPU up (on the first call, and again if the training set
     //! or the potential's structure changed, including configurations changed in place: see
     //! set_fingerprint) and uploads the current coefficients. Returns false if this rank's
-    //! configurations are not evaluated on a GPU.
-    bool Prepare(MLMTPR& pot, std::vector<Configuration>& set);
+    //! configurations are not evaluated on a GPU. set_unchanged: the caller guarantees that the
+    //! configurations were not touched since the last Prepare (a trainer inside its own loop), so
+    //! the fingerprint, a pass over every neighbor, is not recomputed; it must be the same on every
+    //! rank. MLIP_GPU_TRAIN_SETCHECK=1 recomputes it regardless.
+    bool Prepare(MLMTPR& pot, std::vector<Configuration>& set, bool set_unchanged = false);
 
     //! Group operations return false on every group rank after any leader-side CUDA failure.
     //! Outputs/accumulators are committed only on success; the caller can then retry on the CPU.
@@ -111,7 +114,8 @@ private:
     std::vector<double> ge_, gf_, gs_, gde_, gdf_, gds_, grad_;
 
     bool timing_ = false;
-    double t0_ = 0.0, t_fwd_ = 0.0, t_host0_ = 0.0;
+    bool always_check_set_ = false;     // MLIP_GPU_TRAIN_SETCHECK
+    double t0_ = 0.0, t_fwd_ = 0.0, t_host0_ = 0.0, t_prep_ = 0.0;
 };
 
 #endif // MLIP_GPU_MTPR_CUDA_LOSS_H

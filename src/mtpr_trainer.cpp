@@ -8,6 +8,7 @@
 #include "mtpr_trainer.h"
 #include <sstream>
 #include <algorithm>
+#include <chrono>
 #ifdef MLIP_CUDA
 #include "gpu/mtpr_cuda_loss.h"
 #endif
@@ -387,7 +388,7 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
 #ifdef MLIP_CUDA
     if (gpu_loss_ == nullptr)
         gpu_loss_ = new MtprCudaLoss();
-    if (!gpu_loss_->Prepare(*p_mlmtpr, training_set) || !gpu_loss_->SlaeAvailable())
+    if (!gpu_loss_->Prepare(*p_mlmtpr, training_set, gpu_set_unchanged_) || !gpu_loss_->SlaeAvailable())
         return false;
 
     logstrm1.precision(8);          // as AddToSLAE does, which the log output relies on
@@ -694,6 +695,16 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 
     int iter = 0;
 
+    // MLIP_TRAIN_TIMING=1: where the time of this loop went (rank 0, stderr, at the end)
+    const char* timing_env = std::getenv("MLIP_TRAIN_TIMING");
+    const bool timing = timing_env != nullptr && std::atoi(timing_env) != 0;
+    auto wall = []() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    double t_lin = 0, t_save = 0, t_eval = 0, t_reduce = 0, t_bfgs = 0;
+    int n_eval = 0;
+    const double t_loop = wall();
+
+    gpu_set_unchanged_ = false;     // the first evaluation checks the set; nothing changes it inside the loop
+
     while (!converge)
     {
         //iter++;
@@ -714,7 +725,9 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 #endif
             if ((num_step == 25)||(num_step == 70)||(num_step == 100)||(num_step == 150)||(num_step == 250)||(num_step == 400))
             {
+                const double t0 = wall();
                 LinOptimize(training_set);    //finding the linear coefficients
+                t_lin += wall() - t0;
 #ifdef MLIP_MPI
                 if (mpi.rank == 0)
 #endif
@@ -736,8 +749,10 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
             if (mpi.rank == 0)
 #endif
             {
+                const double t0 = wall();
                 if (mlip_fitted_fnm != "")
                     p_mlmtpr->Save(mlip_fitted_fnm);     //save the current state of the potential
+                t_save += wall() - t0;
             }
         }
 
@@ -747,12 +762,17 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 #ifdef MLIP_MPI
         MPI_Bcast(&x[0], n, MPI_DOUBLE, 0, mpi.comm);
 #endif
+        const double t_eval0 = wall();
         CalcObjectiveFunctionGrad(training_set);
+        gpu_set_unchanged_ = true;
+        t_eval += wall() - t_eval0;
+        n_eval++;
         //divide the loss function and its gradients on the training set size
         loss_ /= K;
         for (int i = 0; i < n; i++)
             loss_grad_[i] /= K;
 
+        const double t_reduce0 = wall();
 #ifdef MLIP_MPI
         MPI_Barrier(mpi.comm);
         MPI_Reduce(&loss_, &bfgs_f, 1, MPI_DOUBLE, MPI_SUM, 0, mpi.comm);
@@ -760,7 +780,9 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 #else
         bfgs_f = loss_;
         memcpy(&bfgs_g[0], &loss_grad_[0], p_mlmtpr->CoeffCount() * sizeof(double));
-#endif  
+#endif
+        const double t_bfgs0 = wall();
+        t_reduce += t_bfgs0 - t_reduce0;
 
 #ifdef MLIP_MPI
         if (mpi.rank == 0)
@@ -775,6 +797,7 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
                     bfgs.ReduceStep(0.25);
             }
         }
+        t_bfgs += wall() - t_bfgs0;
 
         linesearch = bfgs.is_in_linesearch();
         if (linesearch)
@@ -843,6 +866,14 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
         MPI_Bcast(&linesearch, 1, MPI_C_BOOL, 0, mpi.comm);
         MPI_Bcast(&num_step, 1, MPI_INT, 0, mpi.comm);
 #endif
+    }
+    gpu_set_unchanged_ = false;
+    if (timing && mpi.rank == 0) {
+        const double t_all = wall() - t_loop;
+        fprintf(stderr, "BFGS loop timing: %.2f s, %d iterations, %d evaluations: loss and gradient %.2f s, "
+                "reduction %.2f s, BFGS update %.2f s, saving the potential %.2f s, least squares %.2f s, other %.2f s\n",
+                t_all, num_step, n_eval, t_eval, t_reduce, t_bfgs, t_save, t_lin,
+                t_all - t_eval - t_reduce - t_bfgs - t_save - t_lin);
     }
     //the potential was initialized
     p_mlmtpr->inited = true;

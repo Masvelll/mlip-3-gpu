@@ -82,6 +82,8 @@ MtprCudaLoss::MtprCudaLoss()
 {
     if (const char* t = std::getenv("MLIP_GPU_TRAIN_TIMING"))
         timing_ = std::atoi(t) != 0;
+    if (const char* t = std::getenv("MLIP_GPU_TRAIN_SETCHECK"))
+        always_check_set_ = std::atoi(t) != 0;
 }
 
 MtprCudaLoss::~MtprCudaLoss()
@@ -138,8 +140,9 @@ bool MtprCudaLoss::Finish(int ok, const std::string& why)
     return ok != 0;
 }
 
-bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
+bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set, bool set_unchanged)
 {
+    const double t_in = timing_ ? wall() : 0.0;
     if (!groups_)
         InitGroups();
 
@@ -161,7 +164,7 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
     mix_table(aib_); mix_table(ait_); mix_table(amm_); mix_table(pot.atomic_numbers);
 
     int changed = !set_up_ || pot_fp != pot_fp_ || set.data() != set_ptr_ || set.size() != set_size_ ||
-                  set_fingerprint(set) != set_fp_ ||
+                  ((!set_unchanged || always_check_set_) && set_fingerprint(set) != set_fp_) ||
                   P_.Rsize != Pset_.Rsize || P_.C != Pset_.C || P_.K != Pset_.K || P_.R != Pset_.R ||
                   P_.aib_count != Pset_.aib_count || P_.ait_count != Pset_.ait_count ||
                   P_.alpha_scalar_moments != Pset_.alpha_scalar_moments ||
@@ -180,7 +183,7 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set)
     if (!active_)
         return false;
 
-    if (timing_) t0_ = wall();
+    if (timing_) { t0_ = wall(); t_prep_ = t0_ - t_in; }
     int ok = 1;
     std::string why;
     if (grank_ == 0) {
@@ -566,7 +569,7 @@ bool MtprCudaLoss::Gradient(std::vector<double>& grad)
     if (grank_ == 0)
         for (size_t k = 0; k < grad_.size(); k++) grad[k] += grad_[k];
     if (timing_ && mpi.rank == 0)
-        std::fprintf(stderr, "GPU training: forward %.1f ms, loss on the host %.1f ms, gradient %.1f ms\n",
-                     1e3 * t_fwd_, 1e3 * t_host, 1e3 * (wall() - t1));
+        std::fprintf(stderr, "GPU training: forward %.1f ms, loss on the host %.1f ms, gradient %.1f ms, set and potential check %.1f ms\n",
+                     1e3 * t_fwd_, 1e3 * t_host, 1e3 * (wall() - t1), 1e3 * t_prep_);
     return true;
 }

@@ -1636,3 +1636,28 @@ from these parts, not measured: ~85 ms per evaluation, 80–95 s per fit.
 The two BFGS trajectories of §34 are not a code difference: this job's 1-GPU run, with the binary
 that reproduced the fit of §32 in another job, follows the other trajectory (last loss 0.24634029).
 Runs within a job agree; which GPU or CPU pinning a job gets is the suspect, not checked.
+
+## 36. GPU training: host time per evaluation (2026-11-12)
+
+Where the ~20 ms per evaluation outside the kernels (§35) go, 8 ranks, level-24 set (measured on the
+CPUs of `calc`, `bench/rescale/calc/hostovh/`; the H200s were not usable that day, so the fit itself was
+not rerun):
+
+| part | per evaluation |
+|---|---:|
+| `set_fingerprint` in `MtprCudaLoss::Prepare` (every neighbor of the rank's configurations: 1.1 M per rank) | 10.7 ms (16 ranks: 4.9–6.0) |
+| saving the potential, once per BFGS iteration (10.7 ms on ceph, 7.3 ms on `/tmp`) | 3.2 ms |
+| BFGS update | 0.8 ms |
+| not separated (scatter/gather of the group, reductions, potential refresh and upload) | ~5 ms |
+
+Change: inside the BFGS loop of `NonLinOptimize` the fingerprint is computed at the first evaluation
+only (`gpu_set_unchanged_`, passed to `Prepare`; nothing changes the set inside the loop). Elsewhere,
+and with `MLIP_GPU_TRAIN_SETCHECK=1`, it is computed at every call as before. Expected, not measured:
+−9 s per fit at 8 ranks. `MLIP_TRAIN_TIMING=1` prints the parts of each BFGS loop (rank 0, stderr);
+the per-evaluation line of `MLIP_GPU_TRAIN_TIMING=1` also gives the time of the checks.
+
+Checks (K40, `bench/rescale/k40_v3/`): `training_regression_test_gpu` (in-place edits of
+configurations are still detected) passes, serial and 4 ranks on 2 GPUs; level-16 fit, 30 iterations,
+4 ranks, 2 K40: fitted `.mtp` byte-identical with and without `MLIP_GPU_TRAIN_SETCHECK=1` and with
+`MLIP_TRAIN_TIMING=1`, printed losses equal to the CPU run. CPU fits byte-identical to §34's; `mlp test`
+75/75.
