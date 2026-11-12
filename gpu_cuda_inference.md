@@ -1652,9 +1652,25 @@ not rerun):
 
 Change: inside the BFGS loop of `NonLinOptimize` the fingerprint is computed at the first evaluation
 only (`gpu_set_unchanged_`, passed to `Prepare`; nothing changes the set inside the loop). Elsewhere,
-and with `MLIP_GPU_TRAIN_SETCHECK=1`, it is computed at every call as before. Expected, not measured:
-−9 s per fit at 8 ranks. `MLIP_TRAIN_TIMING=1` prints the parts of each BFGS loop (rank 0, stderr);
-the per-evaluation line of `MLIP_GPU_TRAIN_TIMING=1` also gives the time of the checks.
+and with `MLIP_GPU_TRAIN_SETCHECK=1`, it is computed at every call as before. `MLIP_TRAIN_TIMING=1`
+prints the parts of each BFGS loop (rank 0, stderr); the per-evaluation line of
+`MLIP_GPU_TRAIN_TIMING=1` also gives the time of the checks.
+
+**Full level-24 fit**, 1 H200 NVL + 8 ranks on the HSE cluster (Xeon 6747P, OpenMPI 4.1.4, one job,
+`bench/rescale/hse/`; kernels as on `calc`: forward 114.7 ms, gradient 158.6 ms):
+
+| | new | `MLIP_GPU_TRAIN_SETCHECK=1` |
+|---|---:|---:|
+| total wall time | 263.2 s | 273.6 s |
+| BFGS iterations | 247.3 s | 257.6 s |
+| wall time per evaluation | 281.0 ms | 293.4 ms |
+| checks per evaluation (median) | 0.30 ms | 11.8 ms |
+
+Fitted `.mtp` byte-identical, BFGS traces identical. Left outside the kernels, per evaluation: saving
+the potential 2.5 ms (8.3 ms per iteration, 2.1 s per fit), BFGS update 1.5 ms (1.2 s per fit), checks
+0.3 ms, reductions 0.1 ms; once, 1.9 s at the first evaluation. The kernels are 92 % of the BFGS
+iterations, the least squares 6 %. With 10 ranks: 262.7 s. Last BFGS loss 0.24634206 (8 ranks) and
+0.24634104 (10 ranks) there: two more round-off trajectories next to the two of §35.
 
 Checks (K40, `bench/rescale/k40_v3/`): `training_regression_test_gpu` (in-place edits of
 configurations are still detected) passes, serial and 4 ranks on 2 GPUs; level-16 fit, 30 iterations,
