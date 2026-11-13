@@ -154,3 +154,54 @@ offered per level with a clear statement of the limit.
 1. Acceptance thresholds of §5: fixed numbers, or relative to each potential's fitting error only?
 2. Is a pure FP32 option wanted at all if a mixed variant is nearly as fast?
 3. Which systems matter most besides the C/N production potential?
+
+## 11. Stage 1 results (2026-11-13)
+
+Code: `src/mtpr_flat_core_prec.h` (templated copy of `mtpr_flat_site`, loop-form chain, host only) and
+`src/tools/precision_test.cpp`; build against the serial `lib/lib_mlip.a` of this worktree
+(`./configure --no-mpi`, devtoolset-11, `g++ -O2 -std=c++11 -ffp-contract=off`, no FMA). Sweep:
+`bench/precision/run_stage1.sh` (job 29326915, partition `new`), raw output in `bench/precision/results/`.
+The templated copy in FP64 matches the production path exactly (0.0 on every set). Errors are against
+production FP64; all sums over atoms (S7) are FP64 in every variant.
+
+Sets: Ta-V-Cr-W L4–28 on `test_in` (1338 cfgs, 51795 atoms), `test_ood_2000K` (108), `test_ood_0K` (9);
+C/N L16 and L24 on `train_short.cfg` (476 cfgs, 102134 atoms; contains close-contact cfgs with forces
+up to ~5000 eV/Å, RMS force 29 eV/Å at L24); Si-O L18–26 on `sio_parity.cfg` (2 cells, 4168 atoms,
+no reference data, near-relaxed). Al/Mo not run (no cfg set yet).
+
+Worst case over all sets of a system (max over cfgs; force RMS over all components):
+
+| system | variant | E max meV/atom | F RMS meV/Å | F RMS / fit F RMS | F max meV/Å | stress max MPa |
+|---|---|---|---|---|---|---|
+| Ta-V-Cr-W L4–28 | P32 | 0.017 (L28) | 0.0084 (L28) | 7.3e-5 | 0.27 (L28) | 0.53 |
+| | M1 | 0.0045 | 0.0080 | 7.0e-5 | 0.20 | 0.47 |
+| | M2 | 0.0039 | 0.0037 | 3.2e-5 | 0.041 | 0.24 |
+| C/N L16 | P32 | 0.0036 | 0.0074 | 2.8e-5 | 0.13 | 0.52 |
+| | M2 | 0.0028 | 0.0061 | 2.3e-5 | 0.19 | 0.57 |
+| C/N L24 | P32 | 0.017 | 0.071 | 2.5e-6 | 11 (on ~kV/Å cfgs) | 2.5 |
+| | M1 | 0.0055 | 0.056 | 1.9e-6 | 6.8 | 1.6 |
+| | M2 | 0.0054 | 0.056 | 1.9e-6 | 7.1 | 1.3 |
+| Si-O L18–26 | P32 | **0.43** (L24) | 0.0081 | – | 0.036 | 0.10 |
+| | M1 | 0.0049 | 0.0061 | – | 0.030 | 0.11 |
+| | M2 | 0.0049 | 0.0051 | – | 0.020 | 0.095 |
+
+Findings:
+
+- Every variant is 3–4 orders of magnitude below the fitting error: relative force error ~2e-6
+  (|dF| RMS / |F| RMS) everywhere, ≤ 7e-5 of the fit force RMS. The proposed limits of §5 hold for all
+  variants except P32 energy on Si-O and the absolute 10 meV/Å component limit on the C/N L24 close-contact
+  configurations (relative error there is the same ~2e-6; the limit should be relative to |F|).
+- P32's Si-O energy error (0.2–0.4 meV/atom, mostly a bias) comes from the site energy sum in FP32
+  starting at the species constant (−631 / −562 eV: FP32 spacing 6e-5 eV at that size). Adding the
+  constant (or the whole S4 sum) in FP64 removes it: M1 is ≤ 0.005 meV/atom there. A pure FP32 option
+  should therefore keep at least S4 in FP64 (one double add per site); P32 as defined is not a candidate.
+- κ grows with level (median 1 at L4, ~30 at L16–24, 200–400 at L28 and Si-O L24–26, ~100 for C/N L24),
+  with sum|c_i B_i| up to 5e3 eV (Ta-V-Cr-W L28) and 3.5e4 eV (C/N L24) per site, but the observed errors
+  stay far below ε32 × sum|c_i B_i|: the rounding errors of the terms do not add up coherently.
+- Error attribution: the per-neighbor part (Tab32) and the chain (Chain32) contribute comparably at
+  L16–24; at L28 and C/N L24 the chain dominates the forces. M2 (FP64 chain sums) halves the force error
+  at L24–28 relative to M1; M1 vs P32 differs mainly in energy.
+- Open: these are single points. Rounding noise is not smooth in the positions, so stages 2 (E(x) scans,
+  finite differences) and 3 (NVE drift, relaxations to 1e-3 eV/Å) are still the deciding tests: the
+  per-atom energy noise ~1e-3 meV/atom RMS means ~1e-3 eV of total-energy noise in a 1000-atom cell,
+  which is the scale at which an energy-based line search could stall.
