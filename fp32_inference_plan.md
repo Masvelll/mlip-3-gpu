@@ -720,3 +720,57 @@ The proposed opt-in scatter backward pass, dependency-order requirements,
 correctness gates, benchmark matrix and keep/drop criteria are documented in
 [`fp32_backward_plan.md`](fp32_backward_plan.md). This is a follow-up plan;
 no scatter implementation is enabled by the inference merge.
+
+## 22. Small cell, low level: carbon L12, 999 / 990 atoms on the RTX 4500 (2026-11-13)
+
+The case of `bench/precision/diamond_l12_rtx_20261113` (Astra; 17.85 Å cell, 3000 K, skin 2 Å,
+`precision=fp32`): step 0.30-0.32 ms, of which the potential kernel is 204 µs (Nsight, `test/gpu/timeline.md`
+on branch fp32-lowlevel-chunks). The model is small: 46 basic moments, 117 chain terms, 29 scalar moments.
+Driver `bench/precision/gpu/l12/l12_latency.py`, job `l12_latency_calc.sh` (calc 155626; LAMMPS with
+the stop kernel of §20 built as `lmp_serial_gpu_fp32stop`, job 155625).
+
+**Stage profile.** Static atoms (no integrator: every step is a force call on the same list, reused
+on the device), kernel stopped after each stage; µs per force call, `shared8f`, one chunk
+(`sharedf`, `shared12f` and the 990-atom cell agree within 3 µs per stage):
+
+| | entry (host, LAMMPS, launch) | stage 0 | stage 1 | chain fw | energy | chain bw | stage 3 | kernel |
+|---|---|---|---|---|---|---|---|---|
+| cumulative | 85.0 | 110.8 | 237.3 | 242.6 | 247.7 | 254.3 | 287.9 | |
+| stage | 85.0 | 25.8 | **126.5** | 5.3 | 5.1 | 6.6 | 33.6 | 202.9 |
+
+The kernel total reproduces the Nsight figure. **Stage 1 (basic moments) is 62 % of the kernel**; the
+chains and the energy sum together 8 %, stage 3 17 %, stage 0 13 %. In stage 1 each basic moment is
+one thread that walks the ~90 kept neighbors and recomputes d^k and the coordinate powers by repeated
+multiplication, with a division, for every (moment, neighbor) pair. With eight chunks the entry part is
+20 µs longer (106 µs), the stages the same.
+
+**Existing switches** (MD benchmark, frozen `lmp_serial_gpu_fp32b`, two runs each; ms per step, gain
+over the default):
+
+| setting | 999 atoms | | 990 atoms | |
+|---|---|---|---|---|
+| default (auto, 8 chunks) | 0.3055 | | 0.3344 | |
+| 1 chunk | 0.3020 | +1.2 % | 0.3195 | +4.7 % |
+| 1 chunk, `shared8f` | 0.3022 | +1.1 % | 0.3171 | +5.5 % |
+| 1 chunk, `sharedf` / `shared12f` / `shared16f` | 0.310 | -1.4 % | 0.315-0.322 | +4..6 % |
+| 1 chunk, `globalf` / `global12f` | 0.376 / 0.326 | -19 / -6 % | 0.394 / 0.333 | -15 / +1 % |
+| 1 chunk, TPB 32 / 64 / 96 | 0.423 / 0.323 / 0.311 | -28 / -6 / -2 % | 0.438 / 0.331 / 0.340 | -24 / +1 / -2 % |
+| 1 chunk, TPB 160 / 192 | 0.306 / 0.328 | -0.2 / -7 % | 0.311 / 0.352 | +8 / -5 % |
+| 1 chunk, SPLIT3=0 | 0.3025 | +1.0 % | 0.3149 | +6.2 % |
+| 1 chunk, CHAIN_SORT=1 | 0.3021 | +1.1 % | 0.3121 | +7.2 % |
+
+(The 990-atom cell rebuilds its neighbor list during the runs, so its values scatter by 2-4 %; every
+one-chunk setting gains there.) Nothing beyond the one-chunk gain. In particular more resident blocks
+do not help: smaller blocks and the 12- and 16-block variants are slower. The expectation that this
+size is limited by the number of sites in flight ("waves") was wrong; the kernel is limited by the
+amount of work in stage 1.
+
+**Candidate.** Per-neighbor power tables for stage 1 (the tables of the CPU flat core: one thread per
+neighbor fills d^-k and the coordinate powers once, the moment threads then only multiply and add).
+In FP64 this was tried as `MTPR_BK_TAB=2` (gpu-kernel-opt, bench/kernel_opt, not merged): stage 1 fell
+5 times (C/N L24 on the A100: 0.26 -> 0.05 µs/atom), LAMMPS steps at low levels gained 4-18 % (A100:
+K L16 -12 %, Al L16 -10 %, Ta-V-Cr-W L8 -18 %, Al 500 atoms -12 %; H200 Al L16 -4 %), but the tables cost
+shared memory and occupancy at L24-28 (up to 1.6x slower) and the K40 lost, so it was dropped. In FP32
+the tables are half the size, and for this case stage 1 is 126 of 203 µs: at the FP64 experiment's
+factor the kernel would be ~100 µs and the step ~0.20 ms (1.5x). As extra FP32 variants timed by auto
+mode, the high levels would keep the present kernels. Not implemented.
