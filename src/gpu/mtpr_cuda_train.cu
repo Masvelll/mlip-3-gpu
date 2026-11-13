@@ -35,7 +35,8 @@
  *     MLIP_GPU_TRAIN_TPB=<n>        block size of both kernels: 256, 512 (default) or 1024
  *     MLIP_GPU_TRAIN_BPS=[f,]g      resident blocks per SM the kernels are compiled for (register cap);
  *                                   default forward 2, gradient 1 with the moments in shared memory, else 2
- *     MLIP_GPU_TRAIN_MS=0|1         moments in shared memory: 1 force, 0 never (default: if they fit)
+ *     MLIP_GPU_TRAIN_MS=0|1         moments in shared memory: 1 if they fit, 0 never (default: if they
+ *                                   fit, except on sm_9x, where 2 blocks per SM without them are faster)
  *     MLIP_GPU_TRAIN_WS=global      workspace in global memory (when shared memory is too small)
  *     MLIP_GPU_TRAIN_PIECE=<n>      basic moments per piece in the position-derivative passes (32)
  *     MLIP_GPU_TRAIN_SHMEM=<bytes>  shared memory per block to assume instead of the device's limit
@@ -1079,7 +1080,7 @@ struct MtprCudaTrain
     double *d_ws_f = nullptr, *d_ws_g = nullptr, *d_part = nullptr;
 
     // kernel configuration
-    int max_shmem = 48 * 1024, nsm = 1;
+    int max_shmem = 48 * 1024, nsm = 1, cc_major = 0;
     int tpb = 512, piece = 32;
     int bps_f = 2, bps_g = 0;               // min. resident blocks per SM asked of the compiler (0: by mode)
     int lb_f = 2, lb_g = 2;                 // launch-bounds instantiation (lb_index)
@@ -1275,6 +1276,7 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len)
     TRAIN_CHECK(cudaGetDevice(&dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->nsm, cudaDevAttrMultiProcessorCount, dev));
+    TRAIN_CHECK(cudaDeviceGetAttribute(&T->cc_major, cudaDevAttrComputeCapabilityMajor, dev));
     return owner.release();
 }
 
@@ -1445,8 +1447,9 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
                     " (MLIP_GPU_TRAIN_WS=global runs it from global memory)");
             return false;
         }
-        T->msw = (8 * ws_ms + st_ms <= lim);
-        if (ems) T->msw = T->msw && std::atoi(ems) != 0;
+        // H200: moments read from global memory, gradient 2 blocks per SM, level 24 3.09 -> 2.67 us/atom
+        // (gpu_cuda_inference.md §31); on the A100 that variant is slower (§29)
+        T->msw = (8 * ws_ms + st_ms <= lim) && (ems ? std::atoi(ems) != 0 : T->cc_major != 9);
         T->ws_g = T->msw ? ws_ms : ws_nm;
         T->f0 = T->msw ? f0_ms : f0_g;
     }
