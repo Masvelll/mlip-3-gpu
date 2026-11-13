@@ -112,7 +112,7 @@ rough. For a few configurations per potential:
 
 ## 7. Stage 3: MD and relaxation (LAMMPS, CPU path)
 
-**Code.** An environment switch in the CPU evaluation of the branch (`MLIP_FLAT_PREC=64|32|m1|m2`,
+**Code.** An environment switch in the CPU evaluation of the branch (`MLIP_FLAT_PREC=64|32|p32e|m2`,
 default 64) that routes `CalcSiteEnergyDersFlat` through the templated core, so the existing LAMMPS
 interface and inputs are used unchanged. Build: MPI LAMMPS on the Xeons (or EPYC on calc).
 
@@ -130,10 +130,13 @@ interface and inputs are used unchanged. Build: MPI LAMMPS on the Xeons (or EPYC
 
 ## 8. Decision gate
 
-Report stages 0–3 to the user. Continue to the GPU only if a variant (most likely M1 or M2) meets the
-criteria of §5 on the production potentials, shows no NVE drift beyond P64's, and relaxes to 1e-3 eV/Å
-like P64; and if stage 0 shows enough occupancy to gain. If only some levels pass, the option can be
-offered per level with a clear statement of the limit.
+Report stages 0–3 to the user before the GPU port. Assess static errors relative to the fitted
+potential's errors and the user's intended observables; the proposed §5 numbers are diagnostics,
+not universal limits. A candidate should show no materially increased NVE drift relative to FP64
+at the same timestep, accounting for finite-trajectory variability. Assess dynamics and each
+minimizer separately: successful FIRE relaxation does not imply successful CG line search, and CG
+failure alone does not disqualify an MD mode. Confirm that stage 0 offers a plausible occupancy or
+throughput gain. Report any restrictions by potential, level, and intended use explicitly.
 
 ## 9. Stage 4: GPU kernel (only after the gate)
 
@@ -248,8 +251,162 @@ Findings:
 - **Consequence for relaxations:** an energy-based line search cannot resolve steps below s_min. For
   the near-relaxed 4096-atom Si-O L26 cell (max |F| 0.018 eV/Å) s_min is already ~0.02 Å for the best
   variant, and it grows as 1/|F| on the way to fmax 1e-3 eV/Å — the TF32 failure mode of the NVIDIA post.
-  Line searches that rely on forces (LAMMPS `min_modify line quadratic`, FIRE) should be unaffected;
-  `backtrack` (energy-only acceptance) is expected to stall. Stage 3 tests this directly.
+  FIRE is expected to tolerate this better. LAMMPS `min_modify line quadratic` also checks energy,
+  so it can still stall; both CG line searches need actual Stage 3 testing. See §13.
 - **Candidates for stage 3:** P32e (pure FP32 + FP64 site energy sum; cheapest on the GPU) and M2
   (FP64 sums everywhere; lowest force and energy noise, but FP64 adds in the chain, which costs on the
   RTX 4500). M1 is dropped: it adds FP64 work for little gain over P32e. P32 is dropped (§11).
+
+## 13. Stage 3 implementation and reference correction (2026-11-13)
+
+Implemented CPU-only `MLIP_FLAT_PREC=64|32|p32e|m2` in the LAMMPS/Wrapper interface,
+with FP64 as the unchanged default. Pure P32 is included as a comparison, as agreed in
+Claude session `e203c50c-1e4f-4fbd-8520-94b6667f3734` after §12 was written.
+The environment switch does not affect direct `mlp train` or `mlp calc-efs` commands;
+C++ callers can opt in with `MLMTPR::SetInferencePrecision`. Wrapper training, selection,
+and GPU combinations reject reduced precision. Unsupported basis/fast-path configurations
+and mixed-precision gradient preparation also reject it. No GPU kernel has been changed.
+
+Scripts and usage: §14 below. Experiments use an isolated MPI build,
+`-ffp-contract=off`, identical FP64-equilibrated starting states, FP64 re-evaluation of
+saved coordinates/velocities, and a last-digit velocity perturbation of FP64. Reported
+energy drift and drift of FP64 energy on each trajectory are measured separately.
+Relaxations use max **per-atom force norm**, with final forces rechecked in FP64.
+The 1e-4 target continues from each method's own 1e-3 result. Ta-V-Cr-W vacancy cells
+contain 127 atoms; the MD cell contains 2000 atoms. Raw files and private potentials
+remain ignored under `bench/precision/stage3/`.
+
+**C/N model correction:** §5 and stages 1–2 used `bench/slae/out_cn24_REF.mtp`.
+Inspection of `bench/slae/exact.sh` and its training log shows that this is a regression-test
+output (one training iteration on `cn2.cfg`), not the production fitted potential.
+Its FP64 1001-atom diamond/interstitial reference becomes unstable at 2800 K with both
+1 fs and 0.5 fs timesteps. This does not establish a precision problem. The old C/N
+numbers remain valid for that particular file, but must not be called production results.
+
+The actual files in `~/diamond/mtp24CN/` were checked. Short MD pilots pass for the
+historical benchmark `init/fitted24.mtp`, MD's `md/curr.mtp`, and the newest fitted file
+found, `init_mymlp/fitted4_24_short.mtp` (2026-01-17). The latter is used for Stage 3
+production C/N runs and repeat single-point accuracy tests. SHA256:
+`cc5c58900a9b7592acba81febb083d3c1557c4e2ee56f418870f0c3494a229c6`.
+The failed regression-model experiments are preserved separately.
+
+Completed Ta-V-Cr-W vacancy results already demonstrate the distinction between
+minimizers: FIRE reaches 1e-4 eV/Å in FP64, P32, P32e, and M2 at L24 and L28.
+Both CG line searches sometimes stop with `linesearch alpha is zero` above the requested
+force tolerance, including quadratic. This corrects the earlier prediction that quadratic
+would be unaffected. Results and the status of pending long MD runs are recorded in §15 and the generated analysis files.
+
+The proposed static-error limits are diagnostics, not a universal veto on a speed-oriented
+mode. MD suitability and tight minimization suitability are assessed separately; chaotic
+trajectory divergence is not itself a failure. A GPU-port decision still requires the MD
+results and a hardware-specific speed/occupancy assessment.
+
+## 14. Reproducing Stage 3
+
+From `/beegfs/home/pmaslov/mlip-3_fp32` on this cluster:
+
+```sh
+mkdir -p bench/precision/stage3
+sbatch -o bench/precision/stage3/build-%j.log bench/precision/build_stage3.sbatch
+# After the build succeeds:
+sbatch -o bench/precision/stage3/validation-%j.log bench/precision/validate_stage3.sbatch
+sbatch --array=0-7%4 -o bench/precision/stage3/study-%A_%a.log bench/precision/stage3_jobs.sbatch --tag new-study
+# After the calculations finish:
+python bench/precision/analyze_stage3.py bench/precision/stage3/new-study
+```
+
+The build script snapshots sources to `bench/precision/stage3/source.tar`, compiles an
+isolated MPI MLIP, then links the MLIP pair style into the installed LAMMPS 29 Aug 2024
+Update 2 library without modifying that installation. It requires the existing LAMMPS
+archive and main object under `~/mylammps/src`, modules `devtoolset/11` and
+`mpi/impi-5.0.3`, and the cluster zlib runtime. It runs the precision integration test
+on C/N and Ta-V-Cr-W inputs. The validation script runs the existing MLIP self-tests
+and checks the LAMMPS environment switch. Private model files are not distributed.
+
+Array indices: 0 Al NVE, 1 Si NVE, 2 Ta-V-Cr-W L28 NVE, 3 C/N NVE,
+4 Ta-V-Cr-W L24 vacancy, 5 Ta-V-Cr-W L28 vacancy, 6 C/N relaxation, 7 C/N NPT.
+Each job requests 32 CPU ranks on one node. Default equilibration is 5 ps NVT;
+NVE runs for 50 ps and NPT for 5 ps, at 1 fs. The generated lattice sizes and seeds
+are explicit in `stage3.py`; model and executable hashes, arguments, and job IDs
+are saved with each case. An existing output directory is never overwritten.
+For a quick smoke test, append `--equil 100 --steps 200 --dump-every 100` and use a new tag.
+`--model /absolute/path/to/model.mtp` overrides the selected case's model explicitly.
+
+For normal CPU LAMMPS inference:
+
+```sh
+MLIP_FLAT_PREC=p32e path/to/lmp_stage3 -in input.lammps
+# input.lammps uses: pair_style mlip load_from=potential.mtp
+```
+
+Use `32` for pure FP32 within a site, `m2` for FP64 accumulation at the designated
+stages, or `64`/unset for production FP64. Site-to-system sums remain FP64 in all
+modes. CPU timings of these experimental loop evaluators do not estimate GPU speed.
+The GPU work is still a separate next stage.
+
+Analysis writes JSON including drift, energy fluctuations, block slopes, temperature,
+pressure statistics, energy/force/pressure discrepancies on identical snapshots,
+trajectory separation from FP64, and FP64 checks of relaxation endpoints. It compares
+reported and re-evaluated energy slopes at **identical saved timesteps**; it also
+retains the denser original thermo slope separately. Block slopes describe variability,
+not confidence intervals. Short pilots establish execution correctness, not long-time
+MD stability. Pointwise chaotic divergence is compared with the perturbed FP64 run.
+
+## 15. Stage 3 results and running calculations
+
+Implementation checks passed: exact E/F/stress agreement between production dispatch
+and the Stage 1 evaluator in all modes, switching back to FP64, invalid precision and
+unsupported fast-path rejection, mixed gradient rejection, LAMMPS GPU/training-combination
+rejection, and identical default/explicit-FP64 thermo. All 75 existing MLIP self-tests
+passed. Logs: `bench/precision/stage3/{link-29326952.log,validation-29326969.log,validation/mlptest.log}`;
+production C/N dispatch also passed in job 29326971.
+
+Completed FIRE endpoints, maximum per-atom force norm re-evaluated in FP64 (eV/Å),
+requested tolerance 1e-4:
+
+| system | FP64 | P32 | P32e | M2 |
+|---|---:|---:|---:|---:|
+| Ta-V-Cr-W L24 vacancy, 127 atoms | 7.34e-5 | 8.70e-5 | 8.70e-5 | 7.88e-5 |
+| Ta-V-Cr-W L28 vacancy, 127 atoms | 8.35e-5 | 9.78e-5 | 9.78e-5 | 8.50e-5 |
+| Production C/N L24 interstitial, 1001 atoms | 5.88e-5 | 5.98e-5 | 5.98e-5 | 6.76e-5 |
+
+FIRE used similar iteration counts across modes. Energy-sensitive CG was less robust:
+production C/N P32e and M2 quadratic endpoints were about 0.0034 and 0.0032 eV/Å,
+respectively. Backtrack also stalled. Even FP64 backtrack stopped at 0.00045 eV/Å on
+this C/N case, so the tight target was not reached by every reference minimizer.
+These results support a force-based minimizer for reduced precision; they do not
+justify declaring all relaxation methods interchangeable.
+
+The complete Al 50 ps NVE run finished. FP64 energy slopes on the saved snapshots
+(meV/atom/ns) were -0.0118 (FP64), -0.0075 (P32 and P32e), -0.0157 (M2), and +0.0024
+(the last-digit-perturbed FP64 trajectory). No extra drift is apparent on this test;
+a single trajectory and finite sampling do not constitute a universal conservation bound.
+Maximum energy-reporting discrepancies were 0.000147 (P32), 0.000102 (P32e), and
+0.000053 meV/atom (M2).
+
+The fitted C/N single-point repeat covers 476 configurations / 102134 atoms. Its
+fit energy RMS is 5.487 meV/atom and fit force RMS is 217.10 meV/Å on this set;
+the templated FP64 check again agrees exactly with the production evaluator.
+
+| variant | max energy error, meV/atom | force RMS error, meV/Å | max force-component error, meV/Å |
+|---|---:|---:|---:|
+| P32 | 0.01030 | 0.01577 | 0.3379 |
+| P32e | 0.005263 | 0.01577 | 0.3379 |
+| M2 | 0.004423 | 0.01016 | 0.2404 |
+
+These precision errors are far below the fitting residuals. They replace the regression-model
+numbers when discussing this fitted C/N model; they do not by themselves establish MD stability.
+
+Longer calculations still running at this checkpoint: Si and Ta-V-Cr-W NVE in
+array 29326965, production C/N NVE/NPT in array 29326970. The 476-configuration
+production C/N accuracy repeat (job 29326971) has finished. Raw and analyzed output directories:
+
+- `bench/precision/stage3/full`: Al/Si/Ta-V-Cr-W dynamics and alloy relaxations;
+  also contains the explicitly failed regression-model C/N relaxation.
+- `bench/precision/stage3/production`: fitted C/N dynamics and relaxation.
+- `bench/precision/stage3/cn-production-singlepoints.txt`: fitted C/N accuracy repeat.
+- `bench/precision/stage3/pilot-{benchmark,md,latest}`: checks of all three fitted C/N files.
+
+The analysis scripts report incomplete cases explicitly. Final collection job 29326974 runs
+after the long jobs and refreshes `full/analysis.{json,txt}` and
+`production/analysis.{json,txt}`. No GPU go/no-go decision has been made yet.

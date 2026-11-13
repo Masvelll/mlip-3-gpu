@@ -90,6 +90,15 @@ void Wrapper::SetUpMLIP(const Settings& settings)
         else
             ERROR("unrecognized MLIP type \""+mlip_type+"\" detected in \""+mlip_fnm+"\"");
 
+        // Stage 3 experiment: only the ordinary CPU EFS interface reads this switch.
+        const char* precision = std::getenv("MLIP_FLAT_PREC");
+        if (precision && std::string(precision) != "64") {
+            if (enable_gpu || enable_learn || enable_lotf || enable_select || enable_sampling)
+                ERROR("MLIP_FLAT_PREC is supported only for CPU inference without training/selection");
+            p_mtpr->SetInferencePrecision(precision);
+            Message(std::string("MLIP experimental CPU inference precision: ") + precision);
+        }
+
         if (!enable_lotf)
         {
             if (enable_sampling)

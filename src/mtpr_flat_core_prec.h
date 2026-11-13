@@ -6,8 +6,8 @@
  *   Precision study (fp32_inference_plan.md, stage 1): a copy of mtpr_flat_site (mtpr_flat_core.h)
  *   with the value and accumulation types as template parameters, host code only. It performs the
  *   operations of mtpr_flat_site in the same order, with the times chain in loop form; with every
- *   type double it gives the production result up to the last bits. The production header stays
- *   untouched: this file is used only by src/tools/precision_test.cpp.
+ *   type double it gives the production result up to the last bits. The FP64 production header stays
+ *   untouched. Stage 3 also uses this core for opt-in CPU inference in MLMTPR.
  */
 #ifndef MLIP_MTPR_FLAT_CORE_PREC_H
 #define MLIP_MTPR_FLAT_CORE_PREC_H
