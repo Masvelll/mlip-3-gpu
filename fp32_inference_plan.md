@@ -507,7 +507,23 @@ of the same binary; "3 Nov" = main before the kernel work of 10-13 Nov (f5cc519,
 
 Chosen FP32 variants: RTX 4500 `shared12f` at L16, `globalf`/`global8f`/`global16f` above; A100
 `shared12f`/`shared16f` at L16, `global16f` from L22. K40 (bench_gpu, kernel only, 4096-atom diamond,
-C/N): L16 10.3 -> 6.3 µs/atom (1.6x), L24 85.8 -> 66.0 (1.3x). H200: job pending on HSE.
+C/N): L16 10.3 -> 6.3 µs/atom (1.6x), L24 85.8 -> 66.0 (1.3x).
+
+H200 NVL (HSE job 4512628, same binary and cases as the A100; registers as on the A100 except `globalf` 68):
+
+| case | FP64 | FP32 | FP32/FP64 | FP32 variant |
+|---|---|---|---|---|
+| K L16 | 0.079 | 0.057 | 1.38 | shared16f |
+| Al L16 | 0.175 | 0.140 | 1.25 | shared16f |
+| Ta-V-Cr-W L16 | 0.122 | 0.098 | 1.25 | shared16f |
+| Si-O L22 | 0.559 | 0.361 | 1.55 | global16f |
+| Si-O L24 | 0.969 | 0.627 | 1.55 | global16f |
+| Ta-V-Cr-W L24 | 0.865 | 0.564 | 1.53 | global16f |
+| Si-O L26 | 1.733 | 1.194 | 1.45 | global12f |
+| Ta-V-Cr-W L28 | 3.079 | 2.470 | 1.25 | global12f |
+
+Si-O L26 FP64 is the better of two runs (`global8`); in the other the tuning mistimed `global8`
+(16.2 µs/site in one call), kept `global6` and ran at 2.05.
 
 GPU FP32 errors against the CPU FP64 path (parity_test_gpu): Ta-V-Cr-W L8-28 <= 0.003 meV/atom and
 0.08 meV/Å; C/N L24 (fitted model, 512 atoms) 0.003 meV/atom, 0.11 meV/Å; Si-O L26 0.0013 meV/atom,
@@ -524,3 +540,43 @@ trajectory, meV/atom/ns; "64p" = FP64 with a last-digit velocity perturbation):
 No drift attributable to the precision: the reduced-precision runs lie within the spread of the two
 FP64 runs. The reported energy of pure P32 on Si is 4 times noisier (0.029 vs 0.008 meV/atom) and off
 by up to 0.09 meV/atom; P32e's equals FP64's. Ta-V-Cr-W L28 NVE is still running.
+
+## 18. `precision=fp32` option and FP32 fallback (2026-11-13)
+
+Code: 32fd0ab. `pair_style mlip load_from=... [gpu=true] precision=fp32` (default `fp64`; Wrapper setting
+`precision`). GPU: `mtpr_cuda_upload(P, fp32)` takes the FP32 block variants as the candidates of auto
+mode; CPU, and the CPU evaluator after a device failure: `SetInferencePrecision("p32e")`. Rejected with
+fitting, selection, extrapolation control and LOTF, and for potentials without the flat fast path.
+`MLIP_GPU_VARIANT` chooses among the variants of the requested precision (an FP64 name with fp32 is
+ignored with a message; `autof` or an FP32 name without the option still switches to FP32, for tests).
+`MLIP_FLAT_PREC` (§13) stays as the CPU experiment switch for the other variants.
+
+Fallback: neighborhoods that the FP32 block variants cannot take (too large for shared memory after the
+global variant was tried, `MLIP_GPU_KERNEL=site`, R or power limits) run `mtpr_site_kernel_f` = the
+P32e core of `mtpr_flat_core_prec.h`, now `mtpr_flat_site_prec_core` on raw pointers (device-capable)
+with the host wrapper `mtpr_flat_site_prec`; it reuses the scratch of the FP64 kernel as floats. CPU
+results of the core are unchanged (precision_test output identical to §11, dispatch test passes).
+
+Checks (K40 job 29326985, RTX 4500 calc job 155338; scripts `bench/precision/gpu/k40_option_test.sbatch`,
+`calc/fp32_option_calc.sh`):
+
+- FP64 default: parity 1e-13..1e-12 on both GPUs, also the thread-per-site kernel; fallback test passes;
+  `precision=fp64` thermo identical to no option; CPU and GPU FP64 thermo identical over 10 MD steps.
+- `parity_test_gpu ... fp32`: errors of FP32 size on every path (kernel, CalcEFS, LAMMPS list) for C/N
+  L16/L24, Ta-V-Cr-W L8/L24/L28, Si-O L26: <= 0.007 meV/atom, <= 0.12 meV/Å. With
+  `MLIP_GPU_KERNEL=site`, and with a forced `sharedf` that does not fit (Ta-V-Cr-W L28 on the K40), the
+  errors are again of FP32 size (before: 1e-13, i.e. FP64). `fp32cpu` (against the CPU in FP32):
+  differences of the same size, as two FP32 evaluations with different rounding (FMA) must have.
+- LAMMPS 10 MD steps, Al 500 atoms / c-Si 512 atoms L26: GPU fp32 vs GPU fp64 relative differences
+  temp 4e-8 / 1e-7, pe 1e-7 / 6e-9 (0.0004 meV/atom), press 2e-4 / 7e-5 (0.1-0.3 bar); CPU fp32 vs GPU
+  fp32 of the same size. The three rejected settings stop LAMMPS with the message.
+- Timing with the option equals `MLIP_GPU_VARIANT=autof` within 0.5 % (RTX 4500: Al L16 0.208, Si-O L24
+  1.22, Ta-V-Cr-W L24 1.16, L28 6.72 µs/atom/step). 1000 FP32 calls on the K40 at L16 and 100 at L24 pass.
+
+Ta-V-Cr-W L28 NVE (2000 atoms, 2000 K), modes finished so far: FP64 +0.011, P32 -0.019 meV/atom/ns
+(block slopes 0.0-0.25): no drift.
+
+Open: GPU FP32 MD and FIRE relaxation (the block kernel takes the distance from the rounded vector and
+sums a block's threads in FP32, unlike the CPU variant of §15); a tolerance-based FP32 parity test in
+the acceptance scripts; user documentation with the FIRE-not-CG restriction; stage 2 scans and NPT with
+more snapshots for the fitted C/N model.

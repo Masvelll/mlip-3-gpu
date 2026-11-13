@@ -45,7 +45,9 @@
  *   Environment overrides (for testing/tuning):
  *     MLIP_GPU_KERNEL=site       force the thread-per-site kernel
  *     MLIP_GPU_VARIANT=<v>       block-kernel variant: auto (default), shared, shared8, shared6,
- *                                global, global8, global6
+ *                                global, global8, global6; with precision=fp32 (mtpr_cuda_upload):
+ *                                auto, sharedf, shared{8,12,16}f, globalf, global{8,12,16}f.
+ *                                autof or an FP32 name also switches an FP64 caller to FP32 (tests)
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SPLIT3=0|1        stage 3 with one thread per neighbor always | several threads
  *                                per neighbor if they are few (default: 1 except on sm_6x/7x)
