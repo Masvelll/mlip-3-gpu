@@ -410,3 +410,49 @@ production C/N accuracy repeat (job 29326971) has finished. Raw and analyzed out
 The analysis scripts report incomplete cases explicitly. Final collection job 29326974 runs
 after the long jobs and refreshes `full/analysis.{json,txt}` and
 `production/analysis.{json,txt}`. No GPU go/no-go decision has been made yet.
+
+## 16. Stage 0 results: occupancy estimate (2026-11-13)
+
+Script: `bench/precision/stage0_occupancy.py` (no runs). Blocks per SM = min(shared memory per SM /
+`block_shmem_bytes`, registers, thread and block limits), 128 threads per block (160 on the K40), best
+variant of each family. Register counts of the FP64 paper build from the campaign logs (shared 102,
+shared6 80, shared8 64, global 96, global6 80, global8 64) are assumed unchanged in FP32; the kernel's
+static shared memory is ignored; the largest neighborhood is assumed (column nbrs). Each cell:
+shared family FP64->FP32 / global family FP64->FP32.
+
+| case | nbrs | moments | FP64 KB | FP32 KB | H200 (sm_90) sh / gl | A100 (sm_80) sh / gl | RTX 4500 Ada (sm_89) sh / gl | V100 (sm_70) sh / gl | K40 (sm_35) sh / gl |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Al L16 | 50 | 350 | 11 | 6 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Mo L16 | 40 | 350 | 10 | 5 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Ta-V-Cr-W L4 | 40 | 2 | 2 | 1 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Ta-V-Cr-W L8 | 40 | 18 | 3 | 2 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Ta-V-Cr-W L12 | 40 | 84 | 5 | 3 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Ta-V-Cr-W L16 | 40 | 350 | 10 | 5 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 8->8 / 8->8 | 4->4 / 4->4 |
+| Ta-V-Cr-W L20 | 40 | 1352 | 26 | 13 | 8->8 / 8->8 | 6->8 / 8->8 | 3->7 / 8->8 | 3->7 / 8->8 | 1->3 / 4->4 |
+| Ta-V-Cr-W L24 | 40 | 4991 | 83 | 42 | 2->5 / 8->8 | 1->3 / 8->8 | 1->2 / 8->8 | 1->2 / 8->8 | 0->1 / 4->4 |
+| Ta-V-Cr-W L28 | 40 | 17366 | 277 | 139 | 0->1 / 8->8 | 0->1 / 8->8 | 0->0 / 8->8 | 0->0 / 8->8 | 0->0 / 4->4 |
+| Si-O L18 | 50 | 718 | 17 | 9 | 8->8 / 8->8 | 8->8 / 8->8 | 5->8 / 8->8 | 5->8 / 8->8 | 2->4 / 4->4 |
+| Si-O L20 | 50 | 1352 | 27 | 14 | 8->8 / 8->8 | 6->8 / 8->8 | 3->7 / 8->8 | 3->6 / 8->8 | 1->3 / 4->4 |
+| Si-O L22 | 50 | 2621 | 48 | 24 | 4->8 / 8->8 | 3->6 / 8->8 | 2->4 / 8->8 | 2->3 / 8->8 | 1->1 / 4->4 |
+| Si-O L24 | 50 | 4991 | 85 | 43 | 2->5 / 8->8 | 1->3 / 8->8 | 1->2 / 8->8 | 1->2 / 8->8 | 0->1 / 4->4 |
+| Si-O L26 | 50 | 9396 | 154 | 77 | 1->2 / 8->8 | 1->2 / 8->8 | 0->1 / 8->8 | 0->1 / 8->8 | 0->0 / 4->4 |
+| C/N L24 | 100 | 4991 | 91 | 46 | 2->4 / 8->8 | 1->3 / 8->8 | 1->2 / 7->8 | 1->2 / 7->8 | 0->1 / 3->4 |
+
+Findings:
+
+- **The global variants are already at the register limit in FP64**: 8 blocks per SM at every level
+  (their shared memory holds only the per-neighbor tables), so 4-byte values add no resident blocks
+  there. The campaign's auto-selection picks a global variant at the high levels (logged us/site:
+  about 4.8 global vs 7.3 shared, and 3.6 vs 5.5), so the shipped FP64 path is not occupancy-starved.
+  The premise of §4 that FP32 "can at most double the resident blocks at levels 22-28" holds only
+  for the shared family.
+- **Shared family:** FP32 lifts it from 1-2 to 2-5 blocks per SM at L24 (H200 2->5, A100 1->3,
+  RTX 4500 1->2), from 1 to 2 at Si-O L26, and makes L28 fit at all on H200/A100 (0->1). Whether
+  shared at 3-5 blocks beats global at 8 is a timing question; at L20-22 it reaches 6-8 blocks on
+  H200/A100, where it may.
+- **Up to L16-18 nothing changes** on H200/A100/RTX 4500: registers limit both families.
+- **Where FP32 can still pay:** (1) half the memory traffic of the moments, which the global variants
+  read and write in global memory (the times chain is 55-81 % of the kernel time and memory-bound);
+  (2) FP32 arithmetic on the RTX 4500 (FP64 1:64), which is independent of occupancy; (3) possibly
+  fewer registers per thread, which would raise the register limit itself, known only after
+  compiling. None of these can be estimated without a kernel: the speed-up has to be measured.
