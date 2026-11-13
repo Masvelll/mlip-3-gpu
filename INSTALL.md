@@ -124,9 +124,10 @@ What changes, and what to use it for:
   worst component), pressure by less than 1 bar. Constant-energy MD shows no additional drift.
 - **The energy is no longer smooth at small displacements** (noise of 1e-6 - 1e-5 eV per atom), while
   the forces stay accurate. Minimizers that accept steps by the energy therefore fail: `min_style cg`
-  (any `min_modify line` setting), and likewise `sd`, `hftn` and quasi-Newton styles, stop early with
-  "linesearch alpha is zero", possibly far from the minimum (in one test 6 eV above it) and without
-  an error. **Relax with a force-based minimizer, `min_style fire`**, which converges like `fp64`.
+  (tested with `min_modify line quadratic` and `backtrack`) stops early with "linesearch alpha is
+  zero", possibly far from the minimum (in one test 6 eV above it) and without an error. `sd` and
+  `hftn` use the same line searches and were not tested. **Relax with a force-based minimizer,
+  `min_style fire`**, which converges like `fp64`.
 - Forces cannot be converged below about 1e-4 eV/Å; use a force tolerance of 1e-3 eV/Å or larger,
   or `fp64` for tighter relaxations, finite-difference work (phonons, elastic constants by energy
   differences) and anything else that compares energies of nearly identical structures.
