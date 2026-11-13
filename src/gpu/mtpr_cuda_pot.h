@@ -43,11 +43,13 @@ public:
     //! (added to f, local + ghost atoms), stresses and optionally site energies exactly
     //! like MLIP_CalcCfgForLammps does. Returns false without touching the outputs if it
     //! cannot handle the call (an atom type absent from the potential); the caller then
-    //! uses the regular path.
+    //! uses the regular path. list_unchanged: the list (ilist, numneigh, firstneigh and the
+    //! atom indices in it) is the one of the previous call, as between two neighbor list
+    //! builds of LAMMPS; it is then not copied to the device again.
     bool CalcLammps(int inum, int nall, const int* ilist, const int* numneigh,
                     int* const* firstneigh, const double* lattice, double* const* x,
                     const int* types, double** f, double& en, double* stresses,
-                    double* site_en);
+                    double* site_en, bool list_unchanged = false);
 
 private:
     void DisableGpu(const std::string& why);
@@ -55,7 +57,7 @@ private:
     bool CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
                        int* const* firstneigh, const double* lattice, double* const* x,
                        const int* types, double** f, double& en, double* stresses,
-                       double* site_en);
+                       double* site_en, bool list_unchanged);
     //! Positions-mode evaluation; returns false (with nothing changed in cfg) if some
     //! neighbor vector cannot be expressed as (pos[n] + lattice shift) - pos[c].
     bool CalcEFS_positions(Configuration& cfg);
@@ -71,6 +73,7 @@ private:
     bool warned_explicit_ = false;
     int  chunks_ = 0;               // pipeline chunks per call; 0 = automatic
     bool timing_ = false;           // MLIP_GPU_TIMING=1: per-call host timing on stderr
+    bool list_reuse_ = true;        // MLIP_GPU_LIST_REUSE=0: send the LAMMPS list on every call
 };
 
 #endif // MLIP_GPU_MTPR_CUDA_POT_H

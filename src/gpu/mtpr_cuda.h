@@ -57,15 +57,19 @@ struct MtprCudaHost
     int *off, *center, *nbr, *shift, *atype;
     double *pos;
     double *site_e, *force, *virial;
+    bool list_kept;     //!< off, center, nbr, shift hold the previous batch's list: do not fill them
 };
 
 //! Size the staging buffers for a batch and return pointers to them. `lattice` holds the
-//! 3 lattice vectors as rows. Contents are not preserved across calls.
+//! 3 lattice vectors as rows. Contents are not preserved across calls, except that with
+//! keep_list the neighbor list (off, center, nbr, shift) of the previous finished batch is
+//! reused if that batch had the same sizes and list kind: then list_kept is set, only atype
+//! and pos are to be filled, and the list is not copied to the device again.
 //! filter_cutoff > 0 selects raw LAMMPS neighbor lists: `nbr` may carry LAMMPS flag bits
 //! above NEIGHMASK, `shift` is unused (all images are explicit ghost atoms), and
 //! neighbors with distance >= filter_cutoff are skipped on the device (order preserved).
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
-                            const double lattice[9], double filter_cutoff = 0.0);
+                            const double lattice[9], double filter_cutoff = 0.0, bool keep_list = false);
 
 //! Start evaluating sites [b, e). Atom data, off[0..e], center[b..e) and the neighbor
 //! entries of those sites must already be filled. Returns immediately; the caller can
