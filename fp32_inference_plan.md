@@ -712,3 +712,11 @@ gain, bounded by the backward share (at most ~1.3-1.5x of the kernel at L24-28 i
 cheap as the forward one per term). (2) Block size as a tuned dimension (case-dependent, up to 24 %).
 (3) The host side for level 16 and below. Tensor cores: only stages 1 and 3 (5-45 % of the FP32 kernel
 at L24, 5-10 % above) are dense products; not worth it before (1).
+
+## 21. Separate backward-chain experiment
+
+The FP32 inference work through `7996e05` is merged into main.
+The proposed opt-in scatter backward pass, dependency-order requirements,
+correctness gates, benchmark matrix and keep/drop criteria are documented in
+[`fp32_backward_plan.md`](fp32_backward_plan.md). This is a follow-up plan;
+no scatter implementation is enabled by the inference merge.
