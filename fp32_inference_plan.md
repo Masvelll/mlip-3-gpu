@@ -580,3 +580,64 @@ Open: GPU FP32 MD and FIRE relaxation (the block kernel takes the distance from 
 sums a block's threads in FP32, unlike the CPU variant of §15); a tolerance-based FP32 parity test in
 the acceptance scripts; user documentation with the FIRE-not-CG restriction; stage 2 scans and NPT with
 more snapshots for the fitted C/N model.
+
+## 19. Checks of the GPU FP32 path and the C/N repeats (2026-11-13)
+
+**GPU MD and relaxations** (RTX 4500 Ada, calc jobs 155355/155356, binary of 32fd0ab; driver
+`bench/precision/stage3_gpu.py`, analysis `analyze_stage3_gpu.py`, job `gpu/calc/fp32_stage3_gpu.sh`).
+The runs of §7 with `gpu=true`, FP64 against `precision=fp32`, from the starting files of the CPU study
+(same FP64-equilibrated states), serial LAMMPS stable_22Jul2025_update1; frames re-evaluated with the
+FP64 GPU path. GPU FP64 reproduces the CPU FP64 relaxations (same iterations, fmax, energies).
+
+NVE, 50 ps, 1 fs: drift of the FP64 energy on each trajectory, meV/atom/ns (64p = FP64 with a
+last-digit velocity perturbation); errors of the FP32 run on its 51 frames; wall time FP64 -> FP32:
+
+| run | FP64 | FP32 | 64p | block slopes | F err RMS / max, eV/Å | P err RMS, bar | wall, s |
+|---|---|---|---|---|---|---|---|
+| Al 500 atoms, L16, 600 K | -0.007 | -0.003 | -0.016 | 0.0-0.3 | 7.9e-7 / 3.8e-6 | 0.18 | 49 -> 10 |
+| c-Si 512 atoms, Si-O L26, 1500 K | +0.28 | +0.09 | +0.03 | 0.1-1.5 | 3.9e-6 / 1.9e-5 | 0.25 | 359 -> 98 |
+| Ta-V-Cr-W 2000 atoms, L28, 2000 K | +0.015 | +0.007 | -0.006 | 0.0-0.3 | 1.0e-5 / 8.6e-5 | 0.045 | 1993 -> 716 |
+| C/N 1001 atoms, L24 fitted, 2800 K | +3.6 | +1.6 | +1.3 | 3-28 | 1.5e-5 / 1.0e-4 | 0.77 | 933 -> 166 |
+
+No drift attributable to the precision. Energy error of the FP32 runs <= 0.003 meV/atom. C/N NPT
+(5 ps, 51 frames): P err 0.65 bar RMS against fluctuations of 32000 bar, F err 1.5e-5 / 1.2e-4 eV/Å.
+The pressure error of the GPU kernel on C/N (0.65-0.77 bar) is above the CPU variant's (0.29 bar):
+the virial sum over a block's threads is FP32.
+
+Relaxations, largest per-atom force of the endpoint re-evaluated in FP64, eV/Å:
+
+| system | method | FP64 @1e-3 | FP32 @1e-3 | FP64 @1e-4 | FP32 @1e-4 |
+|---|---|---|---|---|---|
+| Ta-V-Cr-W L24 vacancy, 127 atoms | FIRE | 9.5e-4 | 9.5e-4 | 7.3e-5 | 8.1e-5 |
+| | CG quadratic | 8.5e-4 | 1.5e-3 stall | 6.1e-5 | 1.3e-3 stall |
+| | CG backtrack | 5.3e-4 | 9.0e-3 stall | 7.5e-5 | 1.7e-3 stall |
+| Ta-V-Cr-W L28 vacancy, 127 atoms | FIRE | 9.6e-4 | 9.7e-4 | 8.3e-5 | 1.06e-4 |
+| | CG quadratic | 9.7e-4 | 3.6e-3 stall | 7.8e-5 | 2.8e-3 stall |
+| | CG backtrack | 7.1e-4 | 1.1e-2 stall | 4.4e-5 | 1.1e-2 stall |
+| C/N interstitial, 1001 atoms | FIRE | 9.0e-4 | 7.8e-4 | 5.9e-5 | 1.37e-4 |
+| | CG quadratic | 6.5e-4 | 4.1e-3 stall | 3.7e-5 | 4.5e-3 stall |
+| | CG backtrack | 7.8e-4 | 4.3e-2 stall | 4.6e-4 (energy tol.) | 1.2e-2 stall |
+
+- **FIRE in FP32 converges to 1e-3** in every case with the iteration counts of FP64 and energies equal
+  to FP64 within 2e-6 meV/atom. At the 1e-4 target it stops by its own (FP32) forces while the true force
+  is up to 1.4 times the target: ~1e-4 eV/Å is the FP32 force noise floor of these potentials.
+- **CG in FP32 stalls** ("linesearch alpha is zero") in every case. For the C/N interstitial the stalled
+  endpoint is **6.2 eV above the minimum** that FIRE and FP64 CG reach (-9263.96 against -9270.12 eV),
+  with forces of only 4e-3 - 4e-2 eV/Å: a wrong structure without an error. The CPU runs of §15 show the
+  same endpoint energy for P32, P32e and M2 (not noted there). For Ta-V-Cr-W the stalled endpoints are
+  within 0.002 meV/atom of the minimum but miss the force target.
+- Consequence: `precision=fp32` is for MD and for force-based minimizers (FIRE) down to ~1e-3 eV/Å;
+  `min_style cg` (and other energy line searches) must not be used with it.
+
+**Stage 2 with the fitted C/N L24 model** (`run_stage2_cn.sh`, job 29326990, `results2b/`; cfgs #405,
+#120, #333 of `train_short.cfg`, 215-217 atoms): energy noise along a line, all atoms moving, P32
+2.7-3.3e-4, P32e 1.6-1.7e-4, M1 1.2-1.3e-4, M2 1.0-1.1e-4 eV (FP64 ~3e-10); error of dE/ds 2-4e-5 eV/Å;
+finite differences agree with the forces down to h ~ 1e-2 Å. The same as the numbers of §12, which
+used the regression-test model: its conclusions hold.
+
+**C/N NPT with 51 frames** (CPU, `stage3/npt-dense`, job 29326991): P err RMS 0.29 bar (P32, P32e),
+0.13 bar (M2); E err max 0.0046 / 0.0031 / 0.0028 meV/atom; F err RMS 1.5e-5 / 1.5e-5 / 9.6e-6 eV/Å.
+
+Still open: user documentation (with the minimizer restriction, possibly a run-time warning), a
+tolerance-based FP32 parity test in the acceptance scripts, the M2 mode of the CPU Ta-V-Cr-W NVE run
+(array 29326965, still running) and its collection job.
