@@ -440,10 +440,17 @@ shared family FP64->FP32 / global family FP64->FP32.
 
 Findings:
 
-- **The global variants are already at the register limit in FP64**: 8 blocks per SM at every level
+- **The global variants are limited by registers, not shared memory, in FP64**: 8 blocks per SM at every level
   (their shared memory holds only the per-neighbor tables), so 4-byte values add no resident blocks
   there. The campaign's auto-selection picks a global variant at the high levels (logged us/site:
-  about 4.8 global vs 7.3 shared, and 3.6 vs 5.5), so the shipped FP64 path is not occupancy-starved.
+  about 4.8 global vs 7.3 shared, and 3.6 vs 5.5), so 4-byte values in shared memory add no blocks
+  to the path the campaign uses. This is not a hardware ceiling: 8 blocks of 128 threads are 50 % of
+  the 2048 threads of an SM (H200, A100), and the limit of 8 follows from the FP64 build's 64
+  registers per thread, which this table assumes for FP32 as well. With 48 registers 10 blocks fit,
+  with 40 12, with 32 16 (100 %). The capped variants get their count from `__launch_bounds__(128, n)`,
+  so an FP32 build can ask for n = 10-16 and the compiler either meets it or spills; pointers, indices
+  and the FP64 accumulators do not shrink. The table also lists the most resident variant of a family,
+  which is not necessarily the fastest.
   The premise of §4 that FP32 "can at most double the resident blocks at levels 22-28" holds only
   for the shared family.
 - **Shared family:** FP32 lifts it from 1-2 to 2-5 blocks per SM at L24 (H200 2->5, A100 1->3,
@@ -453,6 +460,8 @@ Findings:
 - **Up to L16-18 nothing changes** on H200/A100/RTX 4500: registers limit both families.
 - **Where FP32 can still pay:** (1) half the memory traffic of the moments, which the global variants
   read and write in global memory (the times chain is 55-81 % of the kernel time and memory-bound);
-  (2) FP32 arithmetic on the RTX 4500 (FP64 1:64), which is independent of occupancy; (3) possibly
-  fewer registers per thread, which would raise the register limit itself, known only after
-  compiling. None of these can be estimated without a kernel: the speed-up has to be measured.
+  (2) FP32 arithmetic on the RTX 4500 (FP64 1:64), which is independent of occupancy; (3) fewer
+  registers per thread, i.e. more resident blocks for both families (above), and less spilling.
+  The chain indices, synchronization and host work stay, so these do not multiply into the overall
+  speed-up. None of it can be estimated without a kernel: the next comparison is a compiled P32e
+  kernel against the fastest FP64 variant, recording registers, local (spill) bytes and run time.
