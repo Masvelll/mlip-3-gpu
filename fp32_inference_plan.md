@@ -641,3 +641,74 @@ used the regression-test model: its conclusions hold.
 Still open: user documentation (with the minimizer restriction, possibly a run-time warning), a
 tolerance-based FP32 parity test in the acceptance scripts, the M2 mode of the CPU Ta-V-Cr-W NVE run
 (array 29326965, still running) and its collection job.
+
+## 20. Where the FP32 kernel's time goes; FP64-era switches in FP32 (2026-11-13)
+
+**Method.** A profiling copy of the kernel (`bench/precision/gpu/prof/make_stop_cu.py` ->
+`mtpr_cuda_stop.cu`, not in `src/`) leaves `mtpr_block_site` after a stage chosen at run time
+(`MLIP_GPU_STOP`), so a stage's time is the difference of two `bench_gpu` runs (CalcEFS per atom, forced
+variant; `prof_stages.sh`, `prof_calc.sh`, `prof_hse.sh`). Cells of 4096-8192 atoms (`sio_parity.cfg`,
+diamond 4096, K bcc 8192, `tav_bcc_4394.cfg` from `make_tav_cfg.py`): smaller than the LAMMPS cases
+of §17, so the 16-block variants are not fully used on the A100/H200. Jobs: calc 155444 (RTX 4500,
+sm_89-only build), HSE 4513450 (H200), 4513453 (A100).
+
+Kernel time by stage, µs per atom (complete minus the run stopped at entry; FP32 = `globalf` on the
+RTX 4500, `global16f` on the A100, `global12f` on the H200; FP64 = `global` / `global8`):
+
+| GPU, case | precision | stage 0+1 | chain fw | energy | chain bw | stage 3 | kernel |
+|---|---|---|---|---|---|---|---|
+| RTX 4500, Si-O L24 | FP64 | 3.08 | 0.63 | 0.10 | 1.65 | 3.01 | 8.47 |
+| | FP32 | 0.05 | 0.02 | 0.11 | 0.46 | 0.24 | 0.88 |
+| RTX 4500, C/N L24 | FP32 | 0.08 | 0.02 | 0.02 | 0.31 | 0.26 | 0.69 |
+| RTX 4500, Si-O L26 | FP32 | 0.05 | 0.26 | 0.21 | 2.00 | 0.14 | 2.66 |
+| RTX 4500, Ta-V-Cr-W L28 | FP64 | 3.62 | 2.66 | 0.36 | 7.97 | 2.96 | 17.57 |
+| | FP32 | 0.23 | 1.34 | 0.66 | 4.09 | 0.32 | 6.64 |
+| A100, Si-O L24 | FP64 | 0.12 | 0.20 | 0.16 | 0.59 | 0.31 | 1.38 |
+| | FP32 | 0.10 | 0.12 | 0.00 | 0.56 | 0.20 | 0.98 |
+| A100, Ta-V-Cr-W L28 | FP64 | 0.37 | 1.31 | 0.28 | 3.65 | 0.35 | 5.96 |
+| | FP32 | 0.29 | 0.87 | 0.31 | 3.06 | 0.20 | 4.73 |
+| H200, Si-O L24 | FP64 | 0.04 | 0.04 | 0.08 | 0.35 | 0.17 | 0.68 |
+| | FP32 | 0.05 | 0.04 | 0.03 | 0.27 | 0.14 | 0.53 |
+| H200, Ta-V-Cr-W L28 | FP64 | 0.22 | 0.55 | 0.31 | 2.07 | 0.16 | 3.31 |
+| | FP32 | 0.12 | 0.41 | 0.21 | 1.61 | 0.14 | 2.49 |
+
+- **Level 16:** on the RTX 4500 the FP32 kernel takes 0.01-0.03 µs per atom (FP64 0.4-2.2); the LAMMPS
+  step of §17 (0.09-0.21) is then host and LAMMPS time. On the A100/H200 the L16 kernel is also within
+  the noise of the host part of the call. Kernel work cannot speed level 16 up further.
+- **Levels 24-28: the backward chain is 45-75 % of the FP32 kernel** on all three GPUs (and 43-63 % of
+  the FP64 kernel on the A100/H200). On the RTX 4500 FP32 removed the arithmetic-bound stages 1 and 3
+  (factors 10-100) and exposed it. On the A100/H200 the backward chain itself gains only 1.05-1.3x
+  from FP32: it is not limited by the size of the values.
+- Per term the backward chain costs 1.5-4 times the forward one (two entries per chain term, each an
+  8-byte table read plus gathers from two arrays, `sed` and `mom`), i.e. 3-8 times in total.
+- The serial site energy sum is 0-15 %, stage 3 4-37 % (largest at L24).
+
+**Thread balance is not the cause.** `bench/kernel_opt/chain/chain_load.py`: the longest backward
+target has 1397 (L24) / 2521 (L26) / 5012 (L28) entries against 66 / 90 / 150 forward, and the
+critical path per block is ~4 times the forward one (2.4-3 times the ideal with split targets). But
+ordering the targets longest first (`MLIP_GPU_CHAIN_SORT=1`, warp iterations 2.05 -> 1.3 times the ideal)
+changes the FP32 timings by -3 .. +3 % (below), and the split, LPT-balanced backward chain tried in FP64 on the
+H200 was 3-14 % slower (gpu-kernel-opt notes). Idle threads of a block cost nothing while other blocks
+keep the SM busy; the pass is bound by its memory traffic per term.
+
+**Existing switches with FP32** (RTX 4500, LAMMPS cases of §17, `autof`, calc job 155472,
+`calc/fp32_knobs_calc.sh`; µs per atom per step, base = mean of two runs):
+
+| case | base | CHAIN_SORT=1 | SPLIT3=0 | TPB=64 | TPB=96 | TPB=192 | TPB=256 |
+|---|---|---|---|---|---|---|---|
+| Si-O L24 | 1.256 | 1.234 | 1.304 | 1.795 | 1.264 | 1.319 | 1.494 |
+| Ta-V-Cr-W L24 | 1.184 | 1.222 | 1.236 | 1.766 | 1.183 | 1.267 | 1.452 |
+| Si-O L26 | 3.276 | 3.186 | 3.301 | 4.027 | 3.198 | **2.487** | 2.788 |
+| Ta-V-Cr-W L28 | 6.863 | 6.710 | 6.701 | 8.495 | 6.899 | 8.251 | 7.848 |
+| Ta-V-Cr-W L16 | 0.155 | 0.155 | 0.155 | 0.164 | 0.162 | 0.196 | 0.250 |
+
+(TPB != 128 leaves only the uncapped variants.) Nothing helps in general: the stage-3 split stays on,
+128 threads stays the block size; 192 threads gain 24 % for Si-O L26 only and lose 5-20 % elsewhere.
+
+**What is left.** (1) A different backward pass, e.g. scatter form over the forward terms (one 8-byte
+read per chain term instead of two, `sed[w]` held in a register, two atomic adds; FP32 only, results
+then vary in the last bits from run to run as the forces already do): an experiment of uncertain
+gain, bounded by the backward share (at most ~1.3-1.5x of the kernel at L24-28 if the pass became as
+cheap as the forward one per term). (2) Block size as a tuned dimension (case-dependent, up to 24 %).
+(3) The host side for level 16 and below. Tensor cores: only stages 1 and 3 (5-45 % of the FP32 kernel
+at L24, 5-10 % above) are dense products; not worth it before (1).
