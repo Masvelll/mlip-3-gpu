@@ -107,6 +107,34 @@ pair_style mlip load_from=pot.almtp gpu=true
 Without `gpu=true` (or in a non-GPU build) the CPU path is used, so one binary
 serves both. See `gpu_cuda_inference.md` for design, parity tests and status.
 
+### Single precision (optional)
+
+`precision=fp32` evaluates each atom's neighborhood in single precision and keeps the sums over
+atoms in double precision. It is a run-time setting of the same build; the default is `fp64`:
+```
+pair_style mlip load_from=pot.almtp gpu=true precision=fp32
+```
+Measured speed-up of an MD step over `fp64`: 1.25-1.6x on A100 and H200, 2.6-8x on an RTX 4500 Ada
+(a GPU with slow double precision), 1.3-1.6x on a K40. Without `gpu=true` the CPU evaluates in the
+same precision, for reference only: it is not faster than `fp64` there.
+
+What changes, and what to use it for:
+
+- Energies differ from `fp64` by less than 0.01 meV/atom, forces by about 1e-5 eV/Å RMS (1e-4 eV/Å
+  worst component), pressure by less than 1 bar. Constant-energy MD shows no additional drift.
+- **The energy is no longer smooth at small displacements** (noise of 1e-6 - 1e-5 eV per atom), while
+  the forces stay accurate. Minimizers that accept steps by the energy therefore fail: `min_style cg`
+  (tested with `min_modify line quadratic` and `backtrack`) stops early with "linesearch alpha is
+  zero", possibly far from the minimum (in one test 6 eV above it) and without an error. `sd` and
+  `hftn` use the same line searches and were not tested. **Relax with a force-based minimizer,
+  `min_style fire`**, which converges like `fp64`.
+- Forces cannot be converged below about 1e-4 eV/Å; use a force tolerance of 1e-3 eV/Å or larger,
+  or `fp64` for tighter relaxations, finite-difference work (phonons, elastic constants by energy
+  differences) and anything else that compares energies of nearly identical structures.
+- It applies to inference only (not with fitting, selection or extrapolation control).
+
+Details and measurements: `fp32_inference_plan.md`.
+
 With the GPU, LAMMPS's own (CPU) neighbor-list rebuilds can become the dominant
 cost of an MD step; a larger skin usually helps, e.g.
 ```

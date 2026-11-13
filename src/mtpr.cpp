@@ -945,6 +945,25 @@ void MLMTPR::BuildFlatChain()
     }
 }
 
+// Opt-in precision for CPU inference; unsupported settings must not silently run in FP64.
+void MLMTPR::SetInferencePrecision(const std::string& precision)
+{
+    int mode = 0;
+    if (precision == "p32e") mode = 1;
+    else if (precision == "m2") mode = 2;
+    else if (precision == "32") mode = 3;
+    else if (precision != "64")
+        ERROR("MLIP_FLAT_PREC must be 64, 32, p32e or m2");
+    if (mode) {
+        MtprFlatPot p;
+        std::vector<int> aib, ait, amm;
+        if (!fast_site_energy || !GetFlatPot(p, aib, ait, amm))
+            ERROR("Mixed precision requires the non-magnetic RBChebyshev[_repuls] CPU fast path");
+    }
+    inference_precision_ = mode;
+    grad_cache_cfg_ = nullptr;
+}
+
 // Site energy and its derivatives for a non-magnetic MTP with the RBChebyshev[_repuls] radial basis.
 // Runs the flat evaluator shared with the GPU code (mtpr_flat_core.h), which performs the same
 // operations as the general loop below, arranged so that the radial functions are evaluated once per
@@ -1031,8 +1050,18 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     CH.bw = MtprFlatGather{ ci + n[0] + n[1], ci + n[0] + n[1] + n[3], compact ? nullptr : t + n[2],
                             pq + (compact ? n[2] : 0), cx + (compact ? n[2] : 0), ct, n[3] };
 
-    mtpr_flat_site(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
-                   &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH);
+    if (inference_precision_ == 1)
+        mtpr_flat_site_prec<MtprPrecP32e>(P, precision_p32e_, count, type_central,
+            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+    else if (inference_precision_ == 2)
+        mtpr_flat_site_prec<MtprPrecM2>(P, precision_m2_, count, type_central,
+            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+    else if (inference_precision_ == 3)
+        mtpr_flat_site_prec<MtprPrecP32>(P, precision_p32_, count, type_central,
+            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+    else
+        mtpr_flat_site(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
+                       &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH);
 
     buff_site_energy_ders_.resize(count);
     for (int j = 0; j < count; j++)
@@ -1137,6 +1166,7 @@ static bool GradCacheSameNeighborhood(const Neighborhood& a, const Neighborhood&
 
 void MLMTPR::CalcEFSForGrad(Configuration& cfg)
 {
+    if (MixedPrecisionInference()) ERROR("Mixed precision is inference-only; training requires FP64");
     grad_cache_cfg_ = nullptr;
     if (cfg.nbh_cutoff != CutOff())
         cfg.InitNbhs(CutOff());
@@ -1188,6 +1218,8 @@ void MLMTPR::CalcSiteEnergyDers(const Neighborhood& nbh)
 {
     if (fast_site_energy && CalcSiteEnergyDersFlat(nbh))
         return;
+    if (MixedPrecisionInference())
+        ERROR("Mixed-precision inference cannot fall back to the general FP64 evaluator");
 
     bool magmom_treating = (cfg_magnetic_basis_val.size2 > 1); // switches off magnetic staff if false
 

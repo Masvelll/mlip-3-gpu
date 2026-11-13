@@ -31,6 +31,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     std::string mlip_fnm = "";              // file name, MLIP will be loaded from. MLIP is not required if empty
     bool enable_mlip = false;
     bool enable_gpu = false;                // if true MLMTPR inference runs on GPU (CUDA); requires build with -DMLIP_CUDA
+    std::string inference_precision = "fp64";   // MTP inference: fp64, or fp32 = FP32 within a site (sums over atoms stay FP64)
     bool enable_EFScalc = false;            // if true MLIP will calculate EFS
     bool enable_sampling = false;           // turns sampling on of true
     bool enable_select = false;             // turns selection on of true
@@ -57,6 +58,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
         MakeSetting(enable_mlip,            "mlip");
         MakeSetting(mlip_fnm,               "mlip:load_from");
         MakeSetting(enable_gpu,             "gpu");
+        MakeSetting(inference_precision,    "precision");
         MakeSetting(enable_EFScalc,         "calculate_efs");        
         MakeSetting(enable_learn,           "fit");                  
         MakeSetting(enable_sampling,        "extrapolation_control");

@@ -17,9 +17,11 @@
 #include <unistd.h>
 #include <vector>
 
-MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
+MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32)
     : MLMTPR(fnm)
 {
+    if (fp32) SetInferencePrecision("p32e");   // the CPU evaluator used after a device failure
+
     // All ranks participate even when only some nodes have usable devices.
     int local_rank = mpi.rank;
 #ifdef MLIP_MPI
@@ -45,7 +47,7 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm)
             throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
         device_ = local_rank % ndev;
         SelectDevice();
-        dev_ = mtpr_cuda_upload(flat_pot());
+        dev_ = mtpr_cuda_upload(flat_pot(), fp32);
     } catch (const MtprCudaError& e) {
         why = e.what();
     } catch (const std::bad_alloc&) {

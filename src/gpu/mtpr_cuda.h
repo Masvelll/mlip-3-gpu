@@ -43,7 +43,10 @@ inline int mtpr_cuda_pack_shift(int i, int j, int k)
 struct MtprCudaPot;
 
 //! Upload the read-only flat potential tables to the device. `Phost` holds HOST pointers.
-MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Phost);
+//! fp32: evaluate the sites in FP32 (values and arithmetic within a site; the site energy sum, the
+//! force scatter and all sums over sites stay FP64), with the FP32 block-kernel variants and the FP32
+//! thread-per-site kernel. Errors of ~1e-6 relative in the forces: see fp32_inference_plan.md.
+MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Phost, bool fp32 = false);
 void         mtpr_cuda_free(MtprCudaPot* p);
 
 //! Pinned host staging for one batch. Inputs (filled by the caller):

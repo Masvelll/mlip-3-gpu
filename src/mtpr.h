@@ -7,6 +7,7 @@
 #include "basic_mlip.h"
 #include "common/multidimensional_arrays.h"
 #include "mtpr_flat_core.h"
+#include "mtpr_flat_core_prec.h"
 
 #ifndef MLIP_MTPR_H
 #define MLIP_MTPR_H
@@ -35,6 +36,10 @@ protected:
     std::vector<Vector3> coords_powers_;                                    //Temporary vector for site_energy calculation
     void CalcSiteEnergyDers(const Neighborhood& nbh) override;              //Site_energy calculation
 
+    int inference_precision_ = 0; // 0: production FP64, 1: P32e, 2: M2, 3: P32; CPU inference only
+    MtprPrecScratch<MtprPrecP32> precision_p32_;
+    MtprPrecScratch<MtprPrecP32e> precision_p32e_;
+    MtprPrecScratch<MtprPrecM2> precision_m2_;
     std::vector<double> flat_scratch_;                                      //Work arrays of the non-magnetic fast path
     std::vector<double> grad_scratch_;                                      //Work arrays of AccumulateCombinationGradFlat
     std::vector<int> flat_types_;                                           //Relative types of the neighbors (non-magnetic fast path)
@@ -67,6 +72,9 @@ protected:
     Array1D moment_jacobian_wrt_magmom_central; //!<Temporary vector for calculation of site energy  derivatives w.r.t. magnetic moments of central atom
 
 public:
+    // Experimental Stage 3 CPU inference. Never changes the trained coefficients.
+    void SetInferencePrecision(const std::string& precision);
+    bool MixedPrecisionInference() const { return inference_precision_ != 0; }
     void MemAlloc();                                //Memory allocation
     double scaling = 1.0;                           //How to scale moments
     std::vector<double> regression_coeffs;          //Regression coefficients

@@ -71,6 +71,8 @@ public:
     MTPR_trainer(MLMTPR* _p_mlmtpr,Settings settings):
         NonLinearRegression(_p_mlmtpr, settings), p_mlmtpr(_p_mlmtpr)     // Initialization of the settings
     {
+        if (p_mlmtpr->MixedPrecisionInference())
+            ERROR("Mixed precision is inference-only; training requires FP64");
         InitSettings();
         ApplySettings(settings);
         PrintSettings();
