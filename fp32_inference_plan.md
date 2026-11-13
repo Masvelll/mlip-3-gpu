@@ -465,3 +465,62 @@ Findings:
   The chain indices, synchronization and host work stay, so these do not multiply into the overall
   speed-up. None of it can be estimated without a kernel: the next comparison is a compiled P32e
   kernel against the fastest FP64 variant, recording registers, local (spill) bytes and run time.
+
+## 17. FP32 block kernel prototype: registers and timings (2026-11-13)
+
+Code: 9c57b13. `mtpr_block_site<WSG, T>`; T = float is P32e with two deviations from the CPU variant: the
+distance is computed in FP32 from the rounded neighbor vector, and the sums over a block's threads
+(central-atom force, virial) are FP32 before they are added in FP64. FP64 stay the position
+differences, the site energy sum and the force scatter. Variants `sharedf`, `shared{8,12,16}f`,
+`globalf`, `global{8,12,16}f` (number = `__launch_bounds__(128, n)`), by name in `MLIP_GPU_VARIANT` or
+timed against each other with `autof`; `auto` stays FP64. A neighborhood too large for a forced FP32
+variant still goes to the FP64 thread-per-site kernel (to be fixed before this is an option).
+Scripts: `bench/precision/gpu/{k40_build_test.sbatch,hse/fp32_ab.sh,calc/fp32_ab_calc.sh}`.
+
+FP64 path: parity passes on K40, A100 and RTX 4500; timings equal the paper binary within 0.1 % (RTX 4500,
+A100) and the 8f3c3f1 build (K40; there `shared` has 106 instead of 104 registers, same blocks per SM).
+
+Registers per thread / local bytes (FP64 build: shared 102, shared8 64, global 96, global8 64; 768-1136 B):
+
+| GPU | sharedf | shared12f | shared16f | globalf | global12f | global16f |
+|---|---|---|---|---|---|---|
+| A100 (sm_80) | 56 / 384 | 40 / 416 | 32 / 448 | 64 / 512 | 40 / 576 | 32 / 624 |
+| RTX 4500 Ada (sm_89) | 56 / 384 | 40 / 416 | 48 / 416 | 64 / 512 | 40 / 576 | 56 / 544 |
+| K40 (sm_35, 160 threads) | 69 / 768 | - | - | 77 / 768 | - | - |
+
+On the A100 `global16f` reaches 16 blocks per SM (all 2048 threads); the RTX 4500 has 1536 threads per
+SM, so 12 blocks is its limit and the 16-block bound is not honored.
+
+LAMMPS, µs per atom per step, mean of two runs (they agree within 0.5 %); FP64 = `auto`, FP32 = `autof`
+of the same binary; "3 Nov" = main before the kernel work of 10-13 Nov (f5cc519, calc binary):
+
+| case | atoms | RTX 4500: 3 Nov | FP64 | FP32 | FP32/FP64 | A100: FP64 | FP32 | FP32/FP64 |
+|---|---|---|---|---|---|---|---|---|
+| K L16 | 128000 | 0.781 | 0.493 | 0.092 | 5.4 | 0.107 | 0.083 | 1.29 |
+| Al L16 | 131072 | 1.853 | 1.636 | 0.211 | 7.8 | 0.258 | 0.202 | 1.27 |
+| Ta-V-Cr-W L16 | 128000 | 1.141 | 1.155 | 0.150 | 7.7 | 0.185 | 0.146 | 1.27 |
+| Si-O L22 | 13824 | 6.20 | 5.50 | 0.66 | 8.3 | 0.889 | 0.610 | 1.46 |
+| Si-O L24 | 13824 | 9.68 | 8.71 | 1.23 | 7.1 | 1.722 | 1.126 | 1.53 |
+| Ta-V-Cr-W L24 | 27648 | 7.08 | 7.09 | 1.17 | 6.0 | 1.678 | 1.048 | 1.60 |
+| Si-O L26 | 13824 | 13.98 | 12.75 | 3.23 | 4.0 | 3.233 | 2.182 | 1.48 |
+| Ta-V-Cr-W L28 | 16000 | 17.92 | 17.79 | 6.77 | 2.6 | 6.095 | 4.505 | 1.35 |
+
+Chosen FP32 variants: RTX 4500 `shared12f` at L16, `globalf`/`global8f`/`global16f` above; A100
+`shared12f`/`shared16f` at L16, `global16f` from L22. K40 (bench_gpu, kernel only, 4096-atom diamond,
+C/N): L16 10.3 -> 6.3 µs/atom (1.6x), L24 85.8 -> 66.0 (1.3x). H200: job pending on HSE.
+
+GPU FP32 errors against the CPU FP64 path (parity_test_gpu): Ta-V-Cr-W L8-28 <= 0.003 meV/atom and
+0.08 meV/Å; C/N L24 (fitted model, 512 atoms) 0.003 meV/atom, 0.11 meV/Å; Si-O L26 0.0013 meV/atom,
+0.02 meV/Å: the same as the CPU variants of §11 and §15.
+
+Stage 3 NVE runs finished since §15 (50 ps, 1 fs; drift of the FP64 energy re-evaluated on each
+trajectory, meV/atom/ns; "64p" = FP64 with a last-digit velocity perturbation):
+
+| run | FP64 | P32 = P32e | M2 | 64p | spread of 10 ps block slopes |
+|---|---|---|---|---|---|
+| c-Si 512 atoms, Si-O L26, 1500 K | -0.12 | +0.27 | -0.08 | +0.07 | 0.3-2 |
+| C/N 1001 atoms, L24 fitted, 2800 K | -0.07 | -1.32 | +0.32 | +1.41 | 4-18 |
+
+No drift attributable to the precision: the reduced-precision runs lie within the spread of the two
+FP64 runs. The reported energy of pure P32 on Si is 4 times noisier (0.029 vs 0.008 meV/atom) and off
+by up to 0.09 meV/atom; P32e's equals FP64's. Ta-V-Cr-W L28 NVE is still running.
