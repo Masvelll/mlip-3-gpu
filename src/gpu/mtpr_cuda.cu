@@ -57,6 +57,8 @@
  */
 #include "mtpr_cuda.h"
 
+#include "../mtpr_flat_core_prec.h"   // FP32 thread-per-site kernel
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -210,7 +212,7 @@ struct BkVariant
     BkFn fn;
     bool wsg;                 // moments + their derivatives in a global slot per block
     int  minb;                // __launch_bounds__(128, minb), 0: unbounded
-    bool f32;                 // FP32 values and arithmetic within the site (experimental, never in auto mode)
+    bool f32;                 // FP32 values and arithmetic within the site (auto mode: only with precision=fp32)
 };
 
 //! A block-kernel variant as set up on this device, with its timings in auto mode.
@@ -272,6 +274,7 @@ struct MtprCudaPot
                                                     // evaluated on finish (eval_host_chunks)
 
     bool force_site_kernel = false;
+    bool f32 = false;         // FP32 within the site: FP32 block variants and thread-per-site kernel
     int  split3 = -1;         // stage 3 with several threads per neighbor if they are few
                               // (MLIP_GPU_SPLIT3; -1: by device, set on upload)
     int  tpb = 128;
@@ -442,8 +445,8 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const T* se
 
 //! One block == one site. Writes per-neighbor derivatives if out_derx != nullptr and
 //! scatters forces / per-site virials if force != nullptr (positions mode only).
-//! T is the type of the values and of the arithmetic within the site. double: the production
-//! kernel. float (experimental, the P32e variant of fp32_inference_plan.md): tables, moments, chain
+//! T is the type of the values and of the arithmetic within the site. double: the default
+//! kernel. float (precision=fp32, the P32e variant of fp32_inference_plan.md): tables, moments, chain
 //! and per-neighbor derivatives in FP32; FP64 stay the differences of the positions, the site energy
 //! sum, the scatter of the forces and the sums over the blocks of an atom (sums over a block's
 //! threads are FP32). The distance is taken from the rounded neighbor vector.
@@ -774,7 +777,7 @@ __global__ void mtpr_block_kernel(MTPR_BK_ARGS) { MTPR_BK_SHARED(double) }
 template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lb(MTPR_BK_ARGS) { MTPR_BK_SHARED(double) }
 __global__ void mtpr_block_kernel_g(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double) }
 template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_glb(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double) }
-// FP32 within the site (experimental; mtpr_block_site with T = float)
+// FP32 within the site (mtpr_block_site with T = float)
 __global__ void mtpr_block_kernel_f(MTPR_BK_ARGS) { MTPR_BK_SHARED(float) }
 template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lbf(MTPR_BK_ARGS) { MTPR_BK_SHARED(float) }
 __global__ void mtpr_block_kernel_gf(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(float) }
@@ -791,7 +794,7 @@ static const BkVariant bk_variants[] = {
     {"global",  mtpr_block_kernel_g,      true,  0, false},
     {"global8", mtpr_block_kernel_glb<8>, true,  8, false},
     {"global6", mtpr_block_kernel_glb<6>, true,  6, false},
-    // FP32 (experimental): only by name or with MLIP_GPU_VARIANT=autof, which times these
+    // FP32: the candidates of auto mode with precision=fp32 (mtpr_cuda_upload)
     {"sharedf",   mtpr_block_kernel_f,         false, 0,  true},
     {"shared8f",  mtpr_block_kernel_lbf<8>,    false, 8,  true},
     {"shared12f", mtpr_block_kernel_lbf<12>,   false, 12, true},
@@ -866,6 +869,47 @@ __global__ void mtpr_site_kernel(
 
     double energy = 0.0;
     mtpr_flat_site(P, S, cnt, type_central[s],
+                   vx + off, vy + off, vz + off, dists + off, ntype + off,
+                   &energy,
+                   out_derx + off, out_dery + off, out_derz + off);
+    out_energy[s] = energy;
+}
+
+//! mtpr_site_kernel in FP32 within the site (the P32e variant of mtpr_flat_core_prec.h), the fallback
+//! in FP32 mode. Its scratch is that of mtpr_site_kernel read as floats: per site 2*R (g_rb_vals) and
+//! 3*amc (g_mom: moments and their energy derivatives, g_seders: chain sums) values, per neighbor
+//! mtpr_prec_nbr_scratch(P) of g_nbr (at most twice mtpr_flat_nbr_scratch(P)); g_rb_ders is unused.
+__global__ void mtpr_site_kernel_f(
+    MtprFlatPot P, int s0, int nsites,
+    const int* count, const int* type_central, const int* site_off,
+    const double* vx, const double* vy, const double* vz,
+    const double* dists, const int* ntype,
+    double* out_energy, double* out_derx, double* out_dery, double* out_derz,
+    double* g_rb_vals, double* g_rb_ders, double* g_mom, double* g_seders, double* g_nbr,
+    int R, int amc)
+{
+    const int ls = blockIdx.x * blockDim.x + threadIdx.x;    // site within the chunk
+    if (ls >= nsites) return;
+    const int s = s0 + ls;
+
+    const int off = site_off[s];
+    const size_t n = count[s];
+    const size_t mp = P.max_aib_pow, K = P.K;
+
+    float* const rb = reinterpret_cast<float*>(g_rb_vals) + (size_t)ls * 2 * R;
+    float* const mo = reinterpret_cast<float*>(g_mom) + (size_t)ls * 2 * amc;
+    float* const nb = reinterpret_cast<float*>(g_nbr) + (size_t)mtpr_prec_nbr_scratch(P) * (off - site_off[s0]);
+    MtprPrecView<MtprPrecP32e> V;
+    V.rb_vals = rb; V.rb_ders = rb + R;
+    V.mom = mo; V.sed = mo + amc;
+    V.acc = reinterpret_cast<float*>(g_seders) + (size_t)ls * 2 * amc;
+    V.vx = nb; V.vy = V.vx + n; V.vz = V.vy + n; V.d = V.vz + n;
+    V.cpow = V.d + n; V.rad = V.cpow + 3 * mp * n; V.rsum = V.rad + 2 * K * mp * n;
+    V.dk = V.rsum + 2 * K * n; V.ipk = V.dk + n;
+    V.gx = V.ipk + n; V.gy = V.gx + n; V.gz = V.gy + n;
+
+    double energy = 0.0;
+    mtpr_flat_site_prec_core<MtprPrecP32e>(P, V, (int)n, type_central[s],
                    vx + off, vy + off, vz + off, dists + off, ntype + off,
                    &energy,
                    out_derx + off, out_dery + off, out_derz + off);
@@ -966,7 +1010,7 @@ static bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, std::vector
     return true;
 }
 
-MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
+MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
 {
     std::unique_ptr<MtprCudaPot, void (*)(MtprCudaPot*)> owner(new MtprCudaPot(), mtpr_cuda_free);
     MtprCudaPot* P = owner.get();
@@ -1036,20 +1080,30 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     CUDA_CHECK(cudaGetDevice(&dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+    // The precision is the caller's (fp32); MLIP_GPU_VARIANT picks a variant of that precision. For
+    // tests, an FP32 variant named there (or autof) also switches an FP64 caller to FP32.
     const char* vv = std::getenv("MLIP_GPU_VARIANT");
-    const std::string want = vv ? vv : "auto";
+    std::string want = vv ? vv : "auto";
     for (const BkVariant& v : bk_variants)
-        if (want == v.name) P->bk.push_back(BkCand{&v});
+        if (want == v.name) {
+            if (fp32 && !v.f32) {
+                std::fprintf(stderr, "mtpr_cuda: MLIP_GPU_VARIANT=%s is an FP64 variant: ignored with "
+                             "precision=fp32, using auto\n", want.c_str());
+                want = "auto";
+            } else
+                P->bk.push_back(BkCand{&v});
+        }
     if (P->bk.empty()) {
-        const bool f32 = want == "autof";
-        if (want != "auto" && !f32)
+        P->f32 = fp32 || want == "autof";
+        if (want != "auto" && want != "autof")
             std::fprintf(stderr, "mtpr_cuda: unknown MLIP_GPU_VARIANT=%s (auto, shared, shared8, shared6, "
                          "global, global8, global6; FP32: autof, sharedf, shared{8,12,16}f, globalf, "
                          "global{8,12,16}f), using auto\n", want.c_str());
         P->bk_auto = true;
         for (const BkVariant& v : bk_variants)
-            if (v.f32 == f32) P->bk.push_back(BkCand{&v});
-    }
+            if (v.f32 == P->f32) P->bk.push_back(BkCand{&v});
+    } else
+        P->f32 = P->bk[0].v->f32;
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
@@ -1122,7 +1176,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph)
     if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
     std::fprintf(stderr, "mtpr_cuda: block kernel %s:%s; workspace %.0f MB%s%s\n",
-                 !P->bk_auto ? "forced" : P->bk[0].v->f32 ? "auto (FP32, experimental)" : "auto",
+                 !P->bk_auto ? "forced" : P->f32 ? "auto (FP32)" : "auto",
                  line.c_str(), P->gws.cap / 1048576.0, earlier ? "; chosen earlier in this process: " : "",
                  earlier ? earlier : "");
     return owner.release();
@@ -1393,9 +1447,10 @@ void mtpr_cuda_eval(MtprCudaPot* P,
         double* g_seders  = P->seders.get<double>(max_sites * amc);
         double* g_nbr     = P->nbr.get<double>((size_t)mtpr_flat_nbr_scratch(Ph) * max_nbrs);
         const int TPB = 128;
+        const auto site_kernel = P->f32 ? mtpr_site_kernel_f : mtpr_site_kernel;
         for (size_t c = 0; c + 1 < cut.size(); c++) {      // same stream: chunks reuse the scratch
             const int n = cut[c + 1] - cut[c];
-            mtpr_site_kernel<<<(n + TPB - 1) / TPB, TPB>>>(
+            site_kernel<<<(n + TPB - 1) / TPB, TPB>>>(
                 Ph, cut[c], n, d_count, d_tc, d_off, d_vx, d_vy, d_vz, d_dists, d_ntype,
                 d_e, d_dx, d_dy, d_dz,
                 g_rb_vals, g_rb_ders, g_mom, g_seders, g_nbr,

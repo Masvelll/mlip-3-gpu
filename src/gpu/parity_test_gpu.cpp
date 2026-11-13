@@ -11,7 +11,9 @@
  *   Energy, forces, stresses and site energies are compared. A non-finite value anywhere, an
  *   invalid tolerance or a dataset without atoms fails the test.
  *
- *   Usage:  parity_test_gpu <potential> <configs> [tol]
+ *   Usage:  parity_test_gpu <potential> <configs> [tol] [fp32|fp32cpu]
+ *   fp32: the GPU paths run with precision fp32 (still against the FP64 CPU loop: give a tolerance
+ *   for the FP32 errors). fp32cpu: the same against the CPU evaluator in the same precision.
  */
 #include "mtpr_flat.h"        // MLMTPR_flat -> flat_pot() tables + type mapping
 #include "mtpr_cuda.h"
@@ -130,7 +132,13 @@ struct LammpsList
 
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: %s <potential> <configs> [tol]\n", argv[0]); return 2; }
+    if (argc < 3) { std::printf("usage: %s <potential> <configs> [tol] [fp32|fp32cpu]\n", argv[0]); return 2; }
+    const std::string prec = argc > 4 ? argv[4] : "";
+    if (!prec.empty() && prec != "fp32" && prec != "fp32cpu") {
+        std::printf("unknown precision \"%s\": fp32 or fp32cpu\n", argv[4]);
+        return 2;
+    }
+    const bool fp32 = !prec.empty();
     const std::string pot_fnm = argv[1], cfg_fnm = argv[2];
     double tol = 1e-9;
     if (argc > 3) {
@@ -143,10 +151,11 @@ int main(int argc, char** argv)
     }
 
     MLMTPR      ref(pot_fnm);
-    ref.fast_site_energy = false;              // general CPU loop as the ground truth
+    if (prec == "fp32cpu") ref.SetInferencePrecision("p32e");   // the CPU evaluator in FP32
+    else ref.fast_site_energy = false;         // general CPU loop as the ground truth
     MLMTPR_flat flat(pot_fnm);                 // only for flat tables + type_from_atomic_number
-    MtprCudaPot* gpu = mtpr_cuda_upload(flat.flat_pot());
-    MLMTPR_cuda  prod(pot_fnm);
+    MtprCudaPot* gpu = mtpr_cuda_upload(flat.flat_pot(), fp32);
+    MLMTPR_cuda  prod(pot_fnm, fp32);
     const double cutoff = flat.CutOff(), skin = 1.0;
 
     std::vector<Configuration> cfgs = LoadCfgs(cfg_fnm);

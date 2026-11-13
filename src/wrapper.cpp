@@ -71,11 +71,17 @@ void Wrapper::SetUpMLIP(const Settings& settings)
         //cout << "mlip_fnm = " << mlip_fnm << endl;
         if (mlip_type == "MTP")
         {
+            // precision=fp32: tables, moments and derivatives of a site in FP32, sums over atoms in FP64
+            const bool fp32 = inference_precision == "fp32";
+            if (!fp32 && inference_precision != "fp64")
+                ERROR("precision must be fp64 or fp32, not \"" + inference_precision + "\"");
+            if (fp32 && (enable_learn || enable_lotf || enable_select || enable_sampling))
+                ERROR("precision=fp32 is for inference only: not with fitting, selection or extrapolation control");
 #ifdef MLIP_CUDA
             if (enable_gpu)
             {
                 Message("MLIP type is non-linear MTP (GPU/CUDA inference)");
-                p_mlip = p_mtpr = new MLMTPR_cuda(mlip_fnm);
+                p_mlip = p_mtpr = new MLMTPR_cuda(mlip_fnm, fp32);
             }
             else
 #else
@@ -85,7 +91,9 @@ void Wrapper::SetUpMLIP(const Settings& settings)
             {
                 Message("MLIP type is non-linear MTP");
                 p_mlip = p_mtpr = new MLMTPR(mlip_fnm);
+                if (fp32) p_mtpr->SetInferencePrecision("p32e");
             }
+            if (fp32) Message("MLIP inference precision: fp32 (FP32 within a site, FP64 sums over atoms)");
         }
         else
             ERROR("unrecognized MLIP type \""+mlip_type+"\" detected in \""+mlip_fnm+"\"");

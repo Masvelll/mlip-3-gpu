@@ -7,7 +7,9 @@
  *   with the value and accumulation types as template parameters, host code only. It performs the
  *   operations of mtpr_flat_site in the same order, with the times chain in loop form; with every
  *   type double it gives the production result up to the last bits. The FP64 production header stays
- *   untouched. Stage 3 also uses this core for opt-in CPU inference in MLMTPR.
+ *   untouched. Stage 3 also uses this core for opt-in CPU inference in MLMTPR, and the CUDA code for
+ *   the FP32 thread-per-site kernel: mtpr_flat_site_prec_core works on raw pointers (MtprPrecView)
+ *   and compiles as a device routine; mtpr_flat_site_prec is its host wrapper with resizable scratch.
  */
 #ifndef MLIP_MTPR_FLAT_CORE_PREC_H
 #define MLIP_MTPR_FLAT_CORE_PREC_H
@@ -62,8 +64,29 @@ struct MtprPrecScratch
     std::vector<typename PR::AccDer> gx, gy, gz;
 };
 
+//! Work arrays of mtpr_flat_site_prec_core for a neighborhood of n neighbors, zeroed by the core where
+//! needed. Per site: rb_vals, rb_ders [R]; mom, sed, acc [alpha_moments_count]. Per neighbor: vx, vy,
+//! vz, d, dk, ipk, gx, gy, gz [n]; cpow [3 * max_aib_pow * n]; rad [2 * K * max_aib_pow * n]; rsum [2 * K * n].
+template <class PR>
+struct MtprPrecView
+{
+    typename PR::Tab *rb_vals, *rb_ders, *vx, *vy, *vz, *d, *cpow, *rad, *rsum, *dk, *ipk;
+    typename PR::Mom *mom, *sed;
+    typename PR::AccChain *acc;
+    typename PR::AccDer *gx, *gy, *gz;
+};
+
+//! Number of per-neighbor values of MtprPrecView (if all its per-neighbor types have one size).
+MLIP_HD inline int mtpr_prec_nbr_scratch(const MtprFlatPot& P)
+{
+    return 9 + 3 * P.max_aib_pow + 2 * P.K * P.max_aib_pow + 2 * P.K;
+}
+
+MLIP_HD inline double mtpr_prec_exp(double x) { return exp(x); }
+MLIP_HD inline float  mtpr_prec_exp(float x)  { return expf(x); }
+
 template <class T>
-inline void mtpr_prec_radial(const MtprFlatPot& P, T d, T* vals, T* ders)
+MLIP_HD inline void mtpr_prec_radial(const MtprFlatPot& P, T d, T* vals, T* ders)
 {
     const bool frozen = P.repuls && d <= (T)P.rb_min;
     if (frozen) d = (T)P.rb_min;
@@ -92,7 +115,7 @@ inline void mtpr_prec_radial(const MtprFlatPot& P, T d, T* vals, T* ders)
 //! sums over the sites (S7); the neighbor vectors and distances are rounded to PR::Tab on entry.
 //! diag (optional) receives the per-site diagnostics, computed in PR's types.
 template <class PR>
-void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count, int type_central,
+MLIP_HD inline void mtpr_flat_site_prec_core(const MtprFlatPot& P, const MtprPrecView<PR>& S, int count, int type_central,
                          const double* vx_in, const double* vy_in, const double* vz_in, const double* dists_in,
                          const int* nbr_type, double* out_energy,
                          double* out_derx, double* out_dery, double* out_derz, MtprPrecDiag* diag = nullptr)
@@ -106,21 +129,16 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
 
     const int C = P.C, K = P.K, R = P.R;
     const int max_pow = P.max_aib_pow;
-    const size_t n = count > 0 ? count : 1;
+    const size_t n = count;
 
-    S.rb_vals.resize(R); S.rb_ders.resize(R);
-    S.vx.resize(n); S.vy.resize(n); S.vz.resize(n); S.d.resize(n);
-    S.cpow.resize(3 * max_pow * n); S.rad.resize(2 * K * max_pow * n); S.rsum.resize(2 * K * n);
-    S.dk.resize(n); S.ipk.resize(n);
-    S.mom.assign(P.alpha_moments_count, (Mom)0); S.sed.assign(P.alpha_moments_count, (Mom)0);
-    S.acc.assign(P.alpha_moments_count, (AccChain)0);
-    S.gx.assign(n, (AccDer)0); S.gy.assign(n, (AccDer)0); S.gz.assign(n, (AccDer)0);
+    for (int m = 0; m < P.alpha_moments_count; m++) { S.mom[m] = (Mom)0; S.sed[m] = (Mom)0; S.acc[m] = (AccChain)0; }
+    for (int j = 0; j < count; j++) { S.gx[j] = (AccDer)0; S.gy[j] = (AccDer)0; S.gz[j] = (AccDer)0; }
 
-    Tab* const vx = S.vx.data(); Tab* const vy = S.vy.data(); Tab* const vz = S.vz.data();
-    Tab* const dists = S.d.data();
-    Tab* const cpow = S.cpow.data();
-    Tab* const rad = S.rad.data();
-    Tab* const rsum = S.rsum.data();
+    Tab* const vx = S.vx; Tab* const vy = S.vy; Tab* const vz = S.vz;
+    Tab* const dists = S.d;
+    Tab* const cpow = S.cpow;
+    Tab* const rad = S.rad;
+    Tab* const rsum = S.rsum;
     for (int j = 0; j < count; j++) {
         vx[j] = (Tab)vx_in[j]; vy[j] = (Tab)vy_in[j]; vz[j] = (Tab)vz_in[j]; dists[j] = (Tab)dists_in[j];
     }
@@ -132,7 +150,7 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
         const Tab d = dists[j];
         const Tab v0 = vx[j], v1 = vy[j], v2 = vz[j];
 
-        mtpr_prec_radial<Tab>(P, d, S.rb_vals.data(), S.rb_ders.data());
+        mtpr_prec_radial<Tab>(P, d, S.rb_vals, S.rb_ders);
         for (int xi = 0; xi < R; xi++) { S.rb_vals[xi] *= (Tab)P.scaling; S.rb_ders[xi] *= (Tab)P.scaling; }
 
         Tab c0 = 1, c1 = 1, c2 = 1;
@@ -159,15 +177,15 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
 
         if (P.repuls && d < (Tab)P.rb_min) {
             const Tab m = 10000;
-            site_energy += (AccE)(m * (std::exp((Tab)-10 * (d - 1)) - std::exp((Tab)-10 * ((Tab)P.rb_min - 1))));
-            const Tab f = (Tab)-10 * m * (std::exp((Tab)-10 * (d - 1)) / d);
+            site_energy += (AccE)(m * (mtpr_prec_exp((Tab)-10 * (d - 1)) - mtpr_prec_exp((Tab)-10 * ((Tab)P.rb_min - 1))));
+            const Tab f = (Tab)-10 * m * (mtpr_prec_exp((Tab)-10 * (d - 1)) / d);
             S.gx[j] += (AccDer)(f * v0); S.gy[j] += (AccDer)(f * v1); S.gz[j] += (AccDer)(f * v2);
         }
     }
 
     {
-        Tab* const dk = S.dk.data();
-        Tab* const ipk = S.ipk.data();
+        Tab* const dk = S.dk;
+        Tab* const ipk = S.ipk;
         for (int j = 0; j < count; j++) dk[j] = 1;
         for (int k = 0; k < max_pow; k++) {
             if (k > 0) for (int j = 0; j < count; j++) dk[j] *= dists[j];
@@ -219,7 +237,7 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
     for (int i = 0; i < P.alpha_scalar_moments; i++) {
         const Mom t = (Mom)P.coeffs[lin + C + i] * S.mom[P.amm[i]];
         site_energy += (AccE)t;
-        abs_terms += std::fabs((double)t);
+        abs_terms += (double)t < 0.0 ? -(double)t : (double)t;
     }
     *out_energy = (double)site_energy;
 
@@ -244,8 +262,10 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
         diag->abs_terms = abs_terms;
         diag->max_mom = diag->max_sed = 0.0;
         for (int m = 0; m < P.alpha_moments_count; m++) {
-            diag->max_mom = std::fmax(diag->max_mom, std::fabs((double)S.mom[m]));
-            diag->max_sed = std::fmax(diag->max_sed, std::fabs((double)S.sed[m]));
+            const double am = (double)S.mom[m] < 0.0 ? -(double)S.mom[m] : (double)S.mom[m];
+            const double as = (double)S.sed[m] < 0.0 ? -(double)S.sed[m] : (double)S.sed[m];
+            if (am > diag->max_mom) diag->max_mom = am;
+            if (as > diag->max_sed) diag->max_sed = as;
         }
     }
 
@@ -277,6 +297,28 @@ void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count
         out_dery[j] = (double)S.gy[j];
         out_derz[j] = (double)S.gz[j];
     }
+}
+
+//! Host form of mtpr_flat_site_prec_core: sizes the scratch for the neighborhood and runs the core.
+template <class PR>
+void mtpr_flat_site_prec(const MtprFlatPot& P, MtprPrecScratch<PR>& S, int count, int type_central,
+                         const double* vx_in, const double* vy_in, const double* vz_in, const double* dists_in,
+                         const int* nbr_type, double* out_energy,
+                         double* out_derx, double* out_dery, double* out_derz, MtprPrecDiag* diag = nullptr)
+{
+    const size_t n = count > 0 ? count : 1;
+    const size_t mp = P.max_aib_pow, K = P.K, amc = P.alpha_moments_count;
+    S.rb_vals.resize(P.R); S.rb_ders.resize(P.R);
+    S.vx.resize(n); S.vy.resize(n); S.vz.resize(n); S.d.resize(n);
+    S.cpow.resize(3 * mp * n); S.rad.resize(2 * K * mp * n); S.rsum.resize(2 * K * n);
+    S.dk.resize(n); S.ipk.resize(n);
+    S.mom.resize(amc); S.sed.resize(amc); S.acc.resize(amc);
+    S.gx.resize(n); S.gy.resize(n); S.gz.resize(n);
+    const MtprPrecView<PR> V = { S.rb_vals.data(), S.rb_ders.data(), S.vx.data(), S.vy.data(), S.vz.data(), S.d.data(),
+                                 S.cpow.data(), S.rad.data(), S.rsum.data(), S.dk.data(), S.ipk.data(),
+                                 S.mom.data(), S.sed.data(), S.acc.data(), S.gx.data(), S.gy.data(), S.gz.data() };
+    mtpr_flat_site_prec_core<PR>(P, V, count, type_central, vx_in, vy_in, vz_in, dists_in, nbr_type,
+                                 out_energy, out_derx, out_dery, out_derz, diag);
 }
 
 #endif // MLIP_MTPR_FLAT_CORE_PREC_H

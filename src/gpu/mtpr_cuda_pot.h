@@ -21,7 +21,9 @@
 class MLMTPR_cuda : public MLMTPR
 {
 public:
-    explicit MLMTPR_cuda(const std::string& fnm);
+    //! fp32: FP32 within the site on the device (mtpr_cuda_upload) and in the CPU evaluator that
+    //! takes over after a device failure (MLMTPR::SetInferencePrecision); inference only.
+    explicit MLMTPR_cuda(const std::string& fnm, bool fp32 = false);
     ~MLMTPR_cuda() override;
 
     void CalcEFS(Configuration& cfg) override;
