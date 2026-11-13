@@ -14,6 +14,8 @@
 > library, adds the CUDA runtime link flags from MLIP's `make/config.mk` (override with
 > `MLIP_CUDA_LIBDIR`). Extra LAMMPS packages: `LAMMPS_EXTRA_PACKAGES="REPLICA PHONON" ./install.sh ...`.
 > GPU inference is selected in the input with `pair_style mlip load_from=pot.mtp gpu=true`.
+> `precision=fp32` (default `fp64`) evaluates the atoms in single precision: faster on GPUs, for MD and
+> for relaxation with `min_style fire` only, not with `min_style cg` (see INSTALL.md of MLIP).
 > Upstream of this directory: https://gitlab.com/ivannovikov/interface-lammps-mlip-3 (GPL v2+).
 
 An interface between LAMMPS and MLIP (version 3).

@@ -88,6 +88,7 @@ remeasured against the current CPU code.
   `Wrapper::Process()` instead of the direct path; `./configure --avx` and `--gpu=sm_XX`
   select the builds; `pair_style mlip ... gpu=true` selects the GPU at run time, and the
   `MLIP_GPU_*` variables tune it (§10; `MLIP_GPU_VARIANT` forces a block-kernel variant, §33).
+  `pair_style mlip ... precision=fp32` evaluates the sites in FP32 (§39).
   `MLIP_FLAT_CHAIN=0` keeps the CPU moment chain as loops, `=5` stores its terms in 5 bytes (§37).
 - `src/tools/parity_test.cpp`: CPU inference vs the general loop (expect 0.0).
   `src/tools/grad_parity_test.cpp`: training gradient vs the general loop (~1e-14).
@@ -1771,3 +1772,39 @@ Printed losses are equal between the variants; the fitted files differ in the la
 count, so another order of the per-block gradient sums) and are identical between repeats of a variant.
 The full level-24 fit with no `MLIP_GPU_TRAIN_*` setting took 263.3 s and is byte-identical to the
 fit of §36 (job 4507401, run with the two variables). Other devices take the unchanged code path.
+
+## 39. Single precision inference: `precision=fp32` (2026-11-13)
+
+Opt-in; FP64 stays the default and is unchanged (same results and timings). The study, with all
+measurements and scripts, is `fp32_inference_plan.md`; this is the summary.
+
+**What is FP32.** The values and the arithmetic within a site: radial tables, moments, the times chain
+and its backward pass, the per-neighbor derivatives. FP64 stay the differences of the positions, the
+site energy sum (it starts from the species constant, hundreds of eV for some potentials), the scatter
+of the forces and every sum over sites. On the GPU the block kernel is `mtpr_block_site<WSG, T>` with
+T = float (variants `sharedf`, `shared{8,12,16}f`, `globalf`, `global{8,12,16}f`, timed in auto mode
+like the FP64 ones; the number is the `__launch_bounds__` block target), and the fallback is the FP32
+thread-per-site kernel `mtpr_site_kernel_f`. On the CPU (also after a device failure) the evaluator is
+`mtpr_flat_site_prec` with the same types (`MLMTPR::SetInferencePrecision`), a reference, not a faster
+path.
+
+**Speed** (LAMMPS step, FP32 over FP64 of the same binary): RTX 4500 Ada 5.4-8.3x at levels 16-24, 4.0x
+at level 26, 2.6x at level 28; A100 1.27-1.60x; H200 1.25-1.55x; K40 1.3-1.6x (kernel). The FP32 kernel
+needs 32-64 registers per thread instead of 64-102, so up to 16 blocks of 128 threads stay resident on
+an SM of an A100 or H200 (12 on the RTX 4500, its thread limit), and the moments take half the memory.
+
+**Accuracy.** Against FP64: energy <= 0.01 meV/atom, forces ~1e-5 eV/Å RMS (<= 1.2e-4 eV/Å worst
+component), pressure < 1 bar, on C/N (levels 16, 24), Ta-V-Cr-W (4-28), Si-O (18-26), Al. 50 ps NVE runs
+of Al, c-Si, Ta-V-Cr-W and diamond with an N interstitial show no drift beyond that of FP64, on the CPU
+and on the GPU.
+
+**Restriction.** The FP32 energy is rough at small displacements (1e-6 - 1e-5 eV per site, growing as
+the square root of the number of atoms) while the forces stay accurate, so finite differences of the
+energy disagree with the forces below steps of ~1e-2 Å. Minimizers with an energy line search (`min_style
+cg` with either line search) stall, for the N interstitial in diamond 6.2 eV above the minimum; FIRE
+converges like FP64 down to 1e-3 eV/Å, and ~1e-4 eV/Å is the force noise floor. This is stated in
+INSTALL.md; the code prints no warning.
+
+Tests: `parity_test_gpu <potential> <configs> <tol> fp32` (GPU FP32 against the FP64 CPU loop) and
+`... fp32cpu` (against the CPU in FP32); `src/tools/precision_test.cpp`, `smoothness_test.cpp`,
+`precision_integration_test.cpp`; scripts under `bench/precision/`.
