@@ -20,6 +20,7 @@
 #endif
 
 #include <cmath>
+#include <stdint.h>
 
 //! Read-only, per-potential flat data. All pointers reference contiguous host or
 //! device memory. Nothing here changes between compute() calls.
@@ -49,7 +50,7 @@ struct MtprFlatPot
 
 //! Per-neighborhood scratch (no allocation in the hot path).
 //! Sizes: rb_vals/rb_ders [R]; moment_vals/se_ders [alpha_moments_count];
-//! nbr [mtpr_flat_nbr_scratch(P) * count].
+//! nbr [mtpr_flat_nbr_scratch(P) * mtpr_flat_stride(count)].
 struct MtprFlatScratch
 {
     double* rb_vals;
@@ -58,6 +59,51 @@ struct MtprFlatScratch
     double* se_ders;    // site_energy_ders_wrt_moments
     double* nbr;        // tables stored as columns over the neighbors, see mtpr_flat_site
 };
+
+//! One term of a times chain in gather form: indices p | q << 16 and the multiplicity c (an
+//! integer, exact in a float).
+struct MtprChainTerm
+{
+    uint32_t pq;
+    float c;
+};
+
+//! One direction of the times chain in gather form (MLMTPR::BuildFlatChain, mtpr_flat_gather):
+//! each destination x sums its terms in the order of the loops over alpha_index_times,
+//! D[x] = (((D[x] + t1) + t2) + ...) with t = (A[p] * c) * B[q]. The destinations are arranged by
+//! dependency level, and within a level in groups of up to 4 that are summed in lockstep.
+//! The terms are stored either as MtprChainTerm (8 bytes) or, more compactly (5 bytes, less cache
+//! when many processes share it), as indices pq plus the multiplicity as an index into ctab.
+struct MtprFlatGather
+{
+    const int* grp;               //!< per group: lanes (1..4) | steps << 3
+    const int* dst;               //!< per group: the destination of each lane
+    const MtprChainTerm* term;    //!< per group: steps x lanes terms, lane index fastest; null: compact form
+    const uint32_t* pq;           //!< compact form: the terms' p | q << 16, same order
+    const uint8_t* ci;            //!< compact form: the terms' multiplicities, as indices into ctab
+    const double* ctab;
+    int ngrp;
+};
+
+//! The times chain of mtpr_flat_site in gather form: forward D = A = B = moment_vals, (p, q) = (i0, i1)
+//! of the entries of x = i3 ((c*a0)*a1 = (a0*c)*a1); backward D = A = se_ders, B = moment_vals, terms
+//! of x = i1 (p = i3, q = i0) and x = i0 (p = i3, q = i1) in the backward order, the i1 term first.
+struct MtprFlatChain
+{
+    MtprFlatGather fw, bw;
+};
+
+//! Column stride of the per-neighbor tables of mtpr_flat_site (MtprFlatScratch::nbr). In host code the neighbor count
+//! rounded up to a multiple of 4, so that with a 32-byte aligned nbr every column is aligned for AVX whatever the heap
+//! placement of the buffer; in device code the count (the GPU scratch is sized by it).
+MLIP_HD inline size_t mtpr_flat_stride(int count)
+{
+#ifdef __CUDA_ARCH__
+    return (size_t)count;
+#else
+    return ((size_t)count + 3) & ~(size_t)3;
+#endif
+}
 
 //! Number of doubles of MtprFlatScratch::nbr needed per neighbor.
 MLIP_HD inline int mtpr_flat_nbr_scratch(const MtprFlatPot& P)
@@ -106,6 +152,70 @@ MLIP_HD inline void mtpr_flat_pass2_loop(int count, double sd, int ax, int ay, i
     }
 }
 
+//! L destinations of one group of mtpr_flat_gather, n terms each: the L sums are independent, so
+//! they overlap instead of waiting on each other's additions.
+template <int L>
+MLIP_HD inline const MtprChainTerm* mtpr_flat_gather_lanes(double* D, const double* A, const double* B,
+                                                           const int* x, const MtprChainTerm* t, int n)
+{
+    double acc[L];
+    for (int l = 0; l < L; l++) acc[l] = D[x[l]];
+    for (int k = 0; k < n; k++, t += L)
+        for (int l = 0; l < L; l++)
+            acc[l] += (A[t[l].pq & 0xffff] * (double)t[l].c) * B[t[l].pq >> 16];
+    for (int l = 0; l < L; l++) D[x[l]] = acc[l];
+    return t;
+}
+
+//! mtpr_flat_gather_lanes for the compact form of the terms.
+template <int L>
+MLIP_HD inline void mtpr_flat_gather_lanes_compact(double* D, const double* A, const double* B, const int* x,
+                                                   const uint32_t*& pq, const uint8_t*& ci, const double* ctab, int n)
+{
+    double acc[L];
+    for (int l = 0; l < L; l++) acc[l] = D[x[l]];
+    for (int k = 0; k < n; k++, pq += L, ci += L)
+        for (int l = 0; l < L; l++)
+            acc[l] += (A[pq[l] & 0xffff] * ctab[ci[l]]) * B[pq[l] >> 16];
+    for (int l = 0; l < L; l++) D[x[l]] = acc[l];
+}
+
+//! One direction of the times chain in gather form (MtprFlatGather). Each sum is kept in a register
+//! and stored once, whereas the loops over alpha_index_times wait for every addition to go through
+//! memory; the sums and their order are the same. (A build with FMA, e.g. -march=znver4, may fuse
+//! the loops' additions but not these: last-bit differences there; configure's builds have no FMA.)
+MLIP_HD inline void mtpr_flat_gather(const MtprFlatGather& G, double* D, const double* A, const double* B)
+{
+    const int* x = G.dst;
+    if (G.term != nullptr) {
+        const MtprChainTerm* t = G.term;
+        for (int g = 0; g < G.ngrp; g++) {
+            const int L = G.grp[g] & 7, n = G.grp[g] >> 3;
+            switch (L) {
+                case 4:  t = mtpr_flat_gather_lanes<4>(D, A, B, x, t, n); break;
+                case 3:  t = mtpr_flat_gather_lanes<3>(D, A, B, x, t, n); break;
+                case 2:  t = mtpr_flat_gather_lanes<2>(D, A, B, x, t, n); break;
+                default: t = mtpr_flat_gather_lanes<1>(D, A, B, x, t, n); break;
+            }
+            x += L;
+        }
+    }
+    else {
+        const uint32_t* pq = G.pq;
+        const uint8_t* ci = G.ci;
+        for (int g = 0; g < G.ngrp; g++) {
+            const int L = G.grp[g] & 7, n = G.grp[g] >> 3;
+            switch (L) {
+                case 4:  mtpr_flat_gather_lanes_compact<4>(D, A, B, x, pq, ci, G.ctab, n); break;
+                case 3:  mtpr_flat_gather_lanes_compact<3>(D, A, B, x, pq, ci, G.ctab, n); break;
+                case 2:  mtpr_flat_gather_lanes_compact<2>(D, A, B, x, pq, ci, G.ctab, n); break;
+                default: mtpr_flat_gather_lanes_compact<1>(D, A, B, x, pq, ci, G.ctab, n); break;
+            }
+            x += L;
+        }
+    }
+}
+
 //! Reproduces RB_Chebyshev::CalcDers / RB_Chebyshev_repuls::CalcDers exactly
 //! (src/basis.cpp), writing R values.
 MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
@@ -144,6 +254,8 @@ MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
 //! the chain, so the moment Jacobian is never stored.
 //! Inputs are SoA arrays for the `count` neighbors.  Outputs: *out_energy (scalar) and
 //! out_der{x,y,z}[j] (derivative of the site energy w.r.t. neighbor j's position vec).
+//! With CH, the times chain runs in gather form (mtpr_flat_gather), otherwise as loops over
+//! alpha_index_times. Host code only: the device code keeps the loops and ignores CH.
 MLIP_HD inline void mtpr_flat_site(
     const MtprFlatPot& P,
     const MtprFlatScratch& S,
@@ -153,7 +265,8 @@ MLIP_HD inline void mtpr_flat_site(
     const double* dists,
     const int* nbr_type,       // relative types of neighbors
     double* out_energy,
-    double* out_derx, double* out_dery, double* out_derz)
+    double* out_derx, double* out_dery, double* out_derz,
+    const MtprFlatChain* CH = nullptr)
 {
     const int C = P.C, K = P.K, R = P.R;
     const int aib_count = P.aib_count;
@@ -166,7 +279,7 @@ MLIP_HD inline void mtpr_flat_site(
     for (int m = 0; m < P.alpha_moments_count; m++) S.moment_vals[m] = 0.0;
 
     // ---- Pass 1: tables stored as columns over the neighbors, then moments ----
-    const size_t n = (size_t)count;
+    const size_t n = mtpr_flat_stride(count);
     double* const cpow = S.nbr;                       // [(a*max_pow + k)*n + j] = v_a^k of neighbor j
     double* const rad  = cpow + 3 * max_pow * n;      // [((mu*max_pow + k)*2 + {0: val, 1: der/d})*n + j]
     double* const rsum = rad + 2 * K * max_pow * n;   // [(mu*2 + {0: val, 1: der})*n + j] radial functions
@@ -261,6 +374,10 @@ MLIP_HD inline void mtpr_flat_site(
     }
 
     // ---- Non-elementary moments (times chain forward, mtpr.cpp:987-992) ----
+#ifndef __CUDA_ARCH__
+    if (CH) mtpr_flat_gather(CH->fw, S.moment_vals, S.moment_vals, S.moment_vals);
+    else
+#endif
     for (int i = 0; i < P.ait_count; i++) {
         const double a0 = S.moment_vals[P.ait[i*4 + 0]];
         const double a1 = S.moment_vals[P.ait[i*4 + 1]];
@@ -280,6 +397,10 @@ MLIP_HD inline void mtpr_flat_site(
     for (int i = 0; i < P.alpha_scalar_moments; i++)
         S.se_ders[P.amm[i]] = P.coeffs[lin + C + i];
 
+#ifndef __CUDA_ARCH__
+    if (CH) mtpr_flat_gather(CH->bw, S.se_ders, S.se_ders, S.moment_vals);
+    else
+#endif
     for (int i = P.ait_count - 1; i >= 0; i--) {
         const int i0 = P.ait[i*4 + 0], i1 = P.ait[i*4 + 1];
         const int c2 = P.ait[i*4 + 2],  i3 = P.ait[i*4 + 3];
