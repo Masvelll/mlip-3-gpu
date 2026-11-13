@@ -1342,6 +1342,8 @@ convergence. Both runs pad the set to 480 configurations (§30), so they minimiz
 (`MLIP_GPU_TRAIN_MS=0 MLIP_GPU_TRAIN_BPS=2,2`; on the A100 this variant was slower, §29), 2.73 with
 1024 threads; full set 3.09 (0.32 s per evaluation); level 16 0.61. One H200 is ~190× a core of
 its node (576 µs/atom) and ~410× an E5 core (1270). The M3 run used the 2-blocks variant.
+Since a1eacde the 2-blocks variant is the default on sm_9x (§38); every H200 fit before that set it by
+environment variables.
 
 | full fit | CPU, 96 E5 cores | 1 H200 + 48 EPYC cores |
 |---|---:|---:|
@@ -1747,3 +1749,25 @@ Against MLIP-2 on the EPYC (campaign numbers): level 26 at 1 core 1.87× → 3.7
 Zen 4 unless the tables outgrow the L3 share of a fully loaded node (level 28); on the Xeon the 5-byte
 terms win everywhere. The default is 8 bytes; choosing by table size (5 bytes above ~3 MB per rank) is
 open.
+
+## 38. GPU training: 2 blocks per SM by default on sm_9x (2026-11-13)
+
+The H200 runs of §31–§36 all set `MLIP_GPU_TRAIN_MS=0 MLIP_GPU_TRAIN_BPS=2,2` (moments read from the
+per-site cache in global memory, gradient kernel compiled for and launched with 2 blocks per SM); the
+default copied the moments into shared memory with 1 block per SM, which is faster on the A100 (§29).
+Now the default depends on the device: no moments in shared memory on compute capability 9.x, unchanged
+elsewhere. `MLIP_GPU_TRAIN_MS=1` asks for the old variant (when it fits).
+
+Check on 1 H200 NVL (HSE, job 4511385, OpenMPI build of a1eacde, 8 ranks, 30 BFGS iterations, runs in the
+order new/old/old/new; scripts and log `bench/merge_kopt/hse/`), loss and gradient per evaluation:
+
+| case | new default | old default (`MLIP_GPU_TRAIN_MS=1`) | speedup |
+|---|---:|---:|---:|
+| level-24 C/N, `train_short.cfg` (476 cfgs) | 286.0 / 286.2 ms | 330.8 / 330.5 ms | 1.16× |
+| level-16 C/N, same set | 65.5 / 65.2 ms | 74.6 / 74.3 ms | 1.14× |
+| Pd, `train150.cfg` | 19.3 / 18.7 ms | 21.0 / 24.4 ms | 1.1–1.3× |
+
+Printed losses are equal between the variants; the fitted files differ in the last digits (another block
+count, so another order of the per-block gradient sums) and are identical between repeats of a variant.
+The full level-24 fit with no `MLIP_GPU_TRAIN_*` setting took 263.3 s and is byte-identical to the
+fit of §36 (job 4507401, run with the two variables). Other devices take the unchanged code path.
