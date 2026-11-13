@@ -205,3 +205,51 @@ Findings:
   finite differences) and 3 (NVE drift, relaxations to 1e-3 eV/Å) are still the deciding tests: the
   per-atom energy noise ~1e-3 meV/atom RMS means ~1e-3 eV of total-energy noise in a 1000-atom cell,
   which is the scale at which an energy-based line search could stall.
+
+## 12. Stage 2 results (2026-11-13)
+
+Code: `src/tools/smoothness_test.cpp` (the test potential class moved to `src/tools/precision_mtpr.h`, which
+also adds the variant **P32e** = P32 with the site energy sum S4 in FP64, the fix of §11). Sweep:
+`bench/precision/run_stage2.sh` (job 29326916), raw output in `bench/precision/results2/`. Scans of 101
+points, s = −5e-3 .. 5e-3 Å, step 1e-4 Å, along D: **all** = every atom along F/|F| (the first direction of a
+line search), **atom** = the atom with the largest |F| along its force. Energy noise = RMS of
+E_v(s) − E_P64(s) after removing a degree-4 fit (total energy, eV); s_min = 10 × noise / |dE/ds| = the
+smallest step whose energy change stands out of the noise.
+
+P32e in stage 1 (rerun of the worst sets): energy max 0.0093 meV/atom (C/N L24), 0.0051 (Si-O L24),
+0.0053 (Ta-V-Cr-W L28); forces identical to P32. So the Si-O energy problem of P32 is fully fixed by S4 in FP64.
+
+Energy noise along a line, all atoms moving (eV; FP64 for comparison):
+
+| case | N | dE/ds eV/Å | P64 | P32 | P32e | M1 | M2 | s_min (M2) Å |
+|---|---|---|---|---|---|---|---|---|
+| Ta-V-Cr-W L16, 2000 K | 54 | −19.8 | 1e-13 | 1.8e-5 | 5.5e-6 | 3.8e-6 | 3.4e-6 | 1.7e-6 |
+| Ta-V-Cr-W L24, 2000 K | 54 | −19.6 | 2e-13 | 5.6e-5 | 9.4e-6 | 6.5e-6 | 5.3e-6 | 2.7e-6 |
+| Ta-V-Cr-W L28, 2000 K | 54 | −19.6 | 2e-13 | 1.0e-4 | 2.6e-5 | 2.7e-5 | 1.7e-5 | 8.5e-6 |
+| Ta-V-Cr-W L28, test_in #807 | 128 | −26.5 | 5e-13 | 1.5e-4 | 4.0e-5 | 3.5e-5 | 2.1e-5 | 8.1e-6 |
+| C/N L16, #405 | 215 | −43.7 | 9e-11 | 1.1e-4 | 9.1e-5 | 6.7e-5 | 6.9e-5 | 1.6e-5 |
+| C/N L24, #405 | 215 | −57.8 | 6e-11 | 2.7e-4 | 1.7e-4 | 1.5e-4 | 9.8e-5 | 1.7e-5 |
+| Si-O L24, near-relaxed | 4096 | −5.2 | 5e-9 | 1.7e-2 | 8.2e-4 | 5.4e-4 | 5.1e-4 | 9.7e-4 |
+| Si-O L26, near-relaxed | 4096 | −0.052 | 4e-9 | 1.7e-2 | 1.7e-4 | 1.4e-4 | 1.1e-4 | 2.2e-2 |
+
+Findings:
+
+- **The energy is rough in every FP32 variant.** The noise is 5–7 orders of magnitude above FP64 and
+  grows like σ_site √N with σ_site ≈ 1–2 µeV (Ta-V-Cr-W) to ~7 µeV (C/N L24, Si-O): the per-site FP32
+  arithmetic (tables and chain), not the summation. M1 and M2 cut it by only 20–40 % vs P32e; P32's
+  extra noise on Si-O is again the FP32 S4 sum.
+- **The forces stay accurate and nearly smooth**: the error of dE/ds = −F·D is 1e-6 – 7e-5 eV/Å, its
+  rough part a bit smaller; M2 halves it at L24–28. A force-only method (MD integration, FIRE) sees forces
+  ~100× below a 1e-3 eV/Å convergence threshold.
+- **But forces and energy are no longer consistent at small scales.** Central differences of the FP32
+  energy match the forces only down to h ≈ 1e-2 Å (best agreement ~1e-3 – 5e-3 eV/Å, truncation-limited
+  above); below that the difference is noise, ~1 eV/Å at h = 1e-4 Å and tens of eV/Å at 1e-6 Å. FP64
+  agrees to ~1e-8 eV/Å at h ≈ 1e-5 Å.
+- **Consequence for relaxations:** an energy-based line search cannot resolve steps below s_min. For
+  the near-relaxed 4096-atom Si-O L26 cell (max |F| 0.018 eV/Å) s_min is already ~0.02 Å for the best
+  variant, and it grows as 1/|F| on the way to fmax 1e-3 eV/Å — the TF32 failure mode of the NVIDIA post.
+  Line searches that rely on forces (LAMMPS `min_modify line quadratic`, FIRE) should be unaffected;
+  `backtrack` (energy-only acceptance) is expected to stall. Stage 3 tests this directly.
+- **Candidates for stage 3:** P32e (pure FP32 + FP64 site energy sum; cheapest on the GPU) and M2
+  (FP64 sums everywhere; lowest force and energy noise, but FP64 adds in the chain, which costs on the
+  RTX 4500). M1 is dropped: it adds FP64 work for little gain over P32e. P32 is dropped (§11).

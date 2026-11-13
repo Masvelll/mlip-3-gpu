@@ -40,6 +40,7 @@ typedef MtprPrec<float,  float,  double, float,  double, double> MtprPrecM1;   /
 typedef MtprPrec<float,  float,  double, double, double, double> MtprPrecM2;   //!< M1 plus FP64 chain sums
 typedef MtprPrec<float,  double, double, double, double, double> MtprPrecTab32;   //!< only the per-neighbor part in FP32
 typedef MtprPrec<double, float,  double, float,  double, double> MtprPrecChain32; //!< only the moments and chain in FP32
+typedef MtprPrec<float,  float,  float,  float,  double, float>  MtprPrecP32e;    //!< P32 with the site energy sum in FP64
 
 //! Per-site diagnostics of the reference evaluation.
 struct MtprPrecDiag
