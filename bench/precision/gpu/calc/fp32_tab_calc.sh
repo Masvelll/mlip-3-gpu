@@ -7,7 +7,8 @@
 # Stage-1 power tables of the FP32 block kernel (variants shared{,8,12,16}tf): parity, the carbon L12
 # small-cell case (static check, stage profile, MD timing against the previous binary), and the LAMMPS
 # cases of the FP32 study with precision fp32 in auto mode, new binary against the previous one.
-# Usage: sbatch -p <partition> -J mtpion-fp32-tab-<gpu> --export=ALL,GPU=<tag>,REV=<new>,OLD=<previous>[,PARTS="1 2 3"] fp32_tab_calc.sh
+# Usage: sbatch -p <partition> -J mtpion-fp32-tab-<gpu> --export=ALL,GPU=<tag>,REV=<new>,OLD=<previous>[,PARTS="1 2 3"][,L12PARTS=check,tab][,CASES="..."] fp32_tab_calc.sh
+#        (the L12 profile needs bin/lmp_serial_gpu_<REV>stop, a build with prof/make_stop_cu.py)
 W=~/_Maslov/mlip2paper_bench; source ~/_Maslov/mlip3_gpu/env.sh; T=$W/tavcrw
 tag=${GPU:?}; REV=${REV:?}; OLD=${OLD:?}; D=$W/logs_fp32/tab_${tag}_$REV; mkdir -p $D
 EXE=$W/bin/lmp_serial_gpu_$REV; PAR=$W/bin/parity_$REV; OLDEXE=$W/bin/lmp_serial_gpu_$OLD; K="timeout -s KILL"
@@ -31,7 +32,7 @@ done; fi
 
 if has 2; then echo "##### 2. carbon L12, 999 / 990 atoms"
 python3 $W/fp32_l12/l12_latency.py --base $W/diamond_l12_rtx_20261113 --snap $W/fp32_l12 --stopexe $W/bin/lmp_serial_gpu_${REV}stop \
-    --exe $EXE --oldexe $OLDEXE --out $W/fp32_l12/tab-$tag-$SLURM_JOB_ID --part check,profile,tab --variants shared8f,shared8tf,sharedtf
+    --exe $EXE --oldexe $OLDEXE --out $W/fp32_l12/tab-$tag-$SLURM_JOB_ID --part ${L12PARTS:-check,profile,tab} --variants shared8f,shared8tf,sharedtf
 fi
 
 if has 3; then echo "##### 3. LAMMPS cases, precision fp32 in auto mode: previous binary (old) against the new one"

@@ -1317,9 +1317,13 @@ static void launch_block_kernel(MtprCudaPot* P, const BkCand* c, cudaStream_t st
 // Auto mode: time the variants on the first production calls, keep the fastest
 // ---------------------------------------------------------------------------------------
 
-//! Timed calls per variant; a second one only for variants within kBkPrune of the best.
+//! Timed calls per variant; a second one only for variants within kBkPrune of the best. The table
+//! variants (last in bk_variants) are not timed at all if the shared variants without tables are
+//! beyond kBkTabPrune of the best: the tables speed up stage 1 only, which cannot make up for that
+//! (levels 22 and up, where a global variant wins and a table variant costs 3 times its call).
 static const int    kBkReps  = 2;
 static const double kBkPrune = 1.25;
+static const double kBkTabPrune = 1.5;
 
 static double wall_seconds()
 {
@@ -1329,13 +1333,17 @@ static double wall_seconds()
 //! Next variant to time: fewest timed calls, then table order; -1 when done.
 static int bk_next(const MtprCudaPot* P)
 {
-    double best = 0.0;
-    for (const BkCand& c : P->bk)
-        if (c.fits && c.n > 0 && (best == 0.0 || c.t < best)) best = c.t;
+    double best = 0.0, shared = 0.0;          // fastest timed variant; fastest shared one without tables
+    for (const BkCand& c : P->bk) {
+        if (!c.fits || c.n == 0) continue;
+        if (best == 0.0 || c.t < best) best = c.t;
+        if (!c.v->wsg && !c.v->tab && (shared == 0.0 || c.t < shared)) shared = c.t;
+    }
     int next = -1;
     for (size_t i = 0; i < P->bk.size(); i++) {
         const BkCand& c = P->bk[i];
         if (!c.fits || c.n >= kBkReps || (c.n > 0 && c.t > kBkPrune * best)) continue;
+        if (c.v->tab && c.n == 0 && shared > kBkTabPrune * best) continue;
         if (next < 0 || c.n < P->bk[next].n) next = (int)i;
     }
     return next;
