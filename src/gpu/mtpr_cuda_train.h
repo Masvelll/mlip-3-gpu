@@ -2,9 +2,9 @@
  *   MLIP can only be used for non-commercial research and cannot be re-distributed.
  *   See the LICENSE file for details.
  *
- *   CUDA evaluation of the training loss gradient w.r.t. the MTP coefficients (FP64,
- *   non-magnetic MTP with an RBChebyshev[_repuls] radial basis; host API, compiled by
- *   nvcc in mtpr_cuda_train.cu).
+ *   CUDA evaluation of the training loss gradient w.r.t. the MTP coefficients (FP64, or
+ *   experimentally FP32 within a site; non-magnetic MTP with an RBChebyshev[_repuls] radial
+ *   basis; host API, compiled by nvcc in mtpr_cuda_train.cu).
  *
  *   The training set is uploaded once (per neighbor: vector, distance, type, atom index).
  *   Per loss + gradient evaluation:
@@ -52,7 +52,12 @@ struct MtprCudaTrain;
 
 //! Upload the potential's tables (host pointers in Phost). Returns nullptr and a reason in
 //! `why` if the GPU path does not apply (chain not in dependency order, R too large, ...).
-MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Phost, char* why, int why_len);
+//! fp32 (experimental): the forward and gradient kernels work in FP32 within a site (tables, moments,
+//! chain sweeps, per-neighbor derivatives; the per-site moments kept on the device take half the
+//! memory). FP64 stay the site energy sum, the sums over the sites (energies, forces, stresses, the
+//! gradient) and the least squares. Inputs and outputs of this interface are doubles either way;
+//! the results then agree with the FP64 ones to FP32 round-off only.
+MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Phost, char* why, int why_len, bool fp32 = false);
 void           mtpr_train_free(MtprCudaTrain* T);
 
 //! Upload a training set and size the kernels for it. Returns false (reason in `why`) if the

@@ -572,6 +572,7 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
         "    --no_mindist_update=<bool>: if true prevent updating of mindist parameter with actual minimal interatomic distance in the training set. Default=false\n"
         "    --al_mode=<cfg or nbh>: Active learning mode: by configuration (cfg) or by neighborhoods (nbh). Applicable only for training from scratch. Default=cfg\n"
         "    --gpu=<bool>: evaluate the loss and its gradient in the BFGS iterations, and assemble the least-squares systems for the linear coefficients, on the GPU (builds configured with --gpu; non-magnetic MTP with the RBChebyshev[_repuls] radial basis). On each node one process per GPU does the GPU work for its share of the ranks, so a few ranks per GPU are enough. Default=false\n"
+        "    --gpu_precision=<fp64 or fp32>: with --gpu=true, fp32 uses single precision within each atomic environment and double precision for accumulation over atoms. Set MLIP_GPU_TRAIN_SLAE_FP32=1 to also use single precision for least-squares derivatives. Default=fp64\n"
         "    --log=<string>: where to write log. --log=none switches logging off. Default=stdout\n"
     ) {
         if (args.size() != 2) 

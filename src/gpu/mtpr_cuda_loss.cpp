@@ -163,7 +163,8 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set, bool se
     };
     mix_table(aib_); mix_table(ait_); mix_table(amm_); mix_table(pot.atomic_numbers);
 
-    int changed = !set_up_ || pot_fp != pot_fp_ || set.data() != set_ptr_ || set.size() != set_size_ ||
+    int changed = !set_up_ || fp32_ != fp32_set_ || pot_fp != pot_fp_ || set.data() != set_ptr_ ||
+                  set.size() != set_size_ ||
                   ((!set_unchanged || always_check_set_) && set_fingerprint(set) != set_fp_) ||
                   P_.Rsize != Pset_.Rsize || P_.C != Pset_.C || P_.K != Pset_.K || P_.R != Pset_.R ||
                   P_.aib_count != Pset_.aib_count || P_.ait_count != Pset_.ait_count ||
@@ -201,6 +202,7 @@ bool MtprCudaLoss::Prepare(MLMTPR& pot, std::vector<Configuration>& set, bool se
 void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
 {
     set_up_ = true;
+    fp32_set_ = fp32_;
     set_ptr_ = set.data();
     set_size_ = set.size();
     Pset_ = P_;
@@ -391,7 +393,7 @@ void MtprCudaLoss::Setup(MLMTPR& pot, std::vector<Configuration>& set)
                 } else {
                     mtpr_train_free(dev_);
                     dev_ = nullptr;
-                    dev_ = mtpr_train_create(P_, buf, sizeof(buf));
+                    dev_ = mtpr_train_create(P_, buf, sizeof(buf), fp32_);
                     if (dev_ == nullptr)
                         why = buf;
                     else if (!mtpr_train_upload_set(dev_, S, buf, sizeof(buf))) {

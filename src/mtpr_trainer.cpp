@@ -388,6 +388,7 @@ bool MTPR_trainer::AddToSLAEGpu(std::vector<Configuration>& training_set)
 #ifdef MLIP_CUDA
     if (gpu_loss_ == nullptr)
         gpu_loss_ = new MtprCudaLoss();
+    gpu_loss_->SetPrecision(gpu_fp32_);     // no second setup when the precision of the loss differs; the system itself is FP64
     if (!gpu_loss_->Prepare(*p_mlmtpr, training_set, gpu_set_unchanged_) || !gpu_loss_->SlaeAvailable())
         return false;
 
@@ -705,8 +706,27 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 
     gpu_set_unchanged_ = false;     // the first evaluation checks the set; nothing changes it inside the loop
 
+    // gpu_precision=fp32. Experiments: MLIP_GPU_TRAIN_FP64_FROM=<n>, FP64 from BFGS iteration n on;
+    // MLIP_GPU_TRAIN_PREC_CHECK=<m>, at every m-th iteration the loss and its gradient are also
+    // evaluated in the other precision at the same point and the differences logged (the GPU is set
+    // up twice for it)
+    gpu_fp32_ = use_gpu && gpu_precision == "fp32";
+    const char* fp64_from_env = std::getenv("MLIP_GPU_TRAIN_FP64_FROM");
+    const int fp64_from = fp64_from_env != nullptr ? std::atoi(fp64_from_env) : -1;
+    const char* prec_check_env = std::getenv("MLIP_GPU_TRAIN_PREC_CHECK");
+    const int prec_check = use_gpu && prec_check_env != nullptr ? std::atoi(prec_check_env) : 0;
+    std::vector<double> other_g(n);
+
     while (!converge)
     {
+        if (gpu_fp32_ && fp64_from >= 0 && num_step >= fp64_from) {
+            gpu_fp32_ = false;
+            if (mpi.rank == 0) {
+                logstrm1 << "GPU training: FP64 from BFGS iteration " << num_step << " on" << endl;
+                MLP_LOG("fit", logstrm1.str()); logstrm1.str("");
+            }
+        }
+
         //iter++;
         //cout << iter << endl; 
         if (!linesearch)
@@ -781,6 +801,37 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
         bfgs_f = loss_;
         memcpy(&bfgs_g[0], &loss_grad_[0], p_mlmtpr->CoeffCount() * sizeof(double));
 #endif
+        if (prec_check > 0 && !linesearch && num_step % prec_check == 0) {
+            const bool fp32 = gpu_fp32_;
+            gpu_fp32_ = !fp32;
+            CalcObjectiveFunctionGrad(training_set);
+            gpu_fp32_ = fp32;
+            loss_ /= K;
+            for (int i = 0; i < n; i++)
+                loss_grad_[i] /= K;
+            double other_f = loss_;
+#ifdef MLIP_MPI
+            MPI_Reduce(&loss_, &other_f, 1, MPI_DOUBLE, MPI_SUM, 0, mpi.comm);
+            MPI_Reduce(&loss_grad_[0], &other_g[0], n, MPI_DOUBLE, MPI_SUM, 0, mpi.comm);
+#else
+            other_g = loss_grad_;
+#endif
+            if (mpi.rank == 0) {
+                // 64: the FP64 values, whichever evaluation they came from
+                const double f64 = fp32 ? other_f : bfgs_f, f32 = fp32 ? bfgs_f : other_f;
+                double g64 = 0, gd = 0;
+                for (int i = 0; i < n; i++) {
+                    const double a = fp32 ? other_g[i] : bfgs_g[i];
+                    g64 += a * a;
+                    gd += (bfgs_g[i] - other_g[i]) * (bfgs_g[i] - other_g[i]);
+                }
+                char line[256];
+                snprintf(line, sizeof(line), "precision check at BFGS iteration %d: f64 = %.12g, (f32 - f64) / f64 = %.3e, "
+                         "|g64| = %.4e, |g32 - g64| / |g64| = %.3e", num_step, f64, (f32 - f64) / f64, sqrt(g64), sqrt(gd / g64));
+                logstrm1 << line << endl;
+                MLP_LOG("fit", logstrm1.str()); logstrm1.str("");
+            }
+        }
         const double t_bfgs0 = wall();
         t_reduce += t_bfgs0 - t_reduce0;
 

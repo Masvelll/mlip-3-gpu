@@ -25,6 +25,7 @@ protected:
     std::vector<double> loss_grad_;                         // result of AddLossGrad
     MtprCudaLoss* gpu_loss_ = nullptr;                      // GPU evaluation of CalcObjectiveFunctionGrad (CUDA builds, use_gpu)
     bool gpu_warned_ = false;
+    bool gpu_fp32_ = false;                                 // GPU evaluations in FP32 within a site (experimental; MTPR_trainer's gpu_precision, MtprCudaLoss::SetPrecision)
     bool gpu_set_unchanged_ = false;                        // the training set was not touched since the last GPU evaluation (a trainer sets it inside its own loop; see MtprCudaLoss::Prepare)
     bool CalcObjectiveFunctionGradGpu(std::vector<Configuration>& train_set);  // false if this rank's configurations were not done on a GPU
 

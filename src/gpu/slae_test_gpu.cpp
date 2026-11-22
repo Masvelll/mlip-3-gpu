@@ -7,7 +7,11 @@
  *   sum_r w_r y_r x_r with the same sums formed from MLMTPR::CalcEFSComponents; then times the GPU
  *   step against MTPR_trainer::AddToSLAE over the set.
  *
- *   Usage:  slae_test_gpu <potential> <configs> [reps]
+ *   Usage:  slae_test_gpu <potential> <configs> [reps] [fp32 [tol]]
+ *   fp32: the GPU works in precision fp32 (mtpr_train_create); with MLIP_GPU_TRAIN_SLAE_FP32=1 the
+ *   derivative kernel of the least squares is then FP32 and tol (1e-4 by default) replaces 1e-11.
+ *   Both systems are also solved (with the trainer's regularization, 1e-10 of the diagonal) and the
+ *   regularized weighted sums of squared residuals of the two solutions, on the CPU system, are compared.
  *   MLIP_SLAE_TEST_NOCPU=1 skips the CPU reference and timing (GPU timing only).
  */
 #include "mtpr_flat.h"
@@ -20,6 +24,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <string>
 #include <vector>
 
 static double now()
@@ -27,10 +32,45 @@ static double now()
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+//! Solution of (M + diag(1e-10 max(1, M_ii))) c = v, the regularization of MTPR_trainer::SolveSLAE; M is
+//! row-major with its elements j >= i set. Gaussian elimination with row pivoting.
+static std::vector<double> solve_regularized(const std::vector<double>& M, const std::vector<double>& v, int n)
+{
+    std::vector<double> A((size_t)n * n), b(v);
+    for (int i = 0; i < n; i++)
+        for (int j = i; j < n; j++) A[(size_t)i * n + j] = A[(size_t)j * n + i] = M[(size_t)i * n + j];
+    for (int i = 0; i < n; i++) A[(size_t)i * n + i] += 1e-10 * std::max(1.0, M[(size_t)i * n + i]);
+    for (int i = 0; i < n; i++) {
+        int p = i;
+        for (int j = i + 1; j < n; j++)
+            if (std::fabs(A[(size_t)j * n + i]) > std::fabs(A[(size_t)p * n + i])) p = j;
+        if (p != i) {
+            for (int k = i; k < n; k++) std::swap(A[(size_t)i * n + k], A[(size_t)p * n + k]);
+            std::swap(b[i], b[p]);
+        }
+        for (int j = i + 1; j < n; j++) {
+            const double r = A[(size_t)j * n + i] / A[(size_t)i * n + i];
+            if (r == 0.0) continue;
+            for (int k = i; k < n; k++) A[(size_t)j * n + k] -= r * A[(size_t)i * n + k];
+            b[j] -= r * b[i];
+        }
+    }
+    std::vector<double> c(n);
+    for (int i = n - 1; i >= 0; i--) {
+        double t = b[i];
+        for (int j = i + 1; j < n; j++) t -= A[(size_t)i * n + j] * c[j];
+        c[i] = t / A[(size_t)i * n + i];
+    }
+    return c;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps]\n", argv[0]); return 2; }
+    if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps] [fp32 [tol]]\n", argv[0]); return 2; }
     const int reps = argc > 3 ? std::atoi(argv[3]) : 3;
+    const bool fp32 = argc > 4 && std::string(argv[4]) == "fp32";
+    if (argc > 4 && !fp32) { std::printf("unknown precision \"%s\": fp32\n", argv[4]); return 2; }
+    const double tol = fp32 ? (argc > 5 ? std::atof(argv[5]) : 1e-4) : 1e-11;
 
     MLMTPR_flat pot(argv[1]);
     std::vector<Configuration> cfgs = LoadCfgs(argv[2]);
@@ -119,7 +159,7 @@ int main(int argc, char** argv)
     S.nbr_type = nbr_type.data(); S.nbr_atom = nbr_atom.data(); S.cfg_atom_off = cfg_atom_off.data();
 
     char why[512];
-    MtprCudaTrain* T = mtpr_train_create(pot.flat_pot(), why, sizeof(why));
+    MtprCudaTrain* T = mtpr_train_create(pot.flat_pot(), why, sizeof(why), fp32);
     if (!T || !mtpr_train_upload_set(T, S, why, sizeof(why))) { std::printf("GPU path not applicable: %s\n", why); return 1; }
     if (!mtpr_train_slae_ok(T)) { std::printf("GPU least squares not applicable: %s\n", mtpr_train_info(T)); return 1; }
     std::printf("GPU: %s\n", mtpr_train_info(T));
@@ -147,8 +187,31 @@ int main(int argc, char** argv)
     }
     std::printf("matrix: max |gpu - cpu| / max |cpu| = %.3e, worst element (> 1e-6 of max) %.3e; "
                 "vector: %.3e\n", dmax / mmax, worst, dvmax / vmax);
-    pass = dmax / mmax < 1e-11 && dvmax / vmax < 1e-11;
-    std::printf("%s (tolerance 1e-11 of the largest element)\n", pass ? "PASS" : "FAIL");
+    pass = dmax / mmax < tol && dvmax / vmax < tol;
+    std::printf("%s (tolerance %g of the largest element)\n", pass ? "PASS" : "FAIL", tol);
+
+    // what the difference means for the fit: solutions of both systems, residuals on the CPU system
+    double swy2 = 0.0;
+    for (size_t r = 0; r < w.size(); r++) swy2 += w[r] * y[r] * y[r];
+    const std::vector<double> c_ref = solve_regularized(Mref, vref, n), c_gpu = solve_regularized(M, v, n);
+    // sum_r w_r (x_r . c - y_r)^2 plus the regularization term, which the CPU system's solution minimizes
+    auto residual = [&](const std::vector<double>& c) {
+        double q = swy2;
+        for (int i = 0; i < n; i++) {
+            double mc = (Mref[(size_t)i * n + i] + 1e-10 * std::max(1.0, Mref[(size_t)i * n + i])) * c[i];
+            for (int j = i + 1; j < n; j++) mc += 2.0 * Mref[(size_t)i * n + j] * c[j];
+            q += c[i] * (mc - 2.0 * vref[i]);
+        }
+        return q;
+    };
+    double cmax = 0, cdmax = 0;
+    for (int i = 0; i < n; i++) {
+        cmax = std::max(cmax, std::fabs(c_ref[i]));
+        cdmax = std::max(cdmax, std::fabs(c_gpu[i] - c_ref[i]));
+    }
+    const double r_ref = residual(c_ref), r_gpu = residual(c_gpu);
+    std::printf("solutions: max |c_gpu - c_cpu| / max |c_cpu| = %.3e; regularized weighted residual: CPU system's "
+                "solution %.10e, GPU system's %.10e, relative increase %.3e\n", cdmax / cmax, r_ref, r_gpu, (r_gpu - r_ref) / r_ref);
     }
 
     std::vector<double> M2((size_t)n * n), v2(n);

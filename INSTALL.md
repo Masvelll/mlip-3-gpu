@@ -142,6 +142,26 @@ neighbor 1.0 bin
 neigh_modify delay 0 every 1 check yes
 ```
 
+### Mixed-precision GPU training (optional)
+
+GPU fitting uses FP64 by default. To evaluate the local atomic contributions to
+the loss and gradient in FP32, run
+
+```bash
+mlp train initial.mtp train.cfg --gpu=true --gpu_precision=fp32
+```
+
+The trainer accumulates the configuration quantities and parameter gradient in
+FP64 and keeps the coefficients and BFGS updates in FP64. Least-squares assembly
+also uses FP64 by default. To additionally enable FP32 derivatives in GPU
+least-squares assembly, run
+
+```bash
+MLIP_GPU_TRAIN_SLAE_FP32=1 mlp train initial.mtp train.cfg --gpu=true --gpu_precision=fp32
+```
+
+The assembled system and its solve retain FP64 precision.
+
 ## BUILDING MLIP LIBRARY FOR INTERFACES WITH OTHER CODES (E.G. LAMMPS)
 
 The LAMMPS interface is bundled in `interface-lammps/` (see its `README.md`): after

@@ -7,7 +7,9 @@
  *   with MLMTPR::CalcEFSForGrad + AccumulateEFSCombinationGrad, and the energies, forces and
  *   stresses of the forward pass with the CPU ones; then times the GPU evaluation.
  *
- *   Usage:  grad_test_gpu <potential> <configs> [reps] [seed]
+ *   Usage:  grad_test_gpu <potential> <configs> [reps] [seed] [fp32 [tol]]
+ *   fp32: the GPU kernels run in FP32 within a site (still against the FP64 CPU code; tol, 1e-4 by
+ *   default, is then the tolerance of the gradient instead of 1e-11).
  *   MLIP_GRAD_TEST_NOCPU=1 skips the CPU reference and the comparison (timing only).
  */
 #include "mtpr_flat.h"
@@ -30,9 +32,12 @@ static double now()
 
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps] [seed]\n", argv[0]); return 2; }
+    if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps] [seed] [fp32 [tol]]\n", argv[0]); return 2; }
     const int reps = argc > 3 ? std::atoi(argv[3]) : 5;
     const unsigned seed = argc > 4 ? (unsigned)std::atoi(argv[4]) : 4242;
+    const bool fp32 = argc > 5 && std::string(argv[5]) == "fp32";
+    if (argc > 5 && !fp32) { std::printf("unknown precision \"%s\": fp32\n", argv[5]); return 2; }
+    const double tol = fp32 ? (argc > 6 ? std::atof(argv[6]) : 1e-4) : 1e-11;
 
     cudaDeviceProp prop;
     int dev = 0;
@@ -119,7 +124,7 @@ int main(int argc, char** argv)
     // ---- GPU ----
     char why[512];
     t = now();
-    MtprCudaTrain* T = mtpr_train_create(pot.flat_pot(), why, sizeof(why));
+    MtprCudaTrain* T = mtpr_train_create(pot.flat_pot(), why, sizeof(why), fp32);
     if (!T) { std::printf("GPU path not applicable: %s\n", why); return 1; }
     if (!mtpr_train_upload_set(T, S, why, sizeof(why))) { std::printf("GPU path not applicable: %s\n", why); return 1; }
     const double t_up = now() - t;
@@ -160,8 +165,8 @@ int main(int argc, char** argv)
                     maxdiff(e_gpu, e_cpu, 0, ncfg) / maxabs(e_cpu, 0, ncfg),
                     maxdiff(f_gpu, f_cpu, 0, 3 * (int)natoms) / maxabs(f_cpu, 0, 3 * (int)natoms),
                     maxdiff(s_gpu, s_cpu, 0, 9 * ncfg) / maxabs(s_cpu, 0, 9 * ncfg));
-        pass = d_all < 1e-11;
-        std::printf("%s (tolerance 1e-11 of the largest gradient component)\n", pass ? "PASS" : "FAIL");
+        pass = d_all < tol;
+        std::printf("%s (tolerance %g of the largest gradient component)\n", pass ? "PASS" : "FAIL", tol);
     }
 
     // ---- timing ----

@@ -47,6 +47,11 @@ public:
     //! rank. MLIP_GPU_TRAIN_SETCHECK=1 recomputes it regardless.
     bool Prepare(MLMTPR& pot, std::vector<Configuration>& set, bool set_unchanged = false);
 
+    //! Experimental: FP32 within a site for the loss and its gradient (mtpr_train_create); the least
+    //! squares stay FP64. Must be the same on every rank. Takes effect at the next Prepare, which
+    //! sets the GPU up again if the precision changed.
+    void SetPrecision(bool fp32) { fp32_ = fp32; }
+
     //! Group operations return false on every group rank after any leader-side CUDA failure.
     //! Outputs/accumulators are committed only on success; the caller can then retry on the CPU.
     //! Collective over the group: computed energies, forces and stresses of this rank's configurations.
@@ -83,6 +88,8 @@ private:
     bool active_ = false;               // this group's configurations are evaluated on the GPU
     bool slae_ = false;                 // and its least-squares systems assembled there
     bool reported_ = false;
+    bool fp32_ = false;                 // precision asked for (SetPrecision)
+    bool fp32_set_ = false;             // and that of the setup
     MtprCudaTrain* dev_ = nullptr;      // leader only
 
     // what the setup is for

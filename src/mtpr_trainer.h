@@ -54,6 +54,7 @@ public:
     bool init_random=false;						// Random initialization of parameters for an uninitialized potential
     bool no_mindist_update=false;							// Automatically adjust mindist in the potential according to the training set
     bool auto_minmax_magmom=false;							// Automatically adjust min_magmom and max_magmom in the potential according to the training set
+    std::string gpu_precision = "fp64";                 // With gpu: fp32 = loss and gradient in FP32 within a site (experimental, see gpu/mtpr_cuda_train.h)
     const double reg_param = 1e-10; 					// Regularization parameter for SLAE solving
 
 
@@ -66,6 +67,7 @@ public:
         MakeSetting(no_mindist_update,  "no_mindist_update");  
         MakeSetting(auto_minmax_magmom, "auto-minmax-magmom");
         MakeSetting(use_gpu,            "gpu");
+        MakeSetting(gpu_precision,      "gpu_precision");
     };
     
     MTPR_trainer(MLMTPR* _p_mlmtpr,Settings settings):
@@ -76,6 +78,11 @@ public:
         InitSettings();
         ApplySettings(settings);
         PrintSettings();
+        if (gpu_precision != "fp64" && gpu_precision != "fp32")
+            ERROR("gpu_precision must be fp64 or fp32, not \"" + gpu_precision + "\"");
+        if (gpu_precision == "fp32" && !use_gpu)
+            ERROR("gpu_precision=fp32 requires gpu=true");
+        gpu_fp32_ = gpu_precision == "fp32";
 		
         int n = p_mlmtpr->alpha_count + p_mlmtpr->species_count - 1;        // Matrix size
         for (int i=0; i<n; i++)
