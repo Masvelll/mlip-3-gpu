@@ -1,33 +1,120 @@
-# MLIP
+# MLIP-3 GPU
 
-MLIP is a software for Machine Learning Interatomic Potentials.
-It has been developed at Skoltech (Moscow) by
-Alexander Shapeev, Evgeny Podryabinkin, Konstantin Gubaev, and Ivan Novikov
+MLIP-3 GPU adds CUDA acceleration (and optimized CPU fast paths) to **MLIP-3**
+for fitting Moment Tensor Potentials (MTPs) and running molecular dynamics in
+LAMMPS. Use the `mlp` executable to train and evaluate potentials, or build the
+bundled LAMMPS pair style to run MD simulations. Both workflows support CPU and
+NVIDIA GPU execution in FP64 or opt-in mixed precision (`fp32`).
 
-## Licence
-See [LICENSE](LICENSE)
+## Performance highlights
 
-## Prerequisties
-* g++, gcc, gfortran, mpicxx
-* Alterlatively: the same set for Intel compilers (tested with the 2017 version)
-* make
+Summary results from the [MTP-GPU preprint](https://arxiv.org/abs/2612.03837):
 
-## Compile
-For full instructions see [INSTALL.md](INSTALL.md).
+| Benchmark | Result | Setup |
+|---|---|---|
+| **GPU MD vs. MTP-Kokkos** | **2–3× faster** | Level-16 metals, A100 / H200 (FP64) |
+| **Mixed-precision MD (`fp32` vs. `fp64`)** | **~1.5× / ~7× faster** | A100 & H200 / RTX 4500 Ada |
+| **MD throughput** | **550 ns/day** *(260 ns/day)* | 1,000 atoms, level 12, 1× H200 *(1× RTX 4500 Ada)* |
+| **Full level-24 training** | **~49× faster** *(3.37 vs. 165.71 min)* | 1× H200 (`fp32`) vs. original MLIP-3 on 64-core EPYC |
 
-You might also be interested in LAMMPS-MLIP interface distributed here:
-[https://gitlab.com/ivannovikov/interface-lammps-mlip-3/](https://gitlab.com/ivannovikov/interface-lammps-mlip-3/)
+*Numbers from [arXiv:2612.03837](https://arxiv.org/abs/2612.03837); hardware and implementation configurations differ across baselines.*
 
+## Requirements
 
-## Getting Started
+- **Minimum (CPU):** GNU Make and a C++11 compiler (GNU, Intel oneAPI/classic,
+  Clang, etc.). MPI and Fortran are optional.
+- **GPU (optional):** CUDA toolkit (`nvcc` and `libcudart`) with a supported
+  host compiler.
+- **MD (optional):** LAMMPS 2022 or later (traditional `make` source build).
 
-Have a look at `doc/paper.pdf` first.
+See [INSTALL.md](INSTALL.md) for compiler presets, custom flags, BLAS/MPI
+options, and CUDA setup.
 
-Check the usage examples at `test/examples/`
+## Quick start
 
-## Have questions?
+### 1. Train a potential (`mlp`)
 
-Note that we'll not be able to answer all of your questions.
-As a rule, we are supporting only the documented functionality of MLIP.
-If you think you found a bug or an inconsistency in the documentation or usage examples,
-please create a Gitlab.com issue.
+Build the `mlp` executable and fit the bundled example training set:
+
+```bash
+./configure
+make -j 4 mlp
+bin/mlp train test/examples/01.train/06.almtp test/examples/01.train/train.cfg \
+    --save_to=fitted.almtp
+```
+
+To train on a GPU, add `--gpu=sm_XX` at configure time (matching your GPU
+architecture, e.g. `sm_80` for A100 or `sm_90` for H100/H200) and `--gpu=true`
+at runtime:
+
+```bash
+./configure --gpu=sm_80
+make -j 4 mlp
+bin/mlp train test/examples/01.train/06.almtp test/examples/01.train/train.cfg \
+    --gpu=true --save_to=fitted.almtp
+```
+
+Add `--gpu_precision=fp32` for mixed-precision GPU training. Run `make test` to
+verify your build, and see [test/examples/](test/examples/) for more `mlp`
+commands (EFS evaluation, relaxation, active learning).
+
+### 2. Run molecular dynamics in LAMMPS
+
+Build the MLIP interface archive and compile LAMMPS with the bundled
+`USER-MLIP` package:
+
+```bash
+./configure --gpu=sm_80            # omit --gpu=... for a CPU-only build
+make -j 4 libinterface-gpu         # or: make -j 4 libinterface
+./interface-lammps/install.sh /path/to/lammps mpi -j 4
+```
+
+Then enable the pair style in your LAMMPS input script:
+
+```text
+pair_style mlip load_from=pot.almtp gpu=true
+pair_coeff * *
+```
+
+Omit `gpu=true` for CPU evaluation, or append `precision=fp32` for
+mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
+
+Ready-to-run CPU, GPU FP64, and GPU FP32 input scripts using a bundled Cu
+potential are in [interface-lammps/example/](interface-lammps/example/README.md).
+
+## Documentation
+
+- [INSTALL.md](INSTALL.md) — full build, compiler, BLAS, MPI, CUDA, and LAMMPS instructions
+- [interface-lammps/README.md](interface-lammps/README.md) — LAMMPS interface options and supported targets
+- [interface-lammps/example/README.md](interface-lammps/example/README.md) — minimal LAMMPS MD examples
+- [test/examples/](test/examples/) — `mlp` CLI usage examples
+- [doc/paper.pdf](doc/paper.pdf) — MLIP methodology and tutorial
+
+## Citation
+
+If you use this software in published work, please cite the MTP-GPU preprint
+([arXiv:2612.03837](https://arxiv.org/abs/2612.03837)) together with the
+original MLIP paper ([doc/paper.pdf](doc/paper.pdf)):
+
+```bibtex
+@misc{maslov2026mtpgpu,
+  title         = {{MTP-GPU}: Accelerating moment tensor potential evaluation and training on graphics processors},
+  author        = {Pavel Maslov and Mikhail Logunov and Alexander Shapeev and Nikita Orekhov},
+  year          = {2026},
+  eprint        = {2612.03837},
+  archivePrefix = {arXiv},
+  primaryClass  = {physics.comp-ph},
+  url           = {https://arxiv.org/abs/2612.03837}
+}
+```
+
+## Credits and license
+
+This repository builds on [MLIP-3](https://gitlab.com/ashapeev/mlip-3),
+developed at Skoltech by Alexander Shapeev, Evgeny Podryabinkin, Konstantin
+Gubaev, and Ivan Novikov, and bundles the
+[interface-lammps-mlip-3](https://gitlab.com/ivannovikov/interface-lammps-mlip-3)
+LAMMPS plugin.
+
+- MLIP-3 core: BSD 2-Clause License ([LICENSE](LICENSE))
+- Bundled LAMMPS interface: GPL v2+ ([interface-lammps/LICENSE](interface-lammps/LICENSE))
