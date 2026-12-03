@@ -112,19 +112,27 @@ $(BIN_DIR)/mlp: $(OBJ_DIR)/serial/$(MLP_DIR)/mlp/mlp.cpp.o $(OBJ_SERIAL) $(PRERE
 endif
 # -----------------   END mlp   -----------------
 	
+# Include bundled BLAS objects in lib_mlip_interface.a only when using embedded BLAS.
+# Falls back to checking CXXFLAGS/CPPFLAGS for config.mk files without USE_EMBEDDED_BLAS.
+ifndef USE_EMBEDDED_BLAS
+  ifeq (0, $(words $(filter -DMLIP_INTEL_MKL -DMLIP_NOBLAS, $(CXXFLAGS) $(CPPFLAGS))))
+    USE_EMBEDDED_BLAS := 1
+  endif
+endif
+
 ifneq (1, $(USE_MPI))
 # -----------------   BEGIN libinterface   -----------------
 .PHONY: libinterface
 libinterface: $(LIB_DIR)/lib_mlip_interface.a
 
 OBJ_INTERFACE += $(OBJ_DIR)/serial/$(SRC_DIR)/external/interface.cpp.o
-ifneq (1, $(words $(filter -DMLIP_INTEL_MKL, $(CXXFLAGS))))
+ifeq (1, $(USE_EMBEDDED_BLAS))
   OBJ_INTERFACE += $(OBJ_BLAS_SERIAL)
 endif
 
 # depends on make/config.mk: serial and MPI builds write the same archive, so a
 # reconfigure must rebuild it even if the other mode's objects are older
-$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_SERIAL) $(OBJ_INTERFACE) $(PREREQ) make/config.mk | $(LIB_DIR)/
+$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_SERIAL) $(OBJ_INTERFACE) make/config.mk | $(LIB_DIR)/
 	$(RM) $@
 	$(AR) -rs $@ $(filter-out make/config.mk, $^)
 else
@@ -132,11 +140,11 @@ else
 libinterface: $(LIB_DIR)/lib_mlip_interface.a
 
 OBJ_INTERFACE += $(OBJ_DIR)/mpi/$(SRC_DIR)/external/interface.cpp.o
-ifneq (1, $(words $(filter -DMLIP_INTEL_MKL, $(CXXFLAGS))))
+ifeq (1, $(USE_EMBEDDED_BLAS))
   OBJ_INTERFACE += $(OBJ_BLAS_MPI)
 endif
 
-$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_MPI) $(OBJ_INTERFACE) $(PREREQ) make/config.mk | $(LIB_DIR)/
+$(LIB_DIR)/lib_mlip_interface.a: $(OBJ_MPI) $(OBJ_INTERFACE) make/config.mk | $(LIB_DIR)/
 	$(RM) $@
 	$(AR) -rs $@ $(filter-out make/config.mk, $^)
 endif

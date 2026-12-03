@@ -1,184 +1,153 @@
-# COMPILATION AND INSTALLATION PROCEDURE
+# Build and test MLIP-3
 
-## QUICK OVERVIEW
-MLIP has a serial and parallel version. Building the serial version of MLIP
-requires a modern C++ compiler (supporting c++11), parallel version requires
-an MPI C++ compiler, as well as C and FORTRAN compilers.
+Run the build commands from the MLIP source directory using GNU Make.
 
-The functionally MLIP is independent from other libraries like BLAS or LAPACK.
-MLIP can work without this libraries using only the embedded version of BLAS
-(although you are advised to use the high-performance libraries, e.g.,
-Intel MKL or OpenBLAS).
+## Requirements
 
-MLIP build system consists of two step: configuration and compilation.
-The configuration is performed by running:
-```bash
-./configure [OPTIONS]
-```
+- **CPU.** A C++11 compiler (for example, GNU `g++`, Intel oneAPI `icpx`,
+  classic Intel `icpc`, or Clang `clang++`). The bundled BLAS also uses matching
+  C and Fortran compilers (`gcc`/`gfortran`, `icx`/`ifx`, `icc`/`ifort`); if no
+  Fortran compiler is available, `./configure` falls back to a pure-C++ BLAS
+  (`--blas=none`).
+- **MPI (optional).** MPI wrappers matching your C++ compiler (for example,
+  `mpicxx`/`mpicc`/`mpif90` or `mpifc`, Intel oneAPI `mpiicpx`/`mpiicx`/`mpiifx`,
+  or classic Intel `mpiicpc`/`mpiicc`/`mpiifort`).
+- **CUDA (optional).** The CUDA toolkit, including `nvcc`, CUDA headers, and
+  `libcudart`. The CUDA sources compile in C++14 mode and require a host
+  compiler supported by that toolkit.
 
-Detailed descriptions of configuration options can be viewed by:
-```bash
-./configure --help
-```
+Make the compilers for your chosen build available on `PATH`, or pass them
+explicitly to `./configure`.
 
-After configuration, the executables can be built with make command:
-```bash
-make <target-name>
-``` 
+## CPU build
 
-For information about the build executables, execute
-```bash
-make help
-```
+To build the MLIP executable with automatic compiler, BLAS, and MPI selection,
+run
 
-## DETAILED INSTRUCTIONS
-
-1. Configure the MLIP package build
-First, start with executing the configuration script
 ```bash
 ./configure
-```
-The configuration attempts to set the correct values for various
-system-dependent variables for compilation. The values related to BLAS are
-autodetected in the case if Intel MKL is installed on the system.
-If not, then the "embedded" BLAS (supplied with MLIP) will be used.
-You can force to use the embedded BLAS with the `--blas=embedded` option:
-```bash
-./configure --blas=embedded
-```
-You can also force to use the GNU compiler with the `--compiler=gnu` option:
-```bash
-./configure --compiler=gnu --blas=embedded
+make -j 4 mlp
 ```
 
-By default, the parallel version of the MLIP is compiled. Compilation of serial
-version can be done by specifying the `--no-mpi` option to configure':
+This produces `bin/mlp`. To test the executable, run `make test` from the same
+directory. It runs the self-test and the examples under `test/examples/`.
+For an MPI build, the self-test uses `mpirun -n 3`.
+
+### Configuration options
+
+Run `./configure --help` to list all options. Each invocation writes a fresh
+`make/config.mk` and prints the selected toolchain, so pass all your choices in
+the same command.
+
+- **MPI.** Enabled automatically when an MPI wrapper (`mpicxx`, `mpicc`,
+  `mpiicpx`, or `mpiicpc`) is on `PATH`, or when `CXX_MPI` is set. Add
+  `--no-mpi` to force a serial build.
+- **Compiler preset.** `./configure` autodetects classic Intel (`icc`), Intel
+  oneAPI (`icpx`), GNU (`g++`), or Clang (`clang++`). Override with
+  `--compiler=gnu|intel|oneapi|clang`.
+- **Other compilers and custom flags.** Override any compiler, wrapper, or flag
+  by passing `VAR=VALUE` arguments to `./configure` (ambient `CC`/`CXX`/`FC`
+  environment variables from modules or conda are ignored), for example:
+
+  ```bash
+  ./configure --no-mpi CXX=clang++ CC=clang FC=gfortran
+  ./configure CXX_MPI=CC CC_MPI=cc FC_MPI=ftn   # Cray wrappers
+  ```
+
+  Supported variables are `CC`, `CXX`, `FC`, `CC_MPI`, `CXX_MPI`, `FC_MPI`,
+  `CPPFLAGS`, `CXXFLAGS`, `CFLAGS` (or `CCFLAGS`), `FFLAGS`, `LDFLAGS`, and
+  `FLIBS` (Fortran runtime library when using the bundled BLAS, e.g.
+  `-lgfortran` or `-lifcore`). You can also edit `make/config.mk` directly after
+  `./configure`; `make` recompiles automatically when `make/config.mk` changes,
+  and re-running `./configure` overwrites manual edits.
+- **BLAS.** `./configure` selects MKL when an Intel compiler (`intel` or
+  `oneapi`) is used with a nonempty `MKLROOT`; otherwise it uses the bundled
+  BLAS (`embedded`) if a Fortran compiler is found, or the pure-C++ fallback
+  (`none`). Override with `--blas=embedded|mkl|openblas|none`:
+  - **MKL:** set `MKLROOT` and pass `--blas=mkl`. With non-Intel compilers, set
+    `MKL_THREADING_LAYER=SEQUENTIAL` (or `GNU`) at runtime if MKL reports
+    missing OpenMP symbols.
+  - **OpenBLAS:** pass `--blas=openblas` (system installation) or
+    `--blas=openblas --blas-root=/path/to/openblas` (headers under `include/`,
+    `libopenblas.{a,so,dylib}` under `lib/` or `lib64/`).
+  - **Pure C++ fallback:** pass `--blas=none` if you have no Fortran compiler or
+    external BLAS.
+- **AVX.** Add `--avx` on x86-64 CPUs if every CPU that will run the
+  executable or library supports AVX.
+
+## CUDA build
+
+Choose a compute capability supported by your GPU and CUDA toolkit (for example,
+check `nvidia-smi --query-gpu=compute_cap --format=csv,noheader` and convert
+`8.0` to `sm_80`). For an A100 (compute capability 8.0), build with
+
 ```bash
-./configure --no-mpi
+./configure --gpu=sm_80
+make -j 4 mlp
 ```
 
-The `--avx` option compiles the C++ code with AVX instructions (`-mavx`). The results
-are unchanged. On CPUs with AVX (e.g. Xeon E5 v2) MD with an MTP becomes about 5% faster
-and training about 10-15% faster. The executables and the library then run only on CPUs
-with AVX:
-```bash
-./configure --avx
-```
-Changing the configuration recompiles all objects at the next `make`.
+The shorthand forms `--gpu=80` and `--gpu` also target compute capability 8.0.
+For a different GPU, replace `sm_80` with its compute capability in the same
+format. A comma-separated list (for example, `--gpu=sm_80,sm_90`) builds for
+multiple targets. Compiler, BLAS, and MPI selection work as in the CPU build.
 
-2. Build the MLIP executables
-You can compile and build the MLIP executable by command:
-```bash
-make mlp
-```
+If `nvcc` rejects your default system compiler or you want to specify its host
+compiler, pass `CUDA_HOST_CXX=/path/to/g++` to `./configure` (adds `-ccbin` to
+`NVCCFLAGS`). For non-standard CUDA installations, pass `NVCC=...`,
+`CUDA_LIBDIR=...`, and `CUDA_INCDIR=...`.
 
-3. Install OpenBLAS (optional)
-You may want to download and install the OpenBLAS library:
+GPU training and inference support non-magnetic MTPs with the `RBChebyshev`
+or `RBChebyshev_repuls` radial basis. To request GPU training on the supplied
+example and save the fitted potential to a separate file, run
+
 ```bash
-git clone https://github.com/xianyi/OpenBLAS.git
-make -C OpenBLAS 
-make PREFIX=./ -C OpenBLAS install
-```
-(You, of course, can download it directly from 
-https://github.com/xianyi/OpenBLAS).
-You should then configure MLIP with
-```bash
-./configure --blas=openblas --blas-root=<OpenBLAS path>
+bin/mlp train test/examples/01.train/06.almtp test/examples/01.train/train.cfg \
+    --gpu=true --save_to=fitted.almtp
 ```
 
-## BUILDING WITH GPU (CUDA) INFERENCE SUPPORT
+GPU training uses FP64 by default. To evaluate each atom's contribution to the
+loss and gradient in FP32, add `--gpu_precision=fp32` to the training command.
+Accumulation, coefficients, and BFGS updates stay in FP64. Least-squares
+assembly also defaults to FP64. To try FP32 derivatives in that step, set
+`MLIP_GPU_TRAIN_SLAE_FP32=1` for the same mixed-precision command. The
+assembled system and its solve remain in FP64.
 
-GPU inference (plain, non-magnetic MTP only; FP64; one GPU per MPI rank) can be
-enabled at configure time. It requires the CUDA toolkit (`nvcc`) in `PATH`
-(e.g. `module load cuda` or `module load nvhpc`):
+## LAMMPS interface
+
+Build `lib/lib_mlip_interface.a` with `make -j 4 libinterface` after CPU
+configuration or `make -j 4 libinterface-gpu` after CUDA configuration. The
+bundled installer links this archive into a **LAMMPS 2022 or later** traditional
+`make` source build (`src/Makefile`), importing the BLAS/Fortran and CUDA link
+flags from `make/config.mk` (override with `MLIP_SYSLIB` or `MLIP_CUDA_LIBDIR`
+if needed). Match the compiler toolchain, MPI mode, and MPI implementation of
+MLIP and LAMMPS.
+
+Replace `/path/to/lammps` with the path to the LAMMPS source tree and pass the
+LAMMPS `make` target matching your toolchain (for example, `mpi`, `serial`,
+`g++_mpich`, `intel_cpu_intelmpi`, or a custom target in `src/MAKE/`):
+
 ```bash
-./configure --gpu               # defaults to sm_80 (A100)
-./configure --gpu=sm_90         # H100, etc.
-./configure --gpu=sm_35,sm_80   # fat binary, e.g. K40 + A100 (sm_35 needs CUDA <= 11.8)
-make libinterface-gpu
+./interface-lammps/install.sh /path/to/lammps mpi -j 4
 ```
-Add `--no-mpi` for a serial library (serial LAMMPS) or omit it for an MPI one
-(MPI LAMMPS, one GPU per rank on each node). This builds the same
-`lib/lib_mlip_interface.a`, additionally containing the CUDA evaluator. The GPU path is selected at runtime by the `gpu=true` setting,
-e.g. in LAMMPS:
-```
+
+For a serial build, use `serial` (or `g++_serial`) as the target. The installer
+copies the resulting `lmp_<target>` executable to `interface-lammps/`. See the
+[bundled interface instructions](interface-lammps/README.md) for additional
+build options.
+
+To request GPU inference, set `gpu=true` in the LAMMPS input. For example,
+with a fitted potential named `pot.almtp`, use
+
+```text
 pair_style mlip load_from=pot.almtp gpu=true
-```
-Without `gpu=true` (or in a non-GPU build) the CPU path is used, so one binary
-serves both. See `gpu_cuda_inference.md` for design, parity tests and status.
-
-### Single precision (optional)
-
-`precision=fp32` evaluates each atom's neighborhood in single precision and keeps the sums over
-atoms in double precision. It is a run-time setting of the same build; the default is `fp64`:
-```
-pair_style mlip load_from=pot.almtp gpu=true precision=fp32
-```
-Measured speed-up of an MD step over `fp64`: 1.25-1.6x on A100 and H200, 2.6-8x on an RTX 4500 Ada
-(a GPU with slow double precision), 1.3-1.6x on a K40. Without `gpu=true` the CPU evaluates in the
-same precision, for reference only: it is not faster than `fp64` there.
-
-What changes, and what to use it for:
-
-- Energies differ from `fp64` by less than 0.01 meV/atom, forces by about 1e-5 eV/Å RMS (1e-4 eV/Å
-  worst component), pressure by less than 1 bar. Constant-energy MD shows no additional drift.
-- **The energy is no longer smooth at small displacements** (noise of 1e-6 - 1e-5 eV per atom), while
-  the forces stay accurate. Minimizers that accept steps by the energy therefore fail: `min_style cg`
-  (tested with `min_modify line quadratic` and `backtrack`) stops early with "linesearch alpha is
-  zero", possibly far from the minimum (in one test 6 eV above it) and without an error. `sd` and
-  `hftn` use the same line searches and were not tested. **Relax with a force-based minimizer,
-  `min_style fire`**, which converges like `fp64`.
-- Forces cannot be converged below about 1e-4 eV/Å; use a force tolerance of 1e-3 eV/Å or larger,
-  or `fp64` for tighter relaxations, finite-difference work (phonons, elastic constants by energy
-  differences) and anything else that compares energies of nearly identical structures.
-- It applies to inference only (not with fitting, selection or extrapolation control).
-
-Details and measurements: `fp32_inference_plan.md`.
-
-With the GPU, LAMMPS's own (CPU) neighbor-list rebuilds can become the dominant
-cost of an MD step; a larger skin usually helps, e.g.
-```
-neighbor 1.0 bin
-neigh_modify delay 0 every 1 check yes
+pair_coeff * *
 ```
 
-### Mixed-precision GPU training (optional)
+Check the startup output for each rank's GPU assignment and any CPU fallback.
+The defaults are CPU evaluation and FP64 precision. For mixed-precision
+inference, append `precision=fp32` to the pair style. This evaluates each
+atomic neighborhood in FP32 and accumulates sums over atoms in FP64.
 
-GPU fitting uses FP64 by default. To evaluate the local atomic contributions to
-the loss and gradient in FP32, run
-
-```bash
-mlp train initial.mtp train.cfg --gpu=true --gpu_precision=fp32
-```
-
-The trainer accumulates the configuration quantities and parameter gradient in
-FP64 and keeps the coefficients and BFGS updates in FP64. Least-squares assembly
-also uses FP64 by default. To additionally enable FP32 derivatives in GPU
-least-squares assembly, run
-
-```bash
-MLIP_GPU_TRAIN_SLAE_FP32=1 mlp train initial.mtp train.cfg --gpu=true --gpu_precision=fp32
-```
-
-The assembled system and its solve retain FP64 precision.
-
-## BUILDING MLIP LIBRARY FOR INTERFACES WITH OTHER CODES (E.G. LAMMPS)
-
-The LAMMPS interface is bundled in `interface-lammps/` (see its `README.md`): after
-building the library, `cd interface-lammps && ./install.sh <path-to-lammps> <lammps-target>`.
-
-```bash
-make libinterface
-```
-This creates `lib/lib_mlip_interface.a` which should be used when building
-other packages embedding MLIP.
-The interface with MLIP is avaiable
-[here](https://gitlab.com/ivannovikov/interface-lammps-mlip-3)
-under a GNU Public License.
-
-## TESTING THE MLIP BUILD
-The build can be tested by running:
-```bash 
-make test
-```
-This launches a number of tests.
+For FP32 relaxation, use `min_style fire`. Small energy differences can be
+noisy enough for `min_style cg` to stop early. Use FP64 for tight relaxations
+and finite differences.

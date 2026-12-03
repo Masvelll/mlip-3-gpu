@@ -4,14 +4,47 @@
 
 # output file for config makefile.
 MKFILE=make/config.mk
+TMPMKFILE=""
+PROBEDIR=""
+
+Cleanup() {
+  [ -n "${TMPMKFILE}" ] && rm -f "${TMPMKFILE}"
+  [ -n "${PROBEDIR}" ] && rm -rf "${PROBEDIR}"
+}
+trap Cleanup EXIT
+
+# Explicit VAR=VALUE overrides (only from command-line arguments, so ambient
+# module/conda environment variables such as nvhpc's CC/CXX/FC do not hijack builds)
+user_cc=""
+user_cxx=""
+user_fc=""
+user_cc_mpi=""
+user_cxx_mpi=""
+user_fc_mpi=""
+user_nvcc=""
+user_cuda_host_cxx=""
+user_cuda_libdir=""
+user_cuda_incdir=""
+user_cppflags=""
+user_cxxflags=""
+user_ccflags=""
+user_fflags=""
+user_ldflags=""
+user_nvccflags=""
+user_flibs=""
+user_flibs_set=0
+mklroot="${MKLROOT:-}"
 
 # Defaults
 # prefix=/usr/local
 prefix=.
 debug=
 mpi=0
+no_mpi=0
 compiler=gnu
+compiler_explicit=0
 blas=embedded
+blas_explicit=0
 blasroot=
 public=
 selftest=1
@@ -25,89 +58,507 @@ avx=0
 # halt
 Halt() { echo -e "Error: $*" 1>&2; exit 1; }
 
-# check installed package
-Check() { which ${1} 2> /dev/null; }
+# check installed command
+Check() { command -v "$1" 2> /dev/null; }
 
 # usage output function
-Usage() 
+Usage()
 {
-  echo $header
-  cat >&1 <<EndUsage 
-Usage: ./configure [options]
+  cat >&1 <<EndUsage
+Usage: ./configure [options] [VAR=VALUE ...]
 Options:
   --prefix=<path>              installation prefix
   --no-mpi                     disable MPI libraries [autodetect]
   --no-selftest                disable selftest implementation
   --heavytests                 include heavy shell tests
   --enable-debug               include debug symbols [no]
-  --compiler=[intel|gnu]       which compilers to use [autodetect]
-  --gpu[=sm_XX[,sm_YY...]]     enable GPU (CUDA) MTP inference; arch defaults to sm_80 (A100);
-                               a list builds a fat binary, e.g. --gpu=sm_35,sm_80 (K40 + A100,
-                               needs CUDA <= 11.8 for sm_35)
-  --avx                        compile C++ with -mavx: same results, about 5% faster MD and
-                               10-15% faster training on AVX CPUs (e.g. Xeon E5 v2); the
-                               binaries then need AVX on every node that runs them
+  --compiler=[gnu|intel|oneapi|clang]
+                               compiler preset [autodetect]
+  --gpu[=sm_XX[,sm_YY...]]     enable GPU (CUDA) MTP inference and training; arch defaults to
+                               sm_80 (A100); a comma-separated list builds a fat binary,
+                               e.g. --gpu=sm_35,sm_80 (sm_35 needs CUDA <= 11.8)
+  --avx                        compile C++ with -mavx (x86-64 only); binaries then require
+                               AVX on every CPU that runs them
   --blas=NAME                  BLAS library [autodetect]
+  --blas-root=<path>           installation prefix for OpenBLAS
+
 BLAS option names:
-  mkl                          Intel MKL library
-  openblas                     OpenBLAS library
-  embedded                     Embedded BLAS 
+  mkl                          Intel MKL library (uses MKLROOT)
+  openblas                     OpenBLAS library (optional --blas-root=<path>)
+  embedded                     Bundled Fortran/C BLAS
+  none                         Pure C++ fallback (-DMLIP_NOBLAS, no Fortran required)
+
+Optional overrides (as VAR=VALUE arguments to ./configure):
+  CC, CXX, FC                  serial C, C++, and Fortran compilers
+  CC_MPI, CXX_MPI, FC_MPI      MPI C, C++, and Fortran wrappers
+  NVCC, CUDA_HOST_CXX          CUDA compiler and host compiler passed to nvcc -ccbin
+  CUDA_LIBDIR, CUDA_INCDIR     CUDA runtime library and header directories
+  MKLROOT                      Intel MKL root directory (also read from environment)
+  CPPFLAGS, CXXFLAGS, CFLAGS (or CCFLAGS), FFLAGS, LDFLAGS, NVCCFLAGS, FLIBS
 EndUsage
   exit 1
 }
 
-# autodetect mpi support
-test $(Check mpicc) && mpi=1
-# autodetect compiler and blas library ( intel and mkl only )
-test $(Check icc) && compiler="intel"
-[[ "${compiler}" = "intel" ]] && test ${MKLROOT} && blas=mkl
+# Parse command-line options and VAR=VALUE overrides
+for arg in "$@"; do
+    case "${arg}" in
+    --prefix=* )
+        prefix="${arg#--prefix=}" ;;
+    --no-mpi )
+        no_mpi=1 ;;
+    --no-selftest )
+        selftest=0 ;;
+    --enable-debug )
+        debug=1 ;;
+    --compiler=* )
+        compiler="${arg#--compiler=}"
+        compiler_explicit=1 ;;
+    --blas=* )
+        blas="${arg#--blas=}"
+        blas_explicit=1 ;;
+    --blas-root=* )
+        blasroot="${arg#--blas-root=}" ;;
+    --heavytests )
+        heavytests=1 ;;
+    --gpu )
+        gpu=1 ;;
+    --gpu=* )
+        gpu=1
+        gpu_arch="${arg#--gpu=}" ;;
+    --avx )
+        avx=1 ;;
+    --help|-h )
+        Usage ;;
+    CC=* )            user_cc="${arg#CC=}" ;;
+    CXX=* )           user_cxx="${arg#CXX=}" ;;
+    FC=* )            user_fc="${arg#FC=}" ;;
+    CC_MPI=* )        user_cc_mpi="${arg#CC_MPI=}" ;;
+    CXX_MPI=* )       user_cxx_mpi="${arg#CXX_MPI=}" ;;
+    FC_MPI=* )        user_fc_mpi="${arg#FC_MPI=}" ;;
+    NVCC=* )          user_nvcc="${arg#NVCC=}" ;;
+    CUDA_HOST_CXX=* ) user_cuda_host_cxx="${arg#CUDA_HOST_CXX=}" ;;
+    CUDA_LIBDIR=* )   user_cuda_libdir="${arg#CUDA_LIBDIR=}" ;;
+    CUDA_INCDIR=* )   user_cuda_incdir="${arg#CUDA_INCDIR=}" ;;
+    CPPFLAGS=* )      user_cppflags="${arg#CPPFLAGS=}" ;;
+    CXXFLAGS=* )      user_cxxflags="${arg#CXXFLAGS=}" ;;
+    CFLAGS=* )        user_ccflags="${user_ccflags:+${user_ccflags} }${arg#CFLAGS=}" ;;
+    CCFLAGS=* )       user_ccflags="${user_ccflags:+${user_ccflags} }${arg#CCFLAGS=}" ;;
+    FFLAGS=* )        user_fflags="${arg#FFLAGS=}" ;;
+    LDFLAGS=* )       user_ldflags="${arg#LDFLAGS=}" ;;
+    NVCCFLAGS=* )     user_nvccflags="${arg#NVCCFLAGS=}" ;;
+    FLIBS=* )         user_flibs="${arg#FLIBS=}"; user_flibs_set=1 ;;
+    MKLROOT=* )       mklroot="${arg#MKLROOT=}" ;;
+    * ) Halt "unknown option - \"$arg\"." ;;
+    esac
+done
 
-#[[ "`make has-feature WHAT=second-expansion`" != "second-expansion" ]] \
-#    && { echo -e "Your make does not support second-expansion. This is unexpected. Please contact the developers."; exit 1; }
+# Autodetect compiler preset if not explicitly chosen
+if [ "${compiler_explicit}" = 0 ]; then
+    if [ -n "${user_cxx}" ]; then
+        cxx_base=$(basename "${user_cxx%% *}")
+        case "${cxx_base}" in
+            *icpx* )    compiler="oneapi" ;;
+            *icpc* )    compiler="intel" ;;
+            *clang++* ) compiler="clang" ;;
+            * )         compiler="gnu" ;;
+        esac
+    else
+        if Check icc >/dev/null; then
+            compiler="intel"
+        elif Check icpx >/dev/null; then
+            compiler="oneapi"
+        elif Check g++ >/dev/null; then
+            compiler="gnu"
+        elif Check clang++ >/dev/null; then
+            compiler="clang"
+        else
+            compiler="gnu"
+        fi
+    fi
+fi
 
-# LP64 or non-LP64 for the Intel MKL
-arch=$(arch)
+# Autodetect MPI support unless --no-mpi was passed
+if [ "${no_mpi}" = 0 ]; then
+    if [ -n "${user_cxx_mpi}" ] || [ -n "${user_cc_mpi}" ] || [ -n "${user_fc_mpi}" ]; then
+        mpi=1
+    elif [ "${compiler}" = "oneapi" ] && Check mpiicpx >/dev/null; then
+        mpi=1
+    elif [ "${compiler}" = "intel" ] && Check mpiicpc >/dev/null; then
+        mpi=1
+    elif Check mpicxx >/dev/null || Check mpicc >/dev/null; then
+        mpi=1
+    fi
+fi
+
+# LP64 or non-LP64 for Intel MKL
+arch=$(uname -m)
 if [[ "${arch}" == i386 || "${arch}" == i486 || "${arch}" == i586 || "${arch}" == i686 ]]; then
   arch_lp64=0
 else
   arch_lp64=1
 fi
 
-# options
-for arg in "$@"; do
-    case "${arg}" in
-    --prefix=* )
-        prefix=$(echo $arg | sed 's/--prefix=//') ;;
-    --no-mpi )
-        mpi=0 ;;
-    --no-selftest )
-        selftest=0 ;;
-    --enable-debug )
-        debug=1 ;;
-    --compiler=* )
-        compiler=$(echo $arg | sed 's/--compiler=//') ;;
-    --blas=*)
-        blas=$(echo $arg | sed 's/--blas=//') ;;
-    --blas-root=* )
-        blasroot=$(echo $arg | sed 's/--blas-root=//') ;;
-    --heavytests )
-        heavytests=1 ;;
-    --gpu )
-        gpu=1 ;;
-    --gpu=* )
-        gpu=1; gpu_arch=$(echo $arg | sed 's/--gpu=//') ;;
-    --avx )
-        avx=1 ;;
-    --help )
-        Usage ;;
+# Select default serial and MPI compilers for the chosen preset
+default_mpi_fc="mpif90"
+Check mpifc >/dev/null && default_mpi_fc="mpifc"
 
-    * ) Halt "unknown option - \"$arg\"." ;;
-    esac
-done
+case "${compiler}" in
+    intel )
+        cfg_cc="icc"
+        cfg_cxx="icpc"
+        cfg_fc="ifort"
+        if Check mpiicpc >/dev/null; then
+            cfg_cc_mpi="mpiicc"
+            cfg_cxx_mpi="mpiicpc"
+            cfg_fc_mpi="mpiifort"
+        else
+            cfg_cc_mpi="mpicc"
+            cfg_cxx_mpi="mpicxx"
+            cfg_fc_mpi="${default_mpi_fc}"
+        fi
+        ;;
+    oneapi )
+        cfg_cc="icx"
+        cfg_cxx="icpx"
+        if Check ifx >/dev/null; then
+            cfg_fc="ifx"
+        elif Check ifort >/dev/null; then
+            cfg_fc="ifort"
+        elif Check gfortran >/dev/null; then
+            cfg_fc="gfortran"
+        else
+            cfg_fc="ifx"
+        fi
+        if Check mpiicpx >/dev/null; then
+            cfg_cc_mpi="mpiicx"
+            cfg_cxx_mpi="mpiicpx"
+            if Check mpiifx >/dev/null; then
+                cfg_fc_mpi="mpiifx"
+            elif Check mpiifort >/dev/null; then
+                cfg_fc_mpi="mpiifort"
+            else
+                cfg_fc_mpi="${default_mpi_fc}"
+            fi
+        elif Check mpiicpc >/dev/null; then
+            cfg_cc_mpi="mpiicc"
+            cfg_cxx_mpi="mpiicpc"
+            cfg_fc_mpi="mpiifort"
+        else
+            cfg_cc_mpi="mpicc"
+            cfg_cxx_mpi="mpicxx"
+            cfg_fc_mpi="${default_mpi_fc}"
+        fi
+        ;;
+    gnu )
+        cfg_cc="gcc"
+        cfg_cxx="g++"
+        cfg_fc="gfortran"
+        cfg_cc_mpi="mpicc"
+        cfg_cxx_mpi="mpicxx"
+        cfg_fc_mpi="${default_mpi_fc}"
+        ;;
+    clang )
+        cfg_cc="clang"
+        cfg_cxx="clang++"
+        if Check gfortran >/dev/null; then
+            cfg_fc="gfortran"
+        elif Check flang >/dev/null; then
+            cfg_fc="flang"
+        else
+            cfg_fc="gfortran"
+        fi
+        cfg_cc_mpi="mpicc"
+        cfg_cxx_mpi="mpicxx"
+        cfg_fc_mpi="${default_mpi_fc}"
+        ;;
+    * ) Halt "unknown compiler \"${compiler}\" (supported: gnu, intel, oneapi, clang)." ;;
+esac
 
+# Apply user compiler overrides (in MPI builds, if only *_MPI was provided, reuse it for serial BLAS rules too)
+[ -n "${user_cc}" ]      && cfg_cc="${user_cc}"
+[ -n "${user_cxx}" ]     && cfg_cxx="${user_cxx}"
+[ -n "${user_fc}" ]      && cfg_fc="${user_fc}"
+[ -n "${user_cc_mpi}" ]  && cfg_cc_mpi="${user_cc_mpi}"
+[ -n "${user_cxx_mpi}" ] && cfg_cxx_mpi="${user_cxx_mpi}"
+[ -n "${user_fc_mpi}" ]  && cfg_fc_mpi="${user_fc_mpi}"
+if [ "${mpi}" = 1 ]; then
+    [ -n "${user_cc_mpi}" ]  && [ -z "${user_cc}" ]  && cfg_cc="${user_cc_mpi}"
+    [ -n "${user_cxx_mpi}" ] && [ -z "${user_cxx}" ] && cfg_cxx="${user_cxx_mpi}"
+    [ -n "${user_fc_mpi}" ]  && [ -z "${user_fc}" ]  && cfg_fc="${user_fc_mpi}"
+fi
+
+# Autodetect BLAS library if not explicitly chosen
+if [ "${blas_explicit}" = 0 ]; then
+    if [[ "${compiler}" == "intel" || "${compiler}" == "oneapi" ]] && [ -n "${mklroot}" ]; then
+        blas="mkl"
+    else
+        have_blas_tools=1
+        Check "${cfg_fc%% *}" >/dev/null || have_blas_tools=0
+        Check "${cfg_cc%% *}" >/dev/null || have_blas_tools=0
+        if [ "${mpi}" = 1 ]; then
+            Check "${cfg_fc_mpi%% *}" >/dev/null || have_blas_tools=0
+            Check "${cfg_cc_mpi%% *}" >/dev/null || have_blas_tools=0
+        fi
+        if [ "${have_blas_tools}" = 1 ]; then
+            blas="embedded"
+        else
+            blas="none"
+            echo "Note: Fortran/C compiler for bundled BLAS not found; using pure C++ fallback (--blas=none)."
+        fi
+    fi
+fi
+
+# Probe the selected C++ and Fortran compilers together to find the Fortran runtime library
+# needed to link blas/xerbla.f (writes and stops) when using embedded BLAS.
+ProbeFortranRuntime() {
+    local cxx_cmd fc_primary fc_secondary xerbla_src
+    if [ "${mpi}" = 1 ]; then
+        cxx_cmd="${cfg_cxx_mpi}"
+        fc_primary="${cfg_fc_mpi}"
+        fc_secondary="${cfg_fc}"
+    else
+        cxx_cmd="${cfg_cxx}"
+        fc_primary="${cfg_fc}"
+        fc_secondary=""
+    fi
+
+    Check "${cxx_cmd%% *}" >/dev/null \
+        || Halt "C++ compiler '${cxx_cmd}' not found in PATH."
+    Check "${fc_primary%% *}" >/dev/null \
+        || Halt "Fortran compiler '${fc_primary}' not found in PATH (pass FC=... / FC_MPI=... or use --blas=none)."
+    if [ -n "${fc_secondary}" ] && [ "${fc_secondary}" != "${fc_primary}" ]; then
+        Check "${fc_secondary%% *}" >/dev/null \
+            || Halt "Fortran compiler '${fc_secondary}' not found in PATH (pass FC=... or use --blas=none)."
+    fi
+
+    PROBEDIR=$(mktemp -d "${TMPDIR:-/tmp}/mlip_fc_probe.XXXXXX") \
+        || Halt "failed to create temporary directory for compiler probe."
+
+    if [ -f blas/xerbla.f ]; then
+        xerbla_src="blas/xerbla.f"
+    else
+        xerbla_src="${PROBEDIR}/xerbla.f"
+        cat > "${xerbla_src}" <<'FEOF'
+      SUBROUTINE XERBLA( SRNAME, INFO )
+      CHARACTER*(*) SRNAME
+      INTEGER INFO
+      WRITE( *, * ) SRNAME, INFO
+      STOP
+      END
+FEOF
+    fi
+
+    cat > "${PROBEDIR}/main.cpp" <<'CEOF'
+extern "C" void xerbla_(const char*, const int*, int);
+int main() {
+    volatile int call = 0;
+    int info = 1;
+    if (call) xerbla_("TEST", &info, 4);
+    return 0;
+}
+CEOF
+
+    if ! ${fc_primary} -O3 -fPIC ${user_fflags} -c "${xerbla_src}" -o "${PROBEDIR}/xerbla1.o" >/dev/null 2>&1; then
+        Halt "failed to compile bundled Fortran BLAS probe with '${fc_primary}' (pass FC=... / FC_MPI=... or use --blas=none)."
+    fi
+    if [ -n "${fc_secondary}" ] && [ "${fc_secondary}" != "${fc_primary}" ]; then
+        if ! ${fc_secondary} -O3 -fPIC ${user_fflags} -c "${xerbla_src}" -o "${PROBEDIR}/xerbla2.o" >/dev/null 2>&1; then
+            Halt "failed to compile bundled Fortran BLAS probe with '${fc_secondary}' (pass FC=... or use --blas=none)."
+        fi
+    fi
+    if ! ${cxx_cmd} -O3 -std=c++11 -fPIC ${user_cppflags} ${user_cxxflags} -c "${PROBEDIR}/main.cpp" -o "${PROBEDIR}/main.o" >/dev/null 2>&1; then
+        Halt "failed to compile C++11 probe with '${cxx_cmd}' (check compiler or pass CXX=... / CXX_MPI=...)."
+    fi
+
+    local cand found=0
+    for cand in "" "-lgfortran" "-lifcore" "-lflang_rt.runtime" "-lFortranRuntime" "-lnvf"; do
+        if ${cxx_cmd} "${PROBEDIR}/main.o" "${PROBEDIR}/xerbla1.o" ${user_ldflags} ${cand} -o "${PROBEDIR}/probe" >/dev/null 2>&1; then
+            if [ -n "${fc_secondary}" ] && [ "${fc_secondary}" != "${fc_primary}" ]; then
+                if ! ${cxx_cmd} "${PROBEDIR}/main.o" "${PROBEDIR}/xerbla2.o" ${user_ldflags} ${cand} -o "${PROBEDIR}/probe2" >/dev/null 2>&1; then
+                    continue
+                fi
+            fi
+            linklib="${cand}"
+            found=1
+            break
+        fi
+    done
+
+    if [ "${found}" = 0 ]; then
+        Halt "could not determine Fortran runtime library to link '${fc_primary}' objects with '${cxx_cmd}'; pass FLIBS=<flags> (e.g. FLIBS=-lgfortran) or use --blas=none."
+    fi
+}
+
+# Validate BLAS configuration before touching make/config.mk
+linklib=""
+interface_syslib=""
+mkl_link=""
+openblas_inc=""
+openblas_link=""
+blas_note=""
+
+case "${blas}" in
+    mkl )
+        [ -n "${mklroot}" ] || Halt "--blas=mkl requires MKLROOT to be set."
+        [ -d "${mklroot}" ] && mklroot=$(cd "${mklroot}" && pwd)
+        [ -f "${mklroot}/include/mkl_cblas.h" ] \
+            || Halt "could not locate mkl_cblas.h under '${mklroot}/include'; check MKLROOT."
+        if [ "${arch_lp64}" = 1 ]; then
+            mkllib="intel64"
+        else
+            mkllib="ia32"
+        fi
+        if [ -e "${mklroot}/lib/${mkllib}/libmkl_rt.so" ] || [ -e "${mklroot}/lib/${mkllib}/libmkl_rt.dylib" ] || [ -e "${mklroot}/lib/${mkllib}/libmkl_rt.a" ]; then
+            mkllibdir="${mklroot}/lib/${mkllib}"
+        elif [ -e "${mklroot}/lib/libmkl_rt.so" ] || [ -e "${mklroot}/lib/libmkl_rt.dylib" ] || [ -e "${mklroot}/lib/libmkl_rt.a" ]; then
+            mkllibdir="${mklroot}/lib"
+        else
+            Halt "could not locate libmkl_rt in '${mklroot}/lib/${mkllib}' or '${mklroot}/lib'; check MKLROOT."
+        fi
+        mkl_link="-L${mkllibdir} -Wl,-rpath,${mkllibdir} -lmkl_rt"
+        interface_syslib="${mkl_link}"
+        if [[ "${compiler}" != "intel" && "${compiler}" != "oneapi" ]]; then
+            blas_note="Note: with non-Intel compilers and libmkl_rt, set MKL_THREADING_LAYER=SEQUENTIAL (or GNU) at runtime if MKL reports missing OpenMP symbols."
+        fi
+        ;;
+    openblas )
+        if [ -n "${blasroot}" ]; then
+            [ -d "${blasroot}" ] || Halt "OpenBLAS directory '${blasroot}' does not exist; check --blas-root."
+            blasroot=$(cd "${blasroot}" && pwd)
+            if [ -f "${blasroot}/include/openblas/cblas.h" ]; then
+                openblas_inc="${blasroot}/include/openblas"
+            elif [ -f "${blasroot}/include/cblas.h" ]; then
+                openblas_inc="${blasroot}/include"
+            else
+                Halt "could not locate cblas.h under '${blasroot}/include'; check --blas-root."
+            fi
+            if [ -f "${blasroot}/lib/libopenblas.a" ]; then
+                openblas_link="${blasroot}/lib/libopenblas.a -lpthread"
+            elif [ -f "${blasroot}/lib64/libopenblas.a" ]; then
+                openblas_link="${blasroot}/lib64/libopenblas.a -lpthread"
+            elif [ -e "${blasroot}/lib/libopenblas.so" ] || [ -e "${blasroot}/lib/libopenblas.dylib" ]; then
+                openblas_link="-L${blasroot}/lib -Wl,-rpath,${blasroot}/lib -lopenblas"
+            elif [ -e "${blasroot}/lib64/libopenblas.so" ]; then
+                openblas_link="-L${blasroot}/lib64 -Wl,-rpath,${blasroot}/lib64 -lopenblas"
+            else
+                Halt "could not locate libopenblas under '${blasroot}/lib' or '${blasroot}/lib64'; check --blas-root."
+            fi
+        else
+            for incdir in \
+                /usr/include/openblas \
+                /usr/include/x86_64-linux-gnu/openblas-pthread \
+                /usr/include/x86_64-linux-gnu/openblas-openmp \
+                /usr/include/aarch64-linux-gnu/openblas-pthread \
+                /usr/include/aarch64-linux-gnu/openblas-openmp; do
+                if [ -f "${incdir}/cblas.h" ]; then
+                    openblas_inc="${incdir}"
+                    break
+                fi
+            done
+            openblas_link="-lopenblas"
+        fi
+        interface_syslib="${openblas_link}"
+        ;;
+    embedded )
+        if [ "${user_flibs_set}" = 1 ]; then
+            linklib="${user_flibs}"
+        else
+            ProbeFortranRuntime
+        fi
+        interface_syslib="${linklib}"
+        ;;
+    none )
+        interface_syslib=""
+        ;;
+    * ) Halt "unknown BLAS library name \"${blas}\" (supported: embedded, mkl, openblas, none)." ;;
+esac
+
+# Carry user LDFLAGS (e.g. -fopenmp for static OpenBLAS or custom runtime libs) into INTERFACE_SYSLIB
+if [ -n "${user_ldflags}" ]; then
+    if [ -n "${interface_syslib}" ]; then
+        interface_syslib="${interface_syslib} ${user_ldflags}"
+    else
+        interface_syslib="${user_ldflags}"
+    fi
+fi
+
+# Validate CUDA configuration before touching make/config.mk
+nvcc=""
+cuda_libdir=""
+cuda_incdir=""
+nvccflags=""
+if [ "${gpu}" = 1 ]; then
+    if [ -n "${user_nvcc}" ]; then
+        nvcc=$(Check "${user_nvcc}")
+        [ -z "${nvcc}" ] && Halt "--gpu requested with NVCC='${user_nvcc}', but it was not found."
+    else
+        nvcc=$(Check nvcc)
+        [ -z "${nvcc}" ] && Halt "--gpu requested but 'nvcc' not found in PATH."
+    fi
+    nvccdir=$(dirname "${nvcc}")
+    cudaroot=$(dirname "${nvccdir}")
+
+    if [ -n "${user_cuda_libdir}" ]; then
+        cuda_libdir="${user_cuda_libdir}"
+        [ -d "${cuda_libdir}" ] && cuda_libdir=$(cd "${cuda_libdir}" && pwd)
+    elif [ -e "${cudaroot}/lib64/libcudart.so" ]; then
+        cuda_libdir="${cudaroot}/lib64"
+    elif [ -e "${cudaroot}/lib/libcudart.so" ]; then
+        cuda_libdir="${cudaroot}/lib"
+    else
+        cand=$(ls "${cudaroot}"/targets/*/lib/libcudart.so 2>/dev/null | sort -V | tail -1)
+        if [ -z "${cand}" ]; then
+            cand=$(ls "${cudaroot}"/../cuda/*/targets/*/lib/libcudart.so 2>/dev/null | sort -V | tail -1)
+        fi
+        if [ -z "${cand}" ] && [ -e "${cudaroot}/lib/x86_64-linux-gnu/libcudart.so" ]; then
+            cand="${cudaroot}/lib/x86_64-linux-gnu/libcudart.so"
+        fi
+        if [ -z "${cand}" ] && [ -e "${cudaroot}/lib/aarch64-linux-gnu/libcudart.so" ]; then
+            cand="${cudaroot}/lib/aarch64-linux-gnu/libcudart.so"
+        fi
+        if [ -n "${cand}" ] && [ -e "${cand}" ]; then
+            cuda_libdir=$(dirname "${cand}")
+        fi
+    fi
+    if [ -z "${cuda_libdir}" ] || [ ! -d "${cuda_libdir}" ] || \
+       { [ ! -e "${cuda_libdir}/libcudart.so" ] && [ ! -e "${cuda_libdir}/libcudart.a" ]; }; then
+        Halt "could not locate libcudart in '${cuda_libdir:-<none>}' (near ${nvcc}); set CUDA_LIBDIR=/path/to/cuda/lib."
+    fi
+
+    if [ -n "${user_cuda_incdir}" ]; then
+        cuda_incdir="${user_cuda_incdir}"
+        [ -d "${cuda_incdir}" ] && cuda_incdir=$(cd "${cuda_incdir}" && pwd)
+    elif [ -f "$(dirname "${cuda_libdir}")/include/cuda_runtime.h" ]; then
+        cuda_incdir="$(dirname "${cuda_libdir}")/include"
+    elif [ -f "${cudaroot}/include/cuda_runtime.h" ]; then
+        cuda_incdir="${cudaroot}/include"
+    else
+        cuda_incdir="$(dirname "${cuda_libdir}")/include"
+    fi
+    if [ -z "${cuda_incdir}" ] || [ ! -f "${cuda_incdir}/cuda_runtime.h" ]; then
+        Halt "could not locate cuda_runtime.h in '${cuda_incdir:-<none>}' (near ${nvcc}); set CUDA_INCDIR=/path/to/cuda/include."
+    fi
+
+    archflags=""
+    for a in $(echo "${gpu_arch}" | tr ',' ' '); do
+        n="${a#sm_}"
+        archflags="${archflags} -gencode arch=compute_${n},code=sm_${n}"
+    done
+    nvccflags="-O3${archflags} -Wno-deprecated-gpu-targets --std=c++14 -Xcompiler -fPIC"
+    if [ -n "${user_cuda_host_cxx}" ]; then
+        nvccflags="${nvccflags} -ccbin ${user_cuda_host_cxx}"
+    fi
+    if [ -n "${user_nvccflags}" ]; then
+        nvccflags="${nvccflags} ${user_nvccflags}"
+    fi
+fi
+
+# All validations passed; write atomically via a temporary file
 echo 'Generating makefile configuration ...'
+mkdir -p "$(dirname "${MKFILE}")" || Halt "failed to create directory for ${MKFILE}."
+TMPMKFILE="${MKFILE}.tmp.$$"
 
-cat > ${MKFILE} <<MKEOF
+cat > "${TMPMKFILE}" <<MKEOF
 # Directories
 PREFIX = $prefix
 BIN_DIR = \$(PREFIX)/bin
@@ -115,184 +566,142 @@ OBJ_DIR = \$(PREFIX)/obj
 LIB_DIR = \$(PREFIX)/lib
 MKEOF
 
-if [ "${debug}" == 1 ]; then
+if [ "${debug}" = 1 ]; then
   debugflag="-DDEBUG -g"
 fi
 
-case "${compiler}" in
-    intel )
-        echo "" >> ${MKFILE}
-        echo "# MPI Compilers" >> ${MKFILE}
-        if [ $mpi = 1 ]; then
-            echo "CC_MPI  = mpiicc #for C" >> ${MKFILE}
-            echo "CXX_MPI = mpiicpc #for C++" >> ${MKFILE}
-            echo "FC_MPI  = mpiifort #for fortran" >> ${MKFILE}
-        fi
-        echo "" >> ${MKFILE}
-        echo "# Serial Compilers" >> ${MKFILE}
-        echo "CC  = icc #for C" >> ${MKFILE}
-        echo "CXX = icpc #for C++" >> ${MKFILE}
-        echo "FC  = ifort #for fortran" >> ${MKFILE}
-        if [ $mpi = 1 ]; then
-            CC="mpiicc"
-            CXX="mpiicpc"
-        else
-            CC="icc"
-            CXX="icpc"
-        fi
-        ;;
-    gnu )
-        echo "" >> ${MKFILE}
-        echo "# MPI Compilers" >> ${MKFILE}
-        if [ $mpi = 1 ]; then
-            fc=mpif90;
-            test $(Check mpifc) && fc=mpifc
-            echo "CC_MPI  = mpicc  #for C" >> ${MKFILE}
-            echo "CXX_MPI = mpicxx  #for C++" >> ${MKFILE}
-            echo "FC_MPI  = ${fc}  #for fortran" >> ${MKFILE}
-        fi
-        echo "" >> ${MKFILE}
-        echo "# Serial Compilers" >> ${MKFILE}
-        echo "CC  = gcc  #for C" >> ${MKFILE}
-        echo "CXX = g++  #for C++" >> ${MKFILE}
-        echo "FC  = gfortran #for fortran" >> ${MKFILE}
-        if [ $mpi = 1 ]; then
-            CC="mpicc"
-            CXX="mpicxx"
-        else
-            CC="gcc"
-            CXX="g++"
-        fi
-        ;;
-    * ) Halt "unknown compiler \"${compiler}\"." ;;
-esac
-echo "" >> ${MKFILE}
-echo "# Compile and link flags" >> ${MKFILE}
-echo "# CPPFLAGS are preprocessor flags" >> ${MKFILE}
-echo "# CXXFLAGS are c++ compiler flags" >> ${MKFILE}
-echo "# CCFLAGS are c compiler flags" >> ${MKFILE}
-echo "# FFLAGS are flags for fortran compiler" >> ${MKFILE}
-echo "# LDFLAGS are flags for linker" >> ${MKFILE}
-echo "CPPFLAGS += ${debugflag}" >> ${MKFILE}
-echo "CXXFLAGS += -O3 -std=c++11 -fPIC" >> ${MKFILE}
-echo "CCFLAGS += -O3 -fPIC" >> ${MKFILE}
-echo "FFLAGS += -O3 -fPIC ${debugflag}" >> ${MKFILE}
-if [ "${mpi}" == 1 ]; then
-	echo "# Flag for mpi preprocessor" >> ${MKFILE}
-	echo "CPPFLAGS_MPI += -DMLIP_MPI" >> ${MKFILE}
+echo "" >> "${TMPMKFILE}"
+echo "# MPI Compilers" >> "${TMPMKFILE}"
+if [ "${mpi}" = 1 ]; then
+    echo "CC_MPI  = ${cfg_cc_mpi} #for C" >> "${TMPMKFILE}"
+    echo "CXX_MPI = ${cfg_cxx_mpi} #for C++" >> "${TMPMKFILE}"
+    echo "FC_MPI  = ${cfg_fc_mpi} #for fortran" >> "${TMPMKFILE}"
 fi
-echo "# Flag for compilation of developer version" >> ${MKFILE}
+echo "" >> "${TMPMKFILE}"
+echo "# Serial Compilers" >> "${TMPMKFILE}"
+echo "CC  = ${cfg_cc} #for C" >> "${TMPMKFILE}"
+echo "CXX = ${cfg_cxx} #for C++" >> "${TMPMKFILE}"
+echo "FC  = ${cfg_fc} #for fortran" >> "${TMPMKFILE}"
 
-if [ "${mpi}" == 1 ]; then
-	echo "# Compile mpi version" >> ${MKFILE}
-	echo "USE_MPI = 1" >> ${MKFILE}
-else 
-	echo "# Compile mpi version" >> ${MKFILE}
-	echo "USE_MPI = 0" >> ${MKFILE}
+echo "" >> "${TMPMKFILE}"
+echo "# Compile and link flags" >> "${TMPMKFILE}"
+echo "# CPPFLAGS are preprocessor flags" >> "${TMPMKFILE}"
+echo "# CXXFLAGS are c++ compiler flags" >> "${TMPMKFILE}"
+echo "# CCFLAGS are c compiler flags" >> "${TMPMKFILE}"
+echo "# FFLAGS are flags for fortran compiler" >> "${TMPMKFILE}"
+echo "# LDFLAGS are flags for linker" >> "${TMPMKFILE}"
+echo "CPPFLAGS += ${debugflag}" >> "${TMPMKFILE}"
+echo "CXXFLAGS += -O3 -std=c++11 -fPIC" >> "${TMPMKFILE}"
+echo "CCFLAGS += -O3 -fPIC" >> "${TMPMKFILE}"
+echo "FFLAGS += -O3 -fPIC ${debugflag}" >> "${TMPMKFILE}"
+if [ "${mpi}" = 1 ]; then
+    echo "# Flag for mpi preprocessor" >> "${TMPMKFILE}"
+    echo "CPPFLAGS_MPI += -DMLIP_MPI" >> "${TMPMKFILE}"
 fi
-if [ "${selftest}" == 0 ]; then
-	echo "# No running of test suite" >> ${MKFILE}
-	cxxflag+=" -DMLIP_NO_SELFTEST"  >> ${MKFILE}
+echo "# Flag for compilation of developer version" >> "${TMPMKFILE}"
+
+if [ "${mpi}" = 1 ]; then
+    echo "# Compile mpi version" >> "${TMPMKFILE}"
+    echo "USE_MPI = 1" >> "${TMPMKFILE}"
+else
+    echo "# Compile mpi version" >> "${TMPMKFILE}"
+    echo "USE_MPI = 0" >> "${TMPMKFILE}"
 fi
-if [ "${heavytests}" == 1 ]; then
-        echo "# Run heavy shell tests" >> ${MKFILE}
-        echo "RUN_HEAVY_TESTS = 1" >> ${MKFILE}
+if [ "${selftest}" = 0 ]; then
+    echo "# No running of test suite" >> "${TMPMKFILE}"
+    cxxflag+=" -DMLIP_NO_SELFTEST"
 fi
-if [ "${avx}" == 1 ]; then
-	echo "# AVX code generation (--avx)" >> ${MKFILE}
-	cxxflag+=" -mavx"
-	grep -qw avx /proc/cpuinfo 2> /dev/null \
-	    || echo "Warning: this CPU has no AVX; the --avx build will not run on it."
+if [ "${heavytests}" = 1 ]; then
+    echo "# Run heavy shell tests" >> "${TMPMKFILE}"
+    echo "RUN_HEAVY_TESTS = 1" >> "${TMPMKFILE}"
+fi
+if [ "${avx}" = 1 ]; then
+    echo "# AVX code generation (--avx)" >> "${TMPMKFILE}"
+    cxxflag+=" -mavx"
+    grep -qw avx /proc/cpuinfo 2> /dev/null \
+        || echo "Warning: this CPU has no AVX; the --avx build will not run on it."
 fi
 if [ -n "${cxxflag}" ]; then
-  echo "CXXFLAGS +=${cxxflag}" >> ${MKFILE}
+  echo "CXXFLAGS +=${cxxflag}" >> "${TMPMKFILE}"
 fi
 
-case "${compiler}" in
-    intel )
-        linklib="-lifcore"
-        pythonlibs="ifcore"
-        ;;
-    gnu )
-        #"FFLAGS += -fbounds-check"
-        linklib="-lgfortran"
-        pythonlibs="gfortran" 
-        ;;
-esac
 case "${blas}" in
-    mkl ) 
-        if [[ "${arch_lp64}" = 1 ]]; then
-            mkllib="intel64"
-        else
-            mkllib="ia32"
-        fi
-	echo "" >> ${MKFILE}
-	echo "# Flags for compilation using MKL BLAS" >> ${MKFILE}
-        echo "LDFLAGS += -L${MKLROOT}/lib/${mkllib} -lmkl_rt ${linklib}" >> ${MKFILE}
-        echo "CPPFLAGS += -I${MKLROOT}/include" >> ${MKFILE}
-        echo "CXXFLAGS += -DMLIP_INTEL_MKL " >> ${MKFILE}
-        pythonlibs+=" mkl_rt"
-        pythonlibdir="${MKLROOT}/lib/${mkllib}"
-        pythonincdir="${MKLROOT}/include"
+    mkl )
+        echo "" >> "${TMPMKFILE}"
+        echo "# Flags for compilation using MKL BLAS" >> "${TMPMKFILE}"
+        echo "USE_EMBEDDED_BLAS = 0" >> "${TMPMKFILE}"
+        echo "LDFLAGS += ${mkl_link}" >> "${TMPMKFILE}"
+        echo "CPPFLAGS += -I${mklroot}/include" >> "${TMPMKFILE}"
+        echo "CXXFLAGS += -DMLIP_INTEL_MKL" >> "${TMPMKFILE}"
         ;;
     openblas )
-	echo "" >> ${MKFILE}
-	echo "# Flags for compilation using OpenBLAS" >> ${MKFILE}
-        echo "LDFLAGS += -L${blasroot}/lib -l:libopenblas.a ${linklib}" >> ${MKFILE}
-        echo "CPPFLAGS += -I${blasroot}/include" >> ${MKFILE}
-        pythonlibs+=" :libopenblas.a"
-        pythonlibdir="${blasroot}/lib"
-        pythonincdir="${blasroot}/include"
+        echo "" >> "${TMPMKFILE}"
+        echo "# Flags for compilation using OpenBLAS" >> "${TMPMKFILE}"
+        echo "USE_EMBEDDED_BLAS = 0" >> "${TMPMKFILE}"
+        echo "LDFLAGS += ${openblas_link}" >> "${TMPMKFILE}"
+        if [ -n "${openblas_inc}" ]; then
+            echo "CPPFLAGS += -I${openblas_inc}" >> "${TMPMKFILE}"
+        fi
         ;;
     embedded )
-	echo "" >> ${MKFILE}
-	echo "# Flags for compilation using embedded BLAS" >> ${MKFILE}
-	echo "# Dependence on mlip_cblas and ${linklib}"  >> ${MKFILE}
-        echo "LDFLAGS += \$(LIB_DIR)/lib_mlip_cblas.a ${linklib}" >> ${MKFILE}
-	echo "# Include path to cblas"  >> ${MKFILE}
-        echo "CPPFLAGS += -Iblas/cblas" >> ${MKFILE}
-	echo "# Dependence on mlip_cblas" >> ${MKFILE}
-        echo "PREREQ = \$(LIB_DIR)/lib_mlip_cblas.a" >> ${MKFILE}
-        pythonlibs+=" _mlip_cblas"
-        pythonlibdir=""
-        pythonincdir="blas/cblas"
+        echo "" >> "${TMPMKFILE}"
+        echo "# Flags for compilation using embedded BLAS" >> "${TMPMKFILE}"
+        echo "USE_EMBEDDED_BLAS = 1" >> "${TMPMKFILE}"
+        if [ -n "${linklib}" ]; then
+            echo "LDFLAGS += \$(LIB_DIR)/lib_mlip_cblas.a ${linklib}" >> "${TMPMKFILE}"
+        else
+            echo "LDFLAGS += \$(LIB_DIR)/lib_mlip_cblas.a" >> "${TMPMKFILE}"
+        fi
+        echo "CPPFLAGS += -Iblas/cblas" >> "${TMPMKFILE}"
+        echo "PREREQ = \$(LIB_DIR)/lib_mlip_cblas.a" >> "${TMPMKFILE}"
         ;;
-    * ) Halt "unknown BLAS library name \"${blas}\"." ;;
+    none )
+        echo "" >> "${TMPMKFILE}"
+        echo "# Flags for pure C++ BLAS fallback (--blas=none)" >> "${TMPMKFILE}"
+        echo "USE_EMBEDDED_BLAS = 0" >> "${TMPMKFILE}"
+        echo "CPPFLAGS += -DMLIP_NOBLAS" >> "${TMPMKFILE}"
+        ;;
 esac
-
-if [ "${gpu}" == 1 ]; then
-    nvcc=$(Check nvcc)
-    [ -z "${nvcc}" ] && Halt "--gpu requested but 'nvcc' not found in PATH (load a CUDA module, e.g. 'module load nvhpc')."
-    nvccdir=$(dirname "${nvcc}")
-    cudaroot=$(dirname "${nvccdir}")
-    # Standard CUDA toolkit layout, else NVIDIA HPC SDK layout (.../cuda/<ver>/targets/<arch>/lib)
-    if [ -e "${cudaroot}/lib64/libcudart.so" ]; then
-        cuda_libdir="${cudaroot}/lib64"
-    elif [ -e "${cudaroot}/lib/libcudart.so" ]; then          # conda (nvidia channel) layout
-        cuda_libdir="${cudaroot}/lib"
-    else
-        cuda_libdir=$(dirname "$(ls ${cudaroot}/../cuda/*/targets/*/lib/libcudart.so 2>/dev/null | sort -V | tail -1)")
-    fi
-    [ -z "${cuda_libdir}" -o ! -d "${cuda_libdir}" ] && Halt "could not locate libcudart.so near ${nvcc}."
-    cuda_incdir="$(dirname "${cuda_libdir}")/include"
-
-    echo "" >> ${MKFILE}
-    echo "# GPU (CUDA) support (--gpu=${gpu_arch})" >> ${MKFILE}
-    echo "CUDA = 1" >> ${MKFILE}
-    archflags=""
-    for a in $(echo ${gpu_arch} | tr ',' ' '); do
-        n=$(echo $a | sed 's/^sm_//')
-        archflags="${archflags} -gencode arch=compute_${n},code=sm_${n}"
-    done
-    echo "NVCC = ${nvcc}" >> ${MKFILE}
-    echo "NVCCFLAGS = -O3${archflags} -Wno-deprecated-gpu-targets --std=c++14 -Xcompiler -fPIC" >> ${MKFILE}
-    echo "CUDA_LIBDIR = ${cuda_libdir}" >> ${MKFILE}
-    echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> ${MKFILE}
-    echo "LDFLAGS += -L\$(CUDA_LIBDIR) -lcudart -Wl,-rpath,\$(CUDA_LIBDIR)" >> ${MKFILE}
-    echo "Configured GPU support: arch=${gpu_arch}, libcudart in ${cuda_libdir}"
+if [ -n "${interface_syslib}" ]; then
+    echo "INTERFACE_SYSLIB = ${interface_syslib}" >> "${TMPMKFILE}"
+else
+    echo "INTERFACE_SYSLIB =" >> "${TMPMKFILE}"
 fi
 
-echo "" >> ${MKFILE}
-## echo "# Extra variables" >> ${MKFILE}
+if [ "${gpu}" = 1 ]; then
+    echo "" >> "${TMPMKFILE}"
+    echo "# GPU (CUDA) support (--gpu=${gpu_arch})" >> "${TMPMKFILE}"
+    echo "CUDA = 1" >> "${TMPMKFILE}"
+    echo "NVCC = ${nvcc}" >> "${TMPMKFILE}"
+    echo "NVCCFLAGS = ${nvccflags}" >> "${TMPMKFILE}"
+    echo "CUDA_LIBDIR = ${cuda_libdir}" >> "${TMPMKFILE}"
+    echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> "${TMPMKFILE}"
+    echo "LDFLAGS += -L\$(CUDA_LIBDIR) -lcudart -Wl,-rpath,\$(CUDA_LIBDIR)" >> "${TMPMKFILE}"
+fi
 
+# Append optional user flag overrides
+if [ -n "${user_cppflags}${user_cxxflags}${user_ccflags}${user_fflags}${user_ldflags}" ]; then
+    echo "" >> "${TMPMKFILE}"
+    echo "# User flag overrides" >> "${TMPMKFILE}"
+    [ -n "${user_cppflags}" ] && echo "CPPFLAGS += ${user_cppflags}" >> "${TMPMKFILE}"
+    [ -n "${user_cxxflags}" ] && echo "CXXFLAGS += ${user_cxxflags}" >> "${TMPMKFILE}"
+    [ -n "${user_ccflags}" ]  && echo "CCFLAGS += ${user_ccflags}" >> "${TMPMKFILE}"
+    [ -n "${user_fflags}" ]   && echo "FFLAGS += ${user_fflags}" >> "${TMPMKFILE}"
+    [ -n "${user_ldflags}" ]  && echo "LDFLAGS += ${user_ldflags}" >> "${TMPMKFILE}"
+fi
+
+echo "" >> "${TMPMKFILE}"
+mv -f "${TMPMKFILE}" "${MKFILE}" || Halt "failed to write ${MKFILE}."
+TMPMKFILE=""
+
+[ -n "${blas_note}" ] && echo "${blas_note}"
+[ "${gpu}" = 1 ] && echo "Configured GPU support: arch=${gpu_arch}, libcudart in ${cuda_libdir}"
+if [ "${mpi}" = 1 ]; then
+    echo "Configured MLIP: compiler=${compiler} (CXX_MPI=${cfg_cxx_mpi}), MPI=yes, BLAS=${blas}"
+    if [ -n "${user_cxx}" ] && [ -z "${user_cxx_mpi}" ]; then
+        echo "Note: MPI is enabled, so builds use CXX_MPI=${cfg_cxx_mpi} (not CXX=${cfg_cxx}); pass --no-mpi for a serial build or set CXX_MPI=... (or OMPI_CXX / MPICH_CXX / I_MPI_CXX)."
+    fi
+else
+    echo "Configured MLIP: compiler=${compiler} (CXX=${cfg_cxx}), MPI=no, BLAS=${blas}"
+fi
 echo 'Configuration complete.'

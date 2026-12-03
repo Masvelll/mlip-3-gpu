@@ -10,9 +10,9 @@
 > cd interface-lammps && ./install.sh <path-to-lammps> <lammps-target>
 > ```
 >
-> `preinstall.sh` picks up `../lib/lib_mlip_interface.a` automatically and, for a GPU
-> library, adds the CUDA runtime link flags from MLIP's `make/config.mk` (override with
-> `MLIP_CUDA_LIBDIR`). Extra LAMMPS packages: `LAMMPS_EXTRA_PACKAGES="REPLICA PHONON" ./install.sh ...`.
+> `preinstall.sh` picks up `../lib/lib_mlip_interface.a` automatically and imports the
+> BLAS/Fortran and CUDA runtime link flags from MLIP's `make/config.mk` (override with
+> `MLIP_SYSLIB` and `MLIP_CUDA_LIBDIR`). Extra LAMMPS packages: `LAMMPS_EXTRA_PACKAGES="REPLICA PHONON" ./install.sh ...`.
 > GPU inference is selected in the input with `pair_style mlip load_from=pot.mtp gpu=true`.
 > `precision=fp32` (default `fp64`) evaluates the atoms in single precision: faster on GPUs, for MD and
 > for relaxation with `min_style fire` only, not with `min_style cg` (see INSTALL.md of MLIP).
