@@ -16,6 +16,7 @@
 > GPU inference is selected in the input with `pair_style mlip load_from=pot.mtp gpu=true`.
 > `precision=fp32` (default `fp64`) evaluates the atoms in single precision: faster on GPUs, for MD and
 > for relaxation with `min_style fire` only, not with `min_style cg` (see INSTALL.md of MLIP).
+> Ready-to-run CPU, GPU, and FP32 input scripts using the bundled Cu potential are in [`example/`](example/README.md).
 > Upstream of this directory: https://gitlab.com/ivannovikov/interface-lammps-mlip-3 (GPL v2+).
 
 An interface between LAMMPS and MLIP (version 3).

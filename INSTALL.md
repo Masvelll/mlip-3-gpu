@@ -133,7 +133,9 @@ LAMMPS `make` target matching your toolchain (for example, `mpi`, `serial`,
 For a serial build, use `serial` (or `g++_serial`) as the target. The installer
 copies the resulting `lmp_<target>` executable to `interface-lammps/`. See the
 [bundled interface instructions](interface-lammps/README.md) for additional
-build options.
+build options, and [interface-lammps/example/README.md](interface-lammps/example/README.md)
+for ready-to-run CPU, GPU, and FP32 LAMMPS input scripts using the bundled Cu
+potential.
 
 To request GPU inference, set `gpu=true` in the LAMMPS input. For example,
 with a fitted potential named `pot.almtp`, use
