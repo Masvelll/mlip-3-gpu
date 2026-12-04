@@ -734,7 +734,11 @@ if [ "${gpu}" = 1 ]; then
     echo "NVCC = ${nvcc}" >> "${TMPMKFILE}"
     echo "NVCCFLAGS = ${nvccflags}" >> "${TMPMKFILE}"
     echo "CUDA_LIBDIR = ${cuda_libdir}" >> "${TMPMKFILE}"
-    echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> "${TMPMKFILE}"
+    if [ "${cuda_incdir}" != "/usr/include" ]; then
+        echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> "${TMPMKFILE}"
+    else
+        echo "CPPFLAGS += -DMLIP_CUDA" >> "${TMPMKFILE}"
+    fi
     echo "LDFLAGS += -L\$(CUDA_LIBDIR) -lcudart -Wl,-rpath,\$(CUDA_LIBDIR)" >> "${TMPMKFILE}"
 fi
 
