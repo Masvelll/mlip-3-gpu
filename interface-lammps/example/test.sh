@@ -1,4 +1,4 @@
-#/bin/bash
+#!/bin/bash
 
 # Preamble, common for all examples
 LMP_EXE=../lmp_mpi 
