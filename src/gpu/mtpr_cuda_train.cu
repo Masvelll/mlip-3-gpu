@@ -1,6 +1,5 @@
-/*   This software is called MLIP for Machine Learning Interatomic Potentials.
- *   MLIP can only be used for non-commercial research and cannot be re-distributed.
- *   See the LICENSE file for details.
+/*   MLIP is a software for Machine Learning Interatomic Potentials.
+ *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   CUDA training loss gradient for non-magnetic MTP (see mtpr_cuda_train.h).
  *

@@ -1,0 +1,70 @@
+cff-version: 1.2.0
+title: "MLIP-3 GPU"
+message: "If you use MLIP-3 GPU in published work, please cite the MTP-GPU preprint together with the MLIP-3 paper."
+type: software
+license: BSD-2-Clause
+repository-code: "https://github.com/Masvelll/mlip-3-gpu"
+url: "https://arxiv.org/abs/2612.03837"
+authors:
+  - given-names: Pavel
+    family-names: Maslov
+  - given-names: Mikhail
+    family-names: Logunov
+  - given-names: Alexander
+    family-names: Shapeev
+  - given-names: Nikita
+    family-names: Orekhov
+preferred-citation:
+  type: article
+  title: "MTP-GPU: Accelerating moment tensor potential evaluation and training on graphics processors"
+  authors:
+    - given-names: Pavel
+      family-names: Maslov
+    - given-names: Mikhail
+      family-names: Logunov
+    - given-names: Alexander
+      family-names: Shapeev
+    - given-names: Nikita
+      family-names: Orekhov
+  year: 2026
+  journal: "arXiv preprint arXiv:2612.03837"
+  url: "https://arxiv.org/abs/2612.03837"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.03837"
+      description: "arXiv preprint"
+references:
+  - type: article
+    title: "MLIP-3: Active learning on atomic environments with moment tensor potentials"
+    authors:
+      - given-names: Evgeny
+        family-names: Podryabinkin
+      - given-names: Kamil
+        family-names: Garifullin
+      - given-names: Alexander
+        family-names: Shapeev
+      - given-names: Ivan
+        family-names: Novikov
+    journal: "The Journal of Chemical Physics"
+    volume: 159
+    issue: 8
+    start: "084112"
+    year: 2023
+    doi: "10.1063/5.0155887"
+  - type: article
+    title: "The MLIP package: Moment tensor potentials with MPI and active learning"
+    authors:
+      - given-names: Ivan S.
+        family-names: Novikov
+      - given-names: Konstantin
+        family-names: Gubaev
+      - given-names: Evgeny V.
+        family-names: Podryabinkin
+      - given-names: Alexander V.
+        family-names: Shapeev
+    journal: "Machine Learning: Science and Technology"
+    volume: 2
+    issue: 2
+    start: "025002"
+    year: 2021
+    doi: "10.1088/2632-2153/abc9fe"

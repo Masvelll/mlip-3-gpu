@@ -1,6 +1,5 @@
-/*   This software is called MLIP for Machine Learning Interatomic Potentials.
- *   MLIP can only be used for non-commercial research and cannot be re-distributed.
- *   See the LICENSE file for details.
+/*   MLIP is a software for Machine Learning Interatomic Potentials.
+ *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   CPU parity test: compares the general MLMTPR site-energy loop (fast_site_energy
  *   = false) against the default fast path (flat evaluator, mtpr_flat_core.h) on a set

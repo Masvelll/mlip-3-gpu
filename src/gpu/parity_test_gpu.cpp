@@ -1,6 +1,5 @@
-/*   This software is called MLIP for Machine Learning Interatomic Potentials.
- *   MLIP can only be used for non-commercial research and cannot be re-distributed.
- *   See the LICENSE file for details.
+/*   MLIP is a software for Machine Learning Interatomic Potentials.
+ *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   GPU parity test against the reference MLMTPR::CalcEFS (general CPU loop), per configuration:
  *     - the CUDA kernel via mtpr_cuda_eval, per-site energies/derivatives scattered on the host

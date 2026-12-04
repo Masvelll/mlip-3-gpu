@@ -88,13 +88,15 @@ potential are in [interface-lammps/example/](interface-lammps/example/README.md)
 - [interface-lammps/README.md](interface-lammps/README.md) — LAMMPS interface options and supported targets
 - [interface-lammps/example/README.md](interface-lammps/example/README.md) — minimal LAMMPS MD examples
 - [test/examples/](test/examples/) — `mlp` CLI usage examples
-- [doc/paper.pdf](doc/paper.pdf) — MLIP methodology and tutorial
+- [doc/paper.pdf](doc/paper.pdf) — MLIP-3 paper and active-learning tutorial
 
 ## Citation
 
 If you use this software in published work, please cite the MTP-GPU preprint
 ([arXiv:2612.03837](https://arxiv.org/abs/2612.03837)) together with the
-original MLIP paper ([doc/paper.pdf](doc/paper.pdf)):
+MLIP-3 paper ([Podryabinkin et al., *J. Chem. Phys.* 159, 084112 (2023)](https://doi.org/10.1063/5.0155887);
+preprint in [doc/paper.pdf](doc/paper.pdf)). See [CITING](CITING) for additional
+MTP and active-learning references.
 
 ```bibtex
 @misc{maslov2026mtpgpu,

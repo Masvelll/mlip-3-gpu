@@ -1,7 +1,5 @@
-/*   This software is called MLIP for Machine Learning Interatomic Potentials.
- *   MLIP can only be used for non-commercial research and cannot be re-distributed.
- *   The use of MLIP must be acknowledged by citing approriate references.
- *   See the LICENSE file for details.
+/*   MLIP is a software for Machine Learning Interatomic Potentials.
+ *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   MLMTPR plus the read-only flat (SoA) tables of the potential that the CUDA code
  *   uploads to the device (see ../mtpr_flat_core.h). The CPU evaluation itself is the

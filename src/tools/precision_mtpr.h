@@ -1,6 +1,5 @@
-/*   This software is called MLIP for Machine Learning Interatomic Potentials.
- *   MLIP can only be used for non-commercial research and cannot be re-distributed.
- *   See the LICENSE file for details.
+/*   MLIP is a software for Machine Learning Interatomic Potentials.
+ *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   MLMTPR whose site evaluation runs mtpr_flat_site_prec in a chosen precision variant
  *   (mtpr_flat_core_prec.h), for the precision study tools precision_test and smoothness_test.
