@@ -56,6 +56,7 @@ doc/examples/**/vasp
 doc/examples/**/log.lammps
 
 test/self-test/**/out
+test/self-test/temp/
 test/examples/**/out
 test/examples/**/vasp
 test/examples/convert-cfg/**/out

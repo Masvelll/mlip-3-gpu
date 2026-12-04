@@ -78,18 +78,21 @@ the same command.
 ## CUDA build
 
 Choose a compute capability supported by your GPU and CUDA toolkit (for example,
-check `nvidia-smi --query-gpu=compute_cap --format=csv,noheader` and convert
-`8.0` to `sm_80`). For an A100 (compute capability 8.0), build with
+check `nvidia-smi --query-gpu=compute_cap --format=csv,noheader`, or pass
+`--gpu=auto` on a machine with the target GPU attached). For an A100 (compute
+capability 8.0), build with
 
 ```bash
 ./configure --gpu=sm_80
 make -j 4 mlp
 ```
 
-The shorthand forms `--gpu=80` and `--gpu` also target compute capability 8.0.
-For a different GPU, replace `sm_80` with its compute capability in the same
-format. A comma-separated list (for example, `--gpu=sm_80,sm_90`) builds for
-multiple targets. Compiler, BLAS, and MPI selection work as in the CPU build.
+The shorthand forms `--gpu=8.0`, `--gpu=80`, and `--gpu` also target compute
+capability 8.0. A comma-separated list (for example, `--gpu=sm_80,sm_90`) builds
+for multiple targets. `./configure` also embeds PTX (`compute_XX`) for the
+highest requested architecture so the binary can JIT-compile on newer GPU
+generations with a compatible driver. Compiler, BLAS, and MPI selection work as
+in the CPU build.
 
 If `nvcc` rejects your default system compiler or you want to specify its host
 compiler, pass `CUDA_HOST_CXX=/path/to/g++` to `./configure` (adds `-ccbin` to
