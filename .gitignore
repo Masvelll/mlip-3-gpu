@@ -72,9 +72,5 @@ test/mpi/examples/10.Relax_train/relaxation.log_0
 interface-lammps/lmp_*
 interface-lammps/lib_mlip_interface*.a
 
-# local benchmark inputs/outputs (contain private potentials)
+# Local benchmark runs
 bench/
-
-# agent handoff briefs (local working notes, not part of the code)
-*handoff*
-*HANDOFF*
