@@ -33,7 +33,7 @@ if [ ! -d "$LAMMPS_PATH/src" ]; then echo "Error: run ./preinstall.sh <path-to-l
 # Old serial archives export global C++ MPI symbols with MLIP-specific datatype
 # encodings. Weakening those symbols makes MLIP call LAMMPS's incompatible stubs.
 # Require an archive built with the private mlip_serial_mpi namespace instead.
-if nm -C --defined-only "$MLIP_LIB" 2>/dev/null | grep -Eq '[[:space:]][TW][[:space:]]MPI_Init\('; then
+if nm -C "$MLIP_LIB" 2>/dev/null | grep -Eq '[[:space:]][TW][[:space:]]_?MPI_Init\('; then
   echo "Error: the MLIP archive contains legacy MPI stubs incompatible with LAMMPS."
   echo "       Rebuild with 'make libinterface' using the updated MLIP sources."
   echo "       Replace any older interface-lammps/lib_mlip_interface.a copy."

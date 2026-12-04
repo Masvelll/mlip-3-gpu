@@ -29,35 +29,43 @@ for file in *.cpp *.h; do
 done
 
 # edit 2 Makefile.package files to include/exclude package info
+# Use portable temp-file edits (avoiding GNU vs BSD sed -i incompatibilities).
+
+edit_file () {
+  target=$1
+  shift
+  sed "$@" "$target" > "$target.tmp" && mv -f "$target.tmp" "$target" || { rm -f "$target.tmp"; exit 1; }
+}
 
 if (test $1 = 1) then
 
   if (test -e ../Makefile.package) then
-    sed -i -e 's/[^ \t]*mlip[^ \t]* //' ../Makefile.package
-    sed -i -e 's|^PKG_INC =[ \t]*|&-I../../lib/mlip |' ../Makefile.package
-    sed -i -e 's|^PKG_PATH =[ \t]*|&-L../../lib/mlip |' ../Makefile.package
-    sed -i -e 's|^PKG_LIB =[ \t]*|&-l_mlip_interface |' ../Makefile.package
-    sed -i -e 's|^PKG_SYSINC =[ \t]*|&$(mlip_SYSINC) |' ../Makefile.package
-    sed -i -e 's|^PKG_SYSLIB =[ \t]*|&$(mlip_SYSLIB) |' ../Makefile.package
-    sed -i -e 's|^PKG_SYSPATH =[ \t]*|&$(mlip_SYSPATH) |' ../Makefile.package
+    edit_file ../Makefile.package \
+      -e 's/[^[:space:]]*mlip[^[:space:]]*[[:space:]]*//g' \
+      -e 's|^PKG_INC =[[:space:]]*|&-I../../lib/mlip |' \
+      -e 's|^PKG_PATH =[[:space:]]*|&-L../../lib/mlip |' \
+      -e 's|^PKG_LIB =[[:space:]]*|&-l_mlip_interface |' \
+      -e 's|^PKG_SYSINC =[[:space:]]*|&$(mlip_SYSINC) |' \
+      -e 's|^PKG_SYSLIB =[[:space:]]*|&$(mlip_SYSLIB) |' \
+      -e 's|^PKG_SYSPATH =[[:space:]]*|&$(mlip_SYSPATH) |'
   fi
 
   if (test -e ../Makefile.package.settings) then
-    sed -i -e '/^include.*mlip.*$/d' ../Makefile.package.settings
-    # multiline form needed for BSD sed on Macs
-    sed -i -e '4 i \
+    edit_file ../Makefile.package.settings -e '/^include.*mlip.*$/d'
+    # multiline form needed for BSD sed on macOS
+    edit_file ../Makefile.package.settings -e '4 i \
 include ..\/..\/lib\/mlip\/Makefile.lammps
-' ../Makefile.package.settings
+'
   fi
 
 elif (test $1 = 0) then
 
   if (test -e ../Makefile.package) then
-    sed -i -e 's/[^ \t]*mlip[^ \t]* //' ../Makefile.package
+    edit_file ../Makefile.package -e 's/[^[:space:]]*mlip[^[:space:]]*[[:space:]]*//g'
   fi
 
   if (test -e ../Makefile.package.settings) then
-    sed -i -e '/^include.*mlip.*$/d' ../Makefile.package.settings
+    edit_file ../Makefile.package.settings -e '/^include.*mlip.*$/d'
   fi
 
 fi

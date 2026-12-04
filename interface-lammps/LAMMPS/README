@@ -2,6 +2,6 @@ This package provides an interface with
 Machine Learning Interatomic Potentials (MLIP)
 through the pair_style command.
 
-For more information about MLIP see
-mlip.skoltech.ru
-gitlab.skoltech.ru/shapeev/mlip
+For more information about MLIP-3 GPU see
+https://github.com/Masvelll/mlip-3-gpu
+https://gitlab.com/ashapeev/mlip-3

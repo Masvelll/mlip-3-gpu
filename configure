@@ -74,9 +74,11 @@ Options:
   --enable-debug               include debug symbols [no]
   --compiler=[gnu|intel|oneapi|clang]
                                compiler preset [autodetect]
-  --gpu[=sm_XX[,sm_YY...]]     enable GPU (CUDA) MTP inference and training; arch defaults to
-                               sm_80 (A100); a comma-separated list builds a fat binary,
-                               e.g. --gpu=sm_35,sm_80 (sm_35 needs CUDA <= 11.8)
+  --gpu[=sm_XX[,sm_YY...]|auto]
+                               enable GPU (CUDA) MTP inference and training; defaults to
+                               sm_80 (A100); accepts sm_80, 80, 8.0, comma-separated lists
+                               (e.g. --gpu=sm_80,sm_90), or auto (query nvidia-smi); also
+                               embeds PTX for the highest target arch for forward compatibility
   --avx                        compile C++ with -mavx (x86-64 only); binaries then require
                                AVX on every CPU that runs them
   --blas=NAME                  BLAS library [autodetect]
@@ -124,7 +126,8 @@ for arg in "$@"; do
         gpu=1 ;;
     --gpu=* )
         gpu=1
-        gpu_arch="${arg#--gpu=}" ;;
+        gpu_arch="${arg#--gpu=}"
+        [ -n "${gpu_arch}" ] || Halt "--gpu= requires an architecture (e.g. --gpu=sm_80, --gpu=8.0, --gpu=sm_80,sm_90, or --gpu=auto)." ;;
     --avx )
         avx=1 ;;
     --help|-h )
@@ -387,6 +390,8 @@ CEOF
     if [ "${found}" = 0 ]; then
         Halt "could not determine Fortran runtime library to link '${fc_primary}' objects with '${cxx_cmd}'; pass FLIBS=<flags> (e.g. FLIBS=-lgfortran) or use --blas=none."
     fi
+    rm -rf "${PROBEDIR}"
+    PROBEDIR=""
 }
 
 # Validate BLAS configuration before touching make/config.mk
@@ -539,11 +544,53 @@ if [ "${gpu}" = 1 ]; then
         Halt "could not locate cuda_runtime.h in '${cuda_incdir:-<none>}' (near ${nvcc}); set CUDA_INCDIR=/path/to/cuda/include."
     fi
 
+    gpu_arch_display=""
+    gpu_ptx_arch=""
+    if [ "${gpu_arch}" = "auto" ]; then
+        Check nvidia-smi >/dev/null \
+            || Halt "--gpu=auto requires 'nvidia-smi' in PATH; pass an explicit target such as --gpu=sm_80 or --gpu=sm_90."
+        detected_caps=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | tr -d ' \r' | awk 'NF && !seen[$0]++' | paste -sd, -)
+        [ -n "${detected_caps}" ] \
+            || Halt "--gpu=auto could not detect a GPU compute capability via nvidia-smi; pass an explicit target such as --gpu=sm_80."
+        gpu_arch="${detected_caps}"
+    fi
+
     archflags=""
-    for a in $(echo "${gpu_arch}" | tr ',' ' '); do
-        n="${a#sm_}"
+    max_arch_num=0
+    seen_arches=""
+    IFS=',' read -r -a raw_arches <<< "${gpu_arch}"
+    # Preserve trailing comma detection (read drops empty trailing field)
+    case "${gpu_arch}" in
+        ,*|*,|*,,*) Halt "invalid empty architecture entry in --gpu=${gpu_arch} (expected e.g. --gpu=sm_80 or --gpu=sm_80,sm_90)." ;;
+    esac
+    for raw in "${raw_arches[@]}"; do
+        if [[ "${raw}" =~ ^[1-9][0-9]?\.[0-9]$ ]]; then
+            n="${raw/./}"
+        else
+            n="${raw#sm_}"
+        fi
+        if [[ ! "${n}" =~ ^[1-9][0-9]{1,2}[af]?$ ]]; then
+            Halt "invalid GPU architecture '${raw}' in --gpu=${gpu_arch} (expected e.g. sm_80, 80, 8.0, sm_80,sm_90, or auto)."
+        fi
+        num="${n%%[af]}"
+        if [ "${num}" -lt 35 ]; then
+            Halt "unsupported GPU compute capability 'sm_${n}' (minimum supported is sm_35)."
+        fi
+        case " ${seen_arches} " in
+            *" ${n} "*) continue ;;
+        esac
+        seen_arches="${seen_arches:+${seen_arches} }${n}"
+        gpu_arch_display="${gpu_arch_display:+${gpu_arch_display},}sm_${n}"
         archflags="${archflags} -gencode arch=compute_${n},code=sm_${n}"
+        if [ "${num}" -gt "${max_arch_num}" ]; then
+            max_arch_num="${num}"
+        fi
     done
+    [ -n "${archflags}" ] || Halt "no valid GPU architecture specified in --gpu=${gpu_arch}."
+    gpu_ptx_arch="compute_${max_arch_num}"
+    archflags="${archflags} -gencode arch=${gpu_ptx_arch},code=${gpu_ptx_arch}"
+    gpu_arch="${gpu_arch_display}"
+
     nvccflags="-O3${archflags} -Wno-deprecated-gpu-targets --std=c++14 -Xcompiler -fPIC"
     if [ -n "${user_cuda_host_cxx}" ]; then
         nvccflags="${nvccflags} -ccbin ${user_cuda_host_cxx}"
@@ -551,6 +598,18 @@ if [ "${gpu}" = 1 ]; then
     if [ -n "${user_nvccflags}" ]; then
         nvccflags="${nvccflags} ${user_nvccflags}"
     fi
+
+    # Probe nvcc with the selected targets and host compiler so unsupported
+    # architectures (e.g. sm_80a or too-new/too-old sm_XX) or host compilers
+    # fail during ./configure instead of mid-build.
+    PROBEDIR=$(mktemp -d "${TMPDIR:-/tmp}/mlip_nvcc_probe.XXXXXX") \
+        || Halt "failed to create temporary directory for CUDA probe."
+    printf '__global__ void mlip_cuda_probe() {}\n' > "${PROBEDIR}/probe.cu"
+    if ! nvcc_err=$("${nvcc}" ${nvccflags} -c "${PROBEDIR}/probe.cu" -o "${PROBEDIR}/probe.o" 2>&1); then
+        Halt "nvcc failed to compile a test kernel for --gpu=${gpu_arch} (check GPU architecture or pass CUDA_HOST_CXX=/path/to/g++):\n${nvcc_err}"
+    fi
+    rm -rf "${PROBEDIR}"
+    PROBEDIR=""
 fi
 
 # All validations passed; write atomically via a temporary file
@@ -573,15 +632,15 @@ fi
 echo "" >> "${TMPMKFILE}"
 echo "# MPI Compilers" >> "${TMPMKFILE}"
 if [ "${mpi}" = 1 ]; then
-    echo "CC_MPI  = ${cfg_cc_mpi} #for C" >> "${TMPMKFILE}"
-    echo "CXX_MPI = ${cfg_cxx_mpi} #for C++" >> "${TMPMKFILE}"
-    echo "FC_MPI  = ${cfg_fc_mpi} #for fortran" >> "${TMPMKFILE}"
+    echo "CC_MPI  = ${cfg_cc_mpi}" >> "${TMPMKFILE}"
+    echo "CXX_MPI = ${cfg_cxx_mpi}" >> "${TMPMKFILE}"
+    echo "FC_MPI  = ${cfg_fc_mpi}" >> "${TMPMKFILE}"
 fi
 echo "" >> "${TMPMKFILE}"
 echo "# Serial Compilers" >> "${TMPMKFILE}"
-echo "CC  = ${cfg_cc} #for C" >> "${TMPMKFILE}"
-echo "CXX = ${cfg_cxx} #for C++" >> "${TMPMKFILE}"
-echo "FC  = ${cfg_fc} #for fortran" >> "${TMPMKFILE}"
+echo "CC  = ${cfg_cc}" >> "${TMPMKFILE}"
+echo "CXX = ${cfg_cxx}" >> "${TMPMKFILE}"
+echo "FC  = ${cfg_fc}" >> "${TMPMKFILE}"
 
 echo "" >> "${TMPMKFILE}"
 echo "# Compile and link flags" >> "${TMPMKFILE}"
@@ -675,7 +734,11 @@ if [ "${gpu}" = 1 ]; then
     echo "NVCC = ${nvcc}" >> "${TMPMKFILE}"
     echo "NVCCFLAGS = ${nvccflags}" >> "${TMPMKFILE}"
     echo "CUDA_LIBDIR = ${cuda_libdir}" >> "${TMPMKFILE}"
-    echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> "${TMPMKFILE}"
+    if [ "${cuda_incdir}" != "/usr/include" ]; then
+        echo "CPPFLAGS += -DMLIP_CUDA -I${cuda_incdir}" >> "${TMPMKFILE}"
+    else
+        echo "CPPFLAGS += -DMLIP_CUDA" >> "${TMPMKFILE}"
+    fi
     echo "LDFLAGS += -L\$(CUDA_LIBDIR) -lcudart -Wl,-rpath,\$(CUDA_LIBDIR)" >> "${TMPMKFILE}"
 fi
 
@@ -695,7 +758,7 @@ mv -f "${TMPMKFILE}" "${MKFILE}" || Halt "failed to write ${MKFILE}."
 TMPMKFILE=""
 
 [ -n "${blas_note}" ] && echo "${blas_note}"
-[ "${gpu}" = 1 ] && echo "Configured GPU support: arch=${gpu_arch}, libcudart in ${cuda_libdir}"
+[ "${gpu}" = 1 ] && echo "Configured GPU support: arch=${gpu_arch} (+PTX ${gpu_ptx_arch}), libcudart in ${cuda_libdir}"
 if [ "${mpi}" = 1 ]; then
     echo "Configured MLIP: compiler=${compiler} (CXX_MPI=${cfg_cxx_mpi}), MPI=yes, BLAS=${blas}"
     if [ -n "${user_cxx}" ] && [ -z "${user_cxx_mpi}" ]; then

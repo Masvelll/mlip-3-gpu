@@ -54,7 +54,7 @@ protected:
     AnyTrainer() {};
 public:
     AnyTrainer(AnyLocalMLIP* _p_mlip, const Settings& settings);
-    ~AnyTrainer() {};
+    virtual ~AnyTrainer() {};
 
     virtual void Train() { ERROR("Inapropriate call of \"Train()\""); };    // Required if training set is already submitted (via inherited functions)
     virtual void Train(std::vector<Configuration>& train_set) = 0;          // function starting training procedure

@@ -1,77 +1,91 @@
-# interface-lammps-mlip-3
+# LAMMPS interface (`USER-MLIP`)
 
-> **Bundled copy.** In this repository (MLIP-3 with GPU inference) the interface lives in
-> `interface-lammps/` next to MLIP itself, so steps 0 and 2 below reduce to:
->
-> ```bash
-> # in the repository root: build the MLIP library (CPU, or add --gpu[=sm_XX,...])
-> ./configure [--no-mpi] [--gpu=sm_80] && make libinterface      # or: make libinterface-gpu
-> # then build LAMMPS with it (serial MLIP -> "serial" target, MPI MLIP -> "mpi" target)
-> cd interface-lammps && ./install.sh <path-to-lammps> <lammps-target>
-> ```
->
-> `preinstall.sh` picks up `../lib/lib_mlip_interface.a` automatically and imports the
-> BLAS/Fortran and CUDA runtime link flags from MLIP's `make/config.mk` (override with
-> `MLIP_SYSLIB` and `MLIP_CUDA_LIBDIR`). Extra LAMMPS packages: `LAMMPS_EXTRA_PACKAGES="REPLICA PHONON" ./install.sh ...`.
-> GPU inference is selected in the input with `pair_style mlip load_from=pot.mtp gpu=true`.
-> `precision=fp32` (default `fp64`) evaluates the atoms in single precision: faster on GPUs, for MD and
-> for relaxation with `min_style fire` only, not with `min_style cg` (see INSTALL.md of MLIP).
-> Ready-to-run CPU, GPU, and FP32 input scripts using the bundled Cu potential are in [`example/`](example/README.md).
-> Upstream of this directory: https://gitlab.com/ivannovikov/interface-lammps-mlip-3 (GPL v2+).
+This directory bundles the LAMMPS `USER-MLIP` package (`pair_style mlip`) for
+running CPU and CUDA GPU molecular dynamics with Moment Tensor Potentials
+trained by **MLIP-3 GPU**.
 
-An interface between LAMMPS and MLIP (version 3).
-MLIP, Machine Learning Interatomic Potentials, is a software distributed
-by the group of A. Shapeev from Skoltech (Moscow).
-MLIP is an open-source software package available at https://gitlab.com/ashapeev/mlip-3.
-After you have downloaded MLIP you can follow the instructions below to
-make the MLIP-LAMMPS interaface.
-
-Note: current version of the MLIP-LAMMPS interface works only with 
-LAMMPS-2022 or later. Please, download this version of LAMMPS. 
+> **Requirement:** LAMMPS 2022 or later, built with LAMMPS's traditional `make`
+> source build (`src/Makefile`).
 
 ## Installation
 
-In order to install a MLIP plugin into LAMMPS:
+1. **Obtain LAMMPS** (2022 or later; a fresh source tree is recommended):
 
-0. Clone MLIP-LAMMPS interface
+   ```bash
+   git clone -b stable https://github.com/lammps/lammps.git mylammps
+   ```
 
-```git clone https://gitlab.com/ivannovikov/interface-lammps-mlip-3.git```
+2. **Build `lib/lib_mlip_interface.a`** in the MLIP-3 GPU root directory
+   (matching the compiler toolchain and MPI mode you will use for LAMMPS):
 
-1. Clone the 2022 version (or later) of the LAMMPS code (we recommend using a previously uncompiled version of the code) 
+   ```bash
+   # CPU-only build (add --no-mpi for a serial build)
+   ./configure
+   make -j 4 libinterface
 
-```git clone -b stable https://github.com/lammps/lammps.git mylammps```
- 
-and place it in the same folder as `interface-lammps-mlip-3/`
+   # Or CUDA GPU build (replace sm_80 with your GPU compute capability)
+   ./configure --gpu=sm_80
+   make -j 4 libinterface-gpu
+   ```
 
-2. Compile `lib_mlip_interface.a` in the MLIP folder
+   See [../INSTALL.md](../INSTALL.md) for compiler presets, custom flags, BLAS,
+   MPI, and CUDA options.
 
-```make libinterface```
+3. **Install `USER-MLIP` and build LAMMPS** from the MLIP-3 GPU root directory:
 
-and place it in `interface-lammps-mlip-3/`
+   ```bash
+   ./interface-lammps/install.sh /path/to/lammps <lammps-target> -j 4
+   ```
 
-3. (optional) If additional LAMMPS packages are necessary they should be included at the end of the preinstall.sh file
+   For example, use `mpi` for a standard MPI build or `serial` for a serial
+   build. `preinstall.sh` picks up `../lib/lib_mlip_interface.a` automatically
+   (or `./lib_mlip_interface.a` if copied locally) and imports the BLAS/Fortran
+   and CUDA runtime link flags from `make/config.mk`. When the build succeeds,
+   `lmp_<lammps-target>` is copied into `interface-lammps/`.
 
-```make yes-<package>```
+### Optional environment variables
 
-e.g.
+- `LAMMPS_EXTRA_PACKAGES` — space-separated list of extra LAMMPS packages to
+  enable before building, e.g.
+  `LAMMPS_EXTRA_PACKAGES="MANYBODY REPLICA PHONON" ./interface-lammps/install.sh ...`
+- `MLIP_SYSLIB` — override the BLAS/Fortran runtime link flags written to
+  `lib/mlip/Makefile.lammps` (defaults to `INTERFACE_SYSLIB` from
+  `../make/config.mk`).
+- `MLIP_CUDA_LIBDIR` — override the directory containing `libcudart` when
+  linking a GPU-enabled archive (defaults to `CUDA_LIBDIR` from
+  `../make/config.mk`).
 
-```make yes-manybody```
+### Tested MLIP + LAMMPS target combinations
 
-4. Compile LAMMPS  
+- Serial MLIP (`--no-mpi`) + LAMMPS `serial` or `g++_serial`
+- MPI MLIP + LAMMPS `mpi` or `g++_mpich`
+- Intel MLIP + Intel MPI + LAMMPS `intel_cpu_intelmpi`
+- Custom compiler/MPI setups: match MLIP's `make/config.mk` to a target in
+  `lammps/src/MAKE/`
 
-```./install.sh <path-to-lammps> <lammps-target>```
+## Usage
 
-e.g.
+Enable the pair style in your LAMMPS input script:
 
-```./install.sh ../mylammps mpi```
+```text
+pair_style mlip load_from=pot.almtp gpu=true
+pair_coeff * *
+```
 
-If everything goes fine, the lammps binary will be copied to this folder
+- Omit `gpu=true` for CPU evaluation.
+- Append `precision=fp32` for mixed-precision GPU MD (atomic neighborhoods in
+  FP32, sums over atoms in FP64). For FP32 relaxations, use `min_style fire`
+  (not `min_style cg`); use FP64 for tight relaxations, finite differences, or
+  active-learning `extrapolation_control=true`.
+- For multi-GPU MPI runs, use one MPI rank per GPU.
 
-### Combination of LAMMPS and MLIP settings that work:
+Ready-to-run CPU, GPU FP64, and GPU FP32 input scripts using a bundled Cu
+potential are in [example/](example/README.md).
 
-* MLIP and LAMMPS with default compiler (serial version) `make serial` 
-* MLIP and LAMMPS with default compiler (parallel version) `make mpi` 
-* MLIP with the GNU compiler and LAMMPS with `make g++_serial` 
-* MLIP with the GNU compiler and mpich and LAMMPS with `make g++_mpich` 
-* MLIP with Intel compiler and intel MPI and LAMMPS with `make intel_cpu_intelmpi`
-* If you'd like to build with Intel and no MPI then you need to find a way to link LAMMPS with MKL
+## Credits and license
+
+Adapted from the upstream
+[interface-lammps-mlip-3](https://gitlab.com/ivannovikov/interface-lammps-mlip-3)
+plugin for [MLIP-3](https://gitlab.com/ashapeev/mlip-3) (Skoltech).
+This bundled LAMMPS interface is distributed under the **GNU General Public
+License v2+** (see [LICENSE](LICENSE)).

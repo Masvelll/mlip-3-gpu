@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-gcc-serial:
+    name: Linux GCC (serial, embedded BLAS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gfortran
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gfortran
+      - name: Configure
+        run: ./configure --no-mpi --compiler=gnu --blas=embedded
+      - name: Build
+        run: make -j 4 mlp libinterface
+      - name: Test
+        run: |
+          make test
+          ./test/mpi_stubs_link_test.sh
+          ./bin/mlp help >/dev/null
+          if ./bin/mlp nonexistent_command >/dev/null 2>&1; then exit 1; fi
+          make distclean
+
+  linux-gcc-mpi:
+    name: Linux GCC (OpenMPI, embedded BLAS)
+    runs-on: ubuntu-latest
+    env:
+      OMPI_MCA_rmaps_base_oversubscribe: "1"
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
+      OMPI_MCA_btl_vader_single_copy_mechanism: "none"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenMPI and gfortran
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gfortran openmpi-bin libopenmpi-dev
+      - name: Configure
+        run: ./configure --compiler=gnu --blas=embedded
+      - name: Build
+        run: make -j 4 mlp libinterface
+      - name: Test
+        run: make test
+
+  linux-clang-openblas:
+    name: Linux Clang (serial, OpenBLAS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang and OpenBLAS
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libopenblas-dev
+      - name: Configure
+        run: ./configure --no-mpi --compiler=clang --blas=openblas
+      - name: Build
+        run: make -j 4 mlp libinterface
+      - name: Test
+        run: |
+          make test
+          CXX=clang++ ./test/mpi_stubs_link_test.sh
+
+  macos-clang:
+    name: macOS Clang (serial, --blas=none)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: ./configure --no-mpi --compiler=clang --blas=none
+      - name: Build
+        run: make -j 4 mlp libinterface
+      - name: Test
+        run: |
+          make test
+          CXX=clang++ ./test/mpi_stubs_link_test.sh
+          make distclean
+
+  linux-cuda-compile:
+    name: Linux CUDA compile check (sm_80 + PTX)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CUDA toolkit and compatible GCC host compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nvidia-cuda-toolkit nvidia-cuda-dev g++-12
+      - name: Configure
+        run: ./configure --no-mpi --blas=none --gpu=sm_80 CUDA_HOST_CXX=g++-12
+      - name: Build mlp and libinterface-gpu
+        run: make -j 4 mlp libinterface-gpu
+      - name: Smoke check CUDA binary and no-GPU CPU fallback
+        run: |
+          ./bin/mlp help | grep -q "CUDA enabled"
+          nm lib/lib_mlip_interface.a | grep -q "mtpr_cuda_upload"
+          ./bin/mlp train test/examples/01.train/06.almtp test/examples/01.train/train.cfg \
+            --gpu=true --iteration_limit=2 --save_to=/tmp/ci_fitted.almtp
+          rm -f /tmp/ci_fitted.almtp
+          make distclean

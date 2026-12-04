@@ -16,17 +16,18 @@ int ExecuteCommand(const std::string& command,
     std::vector<std::string>& args,
     std::map<std::string, std::string>& opts)
 {
-    bool is_command_not_found = true;
-    is_command_not_found = !Commands(command, args, opts);
+    bool is_command_not_found = !Commands(command, args, opts);
 
-    if (is_command_not_found)
-#ifndef MLIP_MLIP
-        std::cout << "Error: command " << command << " does not exist." << std::endl;
+    if (is_command_not_found) {
+#ifndef MLIP_MPI
+        std::cerr << "Error: command " << command << " does not exist." << std::endl;
 #else
-        if (mpi.rank == 0) std::cout << "Error: command " << command << " does not exist." << std::endl;
+        if (mpi.rank == 0) std::cerr << "Error: command " << command << " does not exist." << std::endl;
 #endif
+        return 1;
+    }
 
-    return 1;
+    return 0;
 }
 
 int main(int argc, char *argv[])
@@ -44,8 +45,9 @@ int main(int argc, char *argv[])
     if (argc >= 2) command = argv[1];
     ParseOptions(argc-1, argv+1, args, opts);
 
+    int rc = 0;
     try {
-        ExecuteCommand(command, args, opts);
+        rc = ExecuteCommand(command, args, opts);
     }
     catch (const MlipException& e) 
     { 
@@ -63,5 +65,5 @@ int main(int argc, char *argv[])
     MPI_Finalize();
 #endif
 
-    return 0;
+    return rc;
 }

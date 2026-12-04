@@ -61,6 +61,9 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
 #else
                 << "serial version, "
 #endif
+#ifdef MLIP_CUDA
+                << "CUDA enabled, "
+#endif
                 << "(C) A. Shapeev, E. Podryabinkin, I. Novikov (Skoltech).\n";
             if (command == "help" && args.size() == 0)
                 cout << USAGE;
