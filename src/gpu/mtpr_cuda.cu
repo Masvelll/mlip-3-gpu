@@ -283,6 +283,7 @@ struct MtprCudaPot
     bool force_site_kernel = false;
     bool f32 = false;         // FP32 within the site: FP32 block variants and thread-per-site kernel
     bool fast = false;        // normalized powers and warp reductions in tiled block kernels
+    bool fp64_tab = false;    // enable power tables with either workspace for FP64
     bool global_tab = false;  // optional shared power tables with a global moment workspace
     int  tab_kmax = 0;        // table variants: largest kept neighbor count of the last finished batch
                               // (0: not known yet), the size of the next batch's power tables
@@ -365,6 +366,35 @@ __device__ __forceinline__ void bk_radial(const MtprFlatPot& P, float d, float* 
         for (int i = 0; i < P.R; i++) ders[i] = 0.0f;
 }
 
+//! With eight basis functions the two small arrays and the contraction
+//! can stay in registers. Keep the generic loop for all other sizes.
+template <int FIXED, class T>
+__device__ __forceinline__ void block_radial(const MtprFlatPot& P, T d, int pair, const T* coef,
+                                              int cap, int j, T* rv, T* rd)
+{
+    constexpr int N = FIXED ? FIXED : MTPR_CUDA_MAX_R;
+    MtprFlatPot pot = P;
+    if (FIXED) pot.R = FIXED;
+    const int R = pot.R, K = pot.K;
+    T rbv[N], rbd[N];
+    bk_radial(pot, d, rbv, rbd);
+    const T scal = (T)pot.scaling;
+    for (int xi = 0; xi < R; xi++) { rbv[xi] *= scal; rbd[xi] *= scal; }
+
+    const int pair_base = pair * K * R;
+    for (int mu = 0; mu < K; mu++) {
+        const T* c = coef + pair_base + mu * R;
+        T v = T(0.0), dv = T(0.0);
+        for (int xi = 0; xi < R; xi++) {
+            const T cc = __ldg(c + xi);
+            v  += cc * rbv[xi];
+            dv += cc * rbd[xi];
+        }
+        rv[mu * cap + j] = v;
+        rd[mu * cap + j] = dv;
+    }
+}
+
 //! Double atomicAdd: native on sm_60+, compare-and-swap loop on older GPUs (Kepler K40).
 __device__ inline void atomic_add_f64(double* addr, double v)
 {
@@ -426,6 +456,34 @@ __device__ __forceinline__ void poly_nbr_grad(const ChainSched& cs, const T* coe
     }
 }
 
+//! Position each power column at this neighbor's first value. Local powers
+//! have unit stride. Shared powers have one entry per neighbor per degree.
+template <bool FAST, class T>
+__device__ __forceinline__ void power_nbr_grad(const MtprFlatPot& P, const T* sed,
+    const T* rv, const T* rd, int cap, int j, T inv_d, T v0, T v1, T v2, int i0, int istep,
+    const T* ipk, const T* c0, const T* c1, const T* c2, int stride, T& gx, T& gy, T& gz)
+{
+    for (int i = i0; i < P.aib_count; i += istep) {
+        const T sdi = sed[i];
+        const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
+        const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
+        const int k  = ax + ay + az;
+
+        const T p0 = c0[ax*stride], p1 = c1[ay*stride], p2 = c2[az*stride];
+        const T val = rv[mu * cap + j] * (FAST ? inv_d : ipk[k*stride]);
+        const T der = FAST ? rd[mu * cap + j] - k * val
+                           : rd[mu * cap + j] * ipk[k*stride] - k * val * inv_d;
+
+        const T mult0 = p0 * p1 * p2 * (der * inv_d);
+        T j0 = mult0 * v0, j1 = mult0 * v1, j2 = mult0 * v2;
+        if (ax != 0) j0 += val * ax * c0[(ax-1)*stride] * p1 * p2;
+        if (ay != 0) j1 += val * ay * p0 * c1[(ay-1)*stride] * p2;
+        if (az != 0) j2 += val * az * p0 * p1 * c2[(az-1)*stride];
+
+        gx += sdi * j0; gy += sdi * j1; gz += sdi * j2;
+    }
+}
+
 //! Stage 3 for neighbor j (distance d, vector v) when several threads share it: adds to g the
 //! derivative of the site energy with respect to the neighbor vector from the basic moments
 //! i0, i0 + istep, ... (and, with i0 == 0, from the repulsion).
@@ -435,7 +493,7 @@ template <bool FAST, class T>
 __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const ChainSched& cs,
     const T* coeff, const T* sed, const T* rv,
     const T* rd, int cap, int j, T d, T v0, T v1, T v2, int i0, int istep,
-    T& gx, T& gy, T& gz)
+    const T* powers, int stride, T& gx, T& gy, T& gz)
 {
     if (i0 == 0 && P.repuls && d < (T)P.rb_min) {
         const T f = T(-10.0) * T(10000.0) * (bk_exp(T(-10.0)*(d-T(1.0))) / d);
@@ -445,6 +503,13 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const Chain
     const T inv_d = T(1.0) / d;
     if (FAST && cs.pieces) {
         poly_nbr_grad(cs, coeff, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep, gx, gy, gz);
+        return;
+    }
+    if (!FAST && stride) {
+        const int span = P.max_aib_pow * stride;
+        const T* inv = powers + j;
+        power_nbr_grad<false>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
+                              inv, inv + span, inv + 2*span, inv + 3*span, stride, gx, gy, gz);
         return;
     }
     const T u0 = FAST ? v0*inv_d : v0, u1 = FAST ? v1*inv_d : v1, u2 = FAST ? v2*inv_d : v2;
@@ -458,25 +523,8 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const Chain
         }
     }
 
-    for (int i = i0; i < P.aib_count; i += istep) {
-        const T sdi = sed[i];
-        const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
-        const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
-        const int k  = ax + ay + az;
-
-        const T p0 = c0[ax], p1 = c1[ay], p2 = c2[az];
-        const T val = rv[mu * cap + j] * (FAST ? inv_d : ipk[k]);
-        const T der = FAST ? rd[mu * cap + j] - k * val
-                           : rd[mu * cap + j] * ipk[k] - k * val * inv_d;
-
-        const T mult0 = p0 * p1 * p2 * (der * inv_d);
-        T j0 = mult0 * v0, j1 = mult0 * v1, j2 = mult0 * v2;
-        if (ax != 0) j0 += val * ax * c0[ax-1] * p1 * p2;
-        if (ay != 0) j1 += val * ay * p0 * c1[ay-1] * p2;
-        if (az != 0) j2 += val * az * p0 * p1 * c2[az-1];
-
-        gx += sdi * j0; gy += sdi * j1; gz += sdi * j2;
-    }
+    power_nbr_grad<FAST>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
+                         ipk, c0, c1, c2, 1, gx, gy, gz);
 }
 
 // A warp reads one column of 32 products at a time. Short rows share a
@@ -537,7 +585,7 @@ __device__ __forceinline__ void warp_chain_level(const ChainSched& cs, int level
 //! and per-neighbor derivatives in FP32; FP64 stay the differences of the positions, the site energy
 //! sum, the scatter of the forces and the sums over the blocks of an atom (sums over a block's
 //! threads are FP32). The distance is taken from the rounded neighbor vector.
-//! TAB: stage 0b also fills per-neighbor tables of 1/d^q and of the coordinate powers in shared
+//! TAB, FP64 and selected global kernels can keep per-neighbor tables of 1/d^q and powers in shared
 //! memory, and stage 1 multiplies table entries instead of recomputing the powers (and a division)
 //! for every moment and neighbor: the same operations, so the same moments. The tables hold B.tcap
 //! kept neighbors; a site with more of them takes the loops without tables.
@@ -567,7 +615,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     T* rv  = sz + cap;                 // [K][cap] scaled radial function values
     T* rd  = rv + K * cap;             // [K][cap] scaled radial function derivatives
     const int MP = P.max_aib_pow;
-    constexpr bool tables = TAB || (WSG && LAYOUT == FAST_TILED_ROWS);
+    constexpr bool tables = TAB || sizeof(T) == 8 || (WSG && LAYOUT == FAST_TILED_ROWS);
     int tcap = tables ? B.tcap : 0;
     T* ipw = rd + K * cap;             // FAST: [cap] 1/d, otherwise TAB: [MP][tcap] 1/d^q
     T* cxw = ipw + (FAST ? cap : MP * tcap);  // TAB: x^q, y^q, z^q (unit vector in FAST)
@@ -641,23 +689,9 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     // ---- stage 0b: radial functions per (mu, j) ----
     const T* const coef = bk_coeffs(P, B, T());
     for (int j = tid; j < cnt; j += nt) {
-        T rbv[MTPR_CUDA_MAX_R], rbd[MTPR_CUDA_MAX_R];
-        bk_radial(P, sd[j], rbv, rbd);
-        const T scal = (T)P.scaling;
-        for (int xi = 0; xi < R; xi++) { rbv[xi] *= scal; rbd[xi] *= scal; }
-
-        const int pair_base = (tcen * C + stn[j]) * K * R;
-        for (int mu = 0; mu < K; mu++) {
-            const T* c = coef + pair_base + mu * R;
-            T v = T(0.0), dv = T(0.0);
-            for (int xi = 0; xi < R; xi++) {
-                const T cc = __ldg(c + xi);
-                v  += cc * rbv[xi];
-                dv += cc * rbd[xi];
-            }
-            rv[mu * cap + j] = v;
-            rd[mu * cap + j] = dv;
-        }
+        const int pair = tcen * C + stn[j];
+        if (R == 8) block_radial<8>(P, sd[j], pair, coef, cap, j, rv, rd);
+        else        block_radial<0>(P, sd[j], pair, coef, cap, j, rv, rd);
         if (FAST) ipw[j] = T(1) / sd[j];
         if (FAST && tab) {
             const T u0 = sx[j]*ipw[j], u1 = sy[j]*ipw[j], u2 = sz[j]*ipw[j];
@@ -754,11 +788,11 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         }
     }
 
-    const bool cooperative = (FAST || (tiled && WSG)) && CS.warp_energy;
+    const bool cooperative = (FAST || (tiled && WSG && P.alpha_scalar_moments > 256)) && CS.parallel_seeds;
     // A force-only call needs the seeds, but can skip the scalar sum.
-    // warp_energy certifies unique destinations. A serial backward sweep
+    // parallel_seeds certifies unique destinations. A serial backward sweep
     // (stride zero) must still follow the seeds in the same thread.
-    if (!out_energy && CS.warp_energy && CS.stride) {
+    if (!out_energy && CS.parallel_seeds && CS.stride) {
         for (int i = tid; i < P.alpha_scalar_moments; i += nt)
             sed[__ldg(P.amm+i)] = __ldg(coef + P.Rsize + C + i);
     } else if (tid < (cooperative ? 32 : 1)) {
@@ -883,13 +917,14 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 #else
     const bool split3 = B.split3 != 0;
 #endif
-    // At this point moments and power tables are dead. Reuse shared
-    // tables when possible, otherwise the moment buffer always fits.
+    // The fast derivative no longer needs the tables, so it can reuse
+    // them to permute coefficients. Ordinary derivatives still read them.
     T* const perm = WSG && 3*MP*tcap >= aib_count ? cxw : mom;
     if (FAST && CS.pieces) {
         for (int i = tid; i < aib_count; i += nt) perm[i] = sed[__ldg(CS.poly + CS.pieces + i)];
         __syncthreads();
     }
+    const int grad_stride = !FAST && tab ? tcap : 0;
     int nper = 1;
     if (split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
     if (nper == 1) {
@@ -897,7 +932,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
             const T d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
             T gx = T(0.0), gy = T(0.0), gz = T(0.0);
 
-            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1, gx, gy, gz);
+            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1,
+                                 ipw, grad_stride, gx, gy, gz);
             if (out_derx) {                // explicit mode: no filtering, kept index == list index
                 out_derx[off + j] = gx;
                 out_dery[off + j] = gy;
@@ -921,7 +957,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         const int j = tid / nper, r = tid % nper;
         T gx = T(0.0), gy = T(0.0), gz = T(0.0);
         if (j < cnt)
-            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, sd[j], sx[j], sy[j], sz[j], r, nper, gx, gy, gz);
+            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, sd[j], sx[j], sy[j], sz[j], r, nper,
+                                 ipw, grad_stride, gx, gy, gz);
         for (int o = nper >> 1; o > 0; o >>= 1) {
             gx += __shfl_xor_sync(0xffffffffu, gx, o);
             gy += __shfl_xor_sync(0xffffffffu, gy, o);
@@ -1294,6 +1331,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // warps cooperate on each site's long rows. For the smaller of these
     // graphs, shared angular tables also pay off with global moments.
     const bool tiled = P->chain.stride == ChainSched::tile_width;
+    // FP64 reciprocal powers are expensive. On Ampere, favor occupancy
+    // on large graphs. The tiled fast kernel can use a separate buffer.
+    P->fp64_tab = !P->f32 && (ampere || ada) && (P->fast ? !tiled : (ada || Ph.ait_count < 65536));
     if (P->fast && tiled && (ampere || ada)) {
         const int n = Ph.ait_count;
         P->global_tab = !P->f32 || (n >= 32768 && n < (ada ? 131072 : 65536));
@@ -1436,7 +1476,8 @@ static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, si
     for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
     BkCand* c = &P->bk[P->bk_cur];
     const size_t vsize = c->v->f32 ? sizeof(float) : sizeof(double);
-    const bool tables = c->v->tab || (P->global_tab && c->v->wsg);
+    const bool optional = P->fp64_tab || (P->global_tab && c->v->wsg);
+    const bool tables = optional || c->v->tab;
     if (tables)
         *tcap = raw_lists && P->tab_kmax > 0 ? std::min(max_cnt, P->tab_kmax + std::max(8, P->tab_kmax / 8))
                                              : max_cnt;
@@ -1444,9 +1485,10 @@ static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, si
     *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, *tcap, P->fast);
     if (*shmem <= (size_t)c->max_shmem) return c;
     *tcap = 0;
-    if (tables && c->v->wsg) {
-        // A longer list may leave no room for optional power tables.
-        *shmem = block_shmem_bytes(P->Pd, max_cnt, true, vsize, 0, P->fast);
+    if (optional) {
+        // Drop just the tables on overflow. A shared moment workspace
+        // still needs both arrays even when the table capacity is zero.
+        *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, 0, P->fast);
         if (*shmem <= (size_t)c->max_shmem) return c;
     }
     c->fits = false;

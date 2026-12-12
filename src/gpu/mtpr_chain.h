@@ -29,7 +29,7 @@ struct ChainSched
     static constexpr int tile_width = 16;
     int stride = 0;     // 0 serial, 1 contiguous, 16 interleaved
     int nlev_f = 0, nlev_b = 0;
-    int warp_energy = 0;
+    int parallel_seeds = 0;
     int pieces = 0;
     const int* poly = nullptr;    // [pieces descriptors] [permutation of basic moments]
     MtprTrace trace;
@@ -156,14 +156,14 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     }
     sched.nlev_f = sched.nlev_b = maxl;
     sched.stride = int(width);
-    // Only the cooperative energy loop writes several derivative seeds
-    // simultaneously. Repeated scalar indices must retain last-writer order.
-    sched.warp_energy = (tile && Ph.alpha_scalar_moments > 256) || (fast && Ph.alpha_scalar_moments >= 16);
-    if (sched.warp_energy) {
+    // Both force-only and cooperative energy calls can seed derivatives
+    // in parallel. Repeated scalar indices must retain last-writer order.
+    sched.parallel_seeds = Ph.alpha_scalar_moments >= 16;
+    if (sched.parallel_seeds) {
         std::vector<char> seen(amc, 0);
         for (int i = 0; i < Ph.alpha_scalar_moments; ++i) {
             const int a = Ph.amm[i];
-            if (unsigned(a) >= unsigned(amc) || seen[a]) { sched.warp_energy = 0; break; }
+            if (unsigned(a) >= unsigned(amc) || seen[a]) { sched.parallel_seeds = 0; break; }
             seen[a] = 1;
         }
     }

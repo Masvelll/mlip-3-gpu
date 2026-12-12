@@ -81,9 +81,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
     }
     assert(built);
     assert(s.stride == (tile ? 16 : 1));
-    const bool cooperative = (tile && p.alpha_scalar_moments > 256) ||
-                             (fast && p.alpha_scalar_moments >= 16);
-    assert(s.warp_energy == (cooperative && unique));
+    assert(s.parallel_seeds == (p.alpha_scalar_moments >= 16 && unique));
     assert(s.nlev_f == s.nlev_b && s.nlev_f == *std::max_element(depth.begin(), depth.end()));
     assert(offsets[0] == 0 && std::is_sorted(offsets, offsets + 8));
     for (int dir = 0; dir < 2; ++dir) {
@@ -200,11 +198,11 @@ static void real_model(const char* path)
     const auto terms = field(model, "alpha_index_times", 4*count);
     const auto mapping = field(model, "alpha_moment_mapping", field(model, "alpha_scalar_moments")[0]);
     const MtprFlatPot p = make_pot(amc, terms, mapping);
-    const size_t ordinary = check(p, false, false);
-    assert(check(p, true, false) == ordinary);
     auto sorted = mapping;
     std::sort(sorted.begin(), sorted.end());
     const bool unique = std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+    const size_t ordinary = check(p, false, false, unique);
+    assert(check(p, true, false, unique) == ordinary);
     assert(check(p, true, false, unique, true) == ordinary);
     const size_t tiled = check(p, true, true, unique);
     check(p, true, true, unique, true);
@@ -240,9 +238,17 @@ int main(int argc, char** argv)
         check(p, true, true);
         assert(check(p, true, true, true, true));
         mapping.back() = mapping.front();
+        check(p, false, false, false);
         check(p, true, true, false);
         check(p, true, false, false, true);
         check(p, true, true, false, true);
+        for (int count : {16, 15}) {
+            mapping.resize(count);
+            p = make_pot(end, terms, mapping);
+            check(p, true, false);
+            mapping.back() = mapping.front();
+            check(p, true, false, false);
+        }
     }
     auto accepts = [](const std::vector<int>& a, bool tile) {
         ChainSched s;
