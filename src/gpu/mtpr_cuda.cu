@@ -275,6 +275,7 @@ struct MtprCudaPot
     bool force_site_kernel = false;
     bool f32 = false;         // FP32 within the site: FP32 block variants and thread-per-site kernel
     bool fast = false;        // normalized powers and warp reductions in tiled block kernels
+    bool global_tab = false;  // optional shared power tables with a global moment workspace
     int  tab_kmax = 0;        // table variants: largest kept neighbor count of the last finished batch
                               // (0: not known yet), the size of the next batch's power tables
     int  tab_cap_env = 0;     // MLIP_GPU_TAB_CAP: fixed size of the power tables (tests of the overflow path)
@@ -442,6 +443,48 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const T* se
     }
 }
 
+// A warp reads one column of 32 products at a time. Short rows share a
+// warp. All lanes participate in the reduction, including the zero padding.
+// The first factor comes from a moment in the forward pass and the energy
+// derivative of the parent in the reverse pass.
+template <bool BACKWARD, class T>
+__device__ __forceinline__ void warp_chain_level(const ChainSched& cs, int level, T* dst, const T* mom)
+{
+    const int* levels = BACKWARD ? cs.b_lvl : cs.f_lvl;
+    const int* desc = BACKWARD ? cs.b_es : cs.f_es;
+    const int* targets = BACKWARD ? cs.b_tgt : cs.f_tgt;
+    const unsigned long long* terms = BACKWARD ? cs.b_ent : cs.f_ent;
+    const int lane = threadIdx.x & 31;
+    for (int w = levels[level] + threadIdx.x/32; w < levels[level+1]; w += blockDim.x/32) {
+        const int d = desc[2*w+1], width = 1 << (unsigned(d) >> 16);
+        const int count = d & 65535, target = targets[32*w+lane];
+        int k = 0, pos = desc[2*w] + lane;
+        constexpr int U = sizeof(T) == sizeof(float) ? 8 : 4;
+        T g = T(0);
+        for (; k+U <= count; k += U, pos += 32*U) {
+            unsigned long long a[U];
+            T mult[U], val[U];
+            #pragma unroll
+            for (int q = 0; q < U; ++q) a[q] = terms[pos+32*q];
+            #pragma unroll
+            for (int q = 0; q < U; ++q) {
+                mult[q] = dst[BACKWARD ? chain_y(a[q]) : chain_x(a[q])] * chain_c(a[q]);
+                val[q] = mom[BACKWARD ? chain_x(a[q]) : chain_y(a[q])];
+            }
+            #pragma unroll
+            for (int q = 0; q < U; ++q) g += mult[q] * val[q];
+        }
+        #pragma unroll 3
+        for (; k < count; ++k, pos += 32) {
+            const unsigned long long a = terms[pos];
+            g += dst[BACKWARD ? chain_y(a) : chain_x(a)] * chain_c(a) *
+                 mom[BACKWARD ? chain_x(a) : chain_y(a)];
+        }
+        for (int o = width >> 1; o; o >>= 1) g += __shfl_xor_sync(0xffffffffu, g, o);
+        if (target >= 0) dst[target] += g;
+    }
+}
+
 // Kepler: with the body inlined into the kernels, CUDA 11.8 ptxas -O3 code faults intermittently
 // on a K40 (illegal address within a few thousand calls; gpu_cuda_inference.md §33). A real call
 // avoids it there; newer GPUs keep the inlined body.
@@ -488,7 +531,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     T* rv  = sz + cap;                 // [K][cap] scaled radial function values
     T* rd  = rv + K * cap;             // [K][cap] scaled radial function derivatives
     const int MP = P.max_aib_pow;
-    const int tcap = TAB ? B.tcap : 0;
+    constexpr bool tables = TAB || (WSG && LAYOUT == FAST_TILED_ROWS && sizeof(T) == sizeof(float));
+    const int tcap = tables ? B.tcap : 0;
     T* ipw = rd + K * cap;             // FAST: [cap] 1/d, otherwise TAB: [MP][tcap] 1/d^q
     T* cxw = ipw + (FAST ? cap : MP * tcap);  // TAB: x^q, y^q, z^q (unit vector in FAST)
     T* cyw = cxw + MP * tcap;
@@ -545,8 +589,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         __syncthreads();
     }
 
-    const bool tab = TAB && cnt <= tcap;           // uniform across the block
-    if (TAB && tid == 0 && B.kmax) atomicMax(B.kmax, cnt);
+    const bool tab = tables && cnt <= tcap;         // uniform across the block
+    if (tables && tcap && tid == 0 && B.kmax) atomicMax(B.kmax, cnt);
 
     // ---- stage 0b: radial functions per (mu, j) ----
     const T* const coef = bk_coeffs(P, B, T());
@@ -632,6 +676,9 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     constexpr int pitch = tiled ? 2 : 1;
     if (CS.stride) {
         for (int L = 0; L < CS.nlev_f; L++) {
+            if (FAST && tiled) {
+                warp_chain_level<false>(CS, L, mom, mom);
+            } else
             for (int t = CS.f_lvl[L] + tid; t < CS.f_lvl[L + 1]; t += nt) {
                 const int w = CS.f_tgt[t];
                 T m = mom[w];
@@ -650,7 +697,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         }
     }
 
-    const bool cooperative = tiled && WSG && CS.warp_energy;
+    const bool cooperative = tiled && (FAST || WSG) && CS.warp_energy;
     if (tid < (cooperative ? 32 : 1)) {
         double site_energy = 0.0;
         if (P.repuls && tid == 0) {
@@ -661,8 +708,20 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
             }
         }
         const int lin = P.Rsize;
-        site_energy += __ldg(P.coeffs + lin + tcen);
-        if (cooperative) {
+        if (tid == 0) site_energy += __ldg(P.coeffs + lin + tcen);
+        if (FAST && cooperative) {
+            // The mapping has no duplicate seeds. Only lane zero has the
+            // species and repulsion terms, which must be added once.
+            for (int i = tid; i < P.alpha_scalar_moments; i += 32) {
+                const T c = __ldg(coef + lin + C + i);
+                const int a = __ldg(P.amm + i);
+                site_energy += c * mom[a];
+                sed[a] = c;
+            }
+            #pragma unroll
+            for (int i = 16; i > 0; i >>= 1)
+                site_energy += __shfl_down_sync(0xffffffffu, site_energy, i);
+        } else if (cooperative) {
             // Warp 0 loads and seeds 32 distinct moments at once. Preserve lane
             // 0's ordered FP64 sum. For FP32 broadcast the rounded products.
             // For FP64 broadcast both operands so the original multiply-add can
@@ -712,36 +771,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     if (CS.stride) {
         for (int L = 0; L < CS.nlev_b; L++) {
             if (FAST && tiled) {
-                // Short rows share a warp. Long rows get several lanes each.
-                // All lanes execute the shuffles, including the zero padding.
-                const int lane = tid & 31;
-                for (int w = CS.b_lvl[L] + tid/32; w < CS.b_lvl[L+1]; w += nt/32) {
-                    const int d = CS.b_es[2*w+1], width = 1 << (unsigned(d) >> 16);
-                    const int count = d & 65535, dst = CS.b_tgt[32*w+lane];
-                    int k = 0, pos = CS.b_es[2*w] + lane;
-                    constexpr int U = sizeof(T) == sizeof(float) ? 8 : 4;
-                    T g = T(0);
-                    for (; k+U <= count; k += U, pos += 32*U) {
-                        unsigned long long a[U];
-                        T mult[U], val[U];
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q) a[q] = CS.b_ent[pos+32*q];
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q) {
-                            mult[q] = sed[chain_y(a[q])] * chain_c(a[q]);
-                            val[q] = mom[chain_x(a[q])];
-                        }
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q) g += mult[q] * val[q];
-                    }
-                    #pragma unroll 3
-                    for (; k < count; ++k, pos += 32) {
-                        const unsigned long long a = CS.b_ent[pos];
-                        g += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
-                    }
-                    for (int o = width >> 1; o; o >>= 1) g += __shfl_xor_sync(0xffffffffu, g, o);
-                    if (dst >= 0) sed[dst] += g;
-                }
+                warp_chain_level<true>(CS, L, sed, mom);
             } else
             for (int t = CS.b_lvl[L] + tid; t < CS.b_lvl[L + 1]; t += nt) {
                 const int x = CS.b_tgt[t];
@@ -896,7 +926,7 @@ template <BlockLayout LAYOUT>
 __global__ void mtpr_block_kernel_gf(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(float, LAYOUT) }
 template <int MINB, BlockLayout LAYOUT>
 __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_glbf(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(float, LAYOUT) }
-// FP32 with the stage-1 power tables (mtpr_block_site with TAB): shared variants only, the tables pay
+// FP32 with explicit stage-1 power tables (mtpr_block_site with TAB). The tables pay
 // at low levels, where the shared variants are the fast ones
 template <BlockLayout LAYOUT>
 __global__ void mtpr_block_kernel_tf(MTPR_BK_ARGS) { MTPR_BK_SHARED(float, true, LAYOUT) }
@@ -1162,6 +1192,19 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
+    // Measured on large FP32 graphs with the opt-in warp sweeps. More
+    // warps cooperate on each site's long rows. For the smaller of these
+    // graphs, shared angular tables also pay off with global moments.
+    const bool tiled = P->chain.stride == ChainSched::tile_width;
+    if (P->fast && tiled && P->f32 && cc_major == 8 && Ph.ait_count >= 32768) {
+        int minor = 0;
+        CUDA_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
+        if (minor == 0 || minor == 9) {
+            P->global_tab = Ph.ait_count < 65536;
+            if (P->bk_auto && !P->tpb_env)
+                P->tpb = minor == 9 && Ph.ait_count >= 131072 ? 448 : 384;
+        }
+    }
     // Several threads per neighbor in stage 3: K (8 neighbors) 1.2-1.4x on A100 / H200 / K40 and
     // 5-19 % for 30-60 neighbors, but on a V100 between +8 % and -6 % with no gain for K.
     if (P->split3 < 0) P->split3 = cc_major != 6 && cc_major != 7;
@@ -1174,7 +1217,6 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // potentials, so raise it once to the device maximum: every potential on the device sets
     // the same value, and none can lower it under another.
     int max_tpb = 1024;
-    const bool tiled = P->chain.stride == ChainSched::tile_width;
     const BlockLayout layout = P->fast ? (tiled ? FAST_TILED_ROWS : FAST_ROWS)
                                        : (tiled ? TILED_ROWS : ORDINARY_ROWS);
     for (BkCand& c : P->bk) {
@@ -1236,8 +1278,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
     if (P->fast)
-        std::fprintf(stderr, "mtpr_cuda: normalized powers%s\n",
-                     P->chain.stride == ChainSched::tile_width ? ", warp backward" : "");
+        std::fprintf(stderr, "mtpr_cuda: normalized powers%s, %d threads per block%s\n",
+                     tiled ? ", warp backward and forward" : "", P->tpb,
+                     P->global_tab ? ", global variant can use shared power tables" : "");
     const char* order = "auto";
     if (!P->chain.stride) order = "serial";
     else if (P->chain.stride == ChainSched::tile_width || P->chain_sort == 1) order = "longest first";
@@ -1293,13 +1336,19 @@ static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, si
     for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
     BkCand* c = &P->bk[P->bk_cur];
     const size_t vsize = c->v->f32 ? sizeof(float) : sizeof(double);
-    if (c->v->tab)
+    const bool tables = c->v->tab || (P->global_tab && c->v->wsg);
+    if (tables)
         *tcap = raw_lists && P->tab_kmax > 0 ? std::min(max_cnt, P->tab_kmax + std::max(8, P->tab_kmax / 8))
                                              : max_cnt;
-    if (c->v->tab && P->tab_cap_env > 0) *tcap = std::min(max_cnt, P->tab_cap_env);
+    if (tables && P->tab_cap_env > 0) *tcap = std::min(max_cnt, P->tab_cap_env);
     *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, *tcap, P->fast);
     if (*shmem <= (size_t)c->max_shmem) return c;
     *tcap = 0;
+    if (tables && c->v->wsg) {
+        // A longer list may leave no room for optional power tables.
+        *shmem = block_shmem_bytes(P->Pd, max_cnt, true, vsize, 0, P->fast);
+        if (*shmem <= (size_t)c->max_shmem) return c;
+    }
     c->fits = false;
     if (c->v->wsg || P->bk_glob < 0) return nullptr;
     c = &P->bk[P->bk_glob];

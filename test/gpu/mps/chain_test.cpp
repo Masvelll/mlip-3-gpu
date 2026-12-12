@@ -63,7 +63,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
                     if (depth[i] == l && !(*rows)[i].empty()) lengths.push_back((*rows)[i].size());
                 std::sort(lengths.begin(), lengths.end(), std::greater<size_t>());
                 for (size_t t = 0; t < lengths.size(); ) {
-                    if (fast && rows == &reverse) {
+                    if (fast) {
                         size_t group = 1;
                         while (group < 32 && 20*group < lengths[t]) group *= 2;
                         padded += 32 * ((lengths[t]+group-1)/group);
@@ -94,7 +94,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
         const int* spans = buf.data() + offsets[4 + 3*dir];
         std::vector<int> seen(n), read(slots);
         assert(levels[0] == 0);
-        if (dir && fast && tile) {
+        if (fast && tile) {
             // Reconstruct each logical row from the cooperative lane groups.
             int live = 0;
             for (int l = 0; l < s.nlev_b; ++l) {
@@ -111,7 +111,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
                         if (lane%width) assert(targets[32*w + lane] == -1);
                         if (m >= 0 && lane%width == 0) {
                             assert(m < n && !seen[m] && !rows[m].empty());
-                            assert(depth[m] == s.nlev_b - 1 - l);
+                            assert(depth[m] == (dir ? s.nlev_b - 1 - l : l+1));
                             assert(int(rows[m].size()) <= width*height);
                             seen[m] = 1;
                         }
@@ -134,7 +134,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
                     }
                 }
             }
-            assert(live == 2*p.ait_count);
+            assert(live == (dir+1)*p.ait_count);
             assert(std::accumulate(read.begin(), read.end(), 0) == slots);
             for (int m = 0; m < n; ++m) assert(bool(seen[m]) == !rows[m].empty());
             continue;

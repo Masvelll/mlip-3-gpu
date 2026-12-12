@@ -21,8 +21,8 @@
 //! rows use a pair of start and exclusive end offsets per target instead.
 //! Adjacent threads read adjacent terms in a tiled schedule.
 //! The last iteration of a short row never reads the padding of its tile.
-//! The opt-in fast kernel uses a warp schedule instead for the backward
-//! direction of tiled graphs. Its b_lvl offsets count warps (mtpr_warp.h).
+//! The opt-in fast kernel uses a warp schedule for both sweeps of a
+//! tiled graph. Its level offsets count warps (mtpr_warp.h).
 struct ChainSched
 {
     static constexpr int tile_width = 16;
@@ -86,11 +86,11 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     // Charge both directions to one budget. If an unusually long row would
     // more than double the original 3*n terms, the caller retries untiled.
     const size_t width = tile ? ChainSched::tile_width : 1;
+    const bool warp = fast && tile;
     size_t remaining = 6*size_t(n);
     auto emit = [&](const Rows& rows, int level, std::vector<int>& levels,
                     std::vector<int>& targets, std::vector<int>& spans, std::vector<int>& table) {
         size_t first = targets.size();
-        const bool warp = fast && tile && &rows == &bw;
         levels.push_back(int(warp ? first/32 : first));
         for (int m = 0; m < amc; ++m)
             if (lvl[m] == level && !rows[m].empty()) targets.push_back(m);
@@ -134,10 +134,10 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     std::vector<int> f_lvl, f_tgt, f_es, f_ent, b_lvl, b_tgt, b_es, b_ent;
     for (int L = 1; L <= maxl; ++L)
         if (!emit(fw, L, f_lvl, f_tgt, f_es, f_ent)) return false;
-    f_lvl.push_back(int(f_tgt.size()));
+    f_lvl.push_back(int(f_tgt.size() / (warp ? 32 : 1)));
     for (int L = maxl - 1; L >= 0; --L)
         if (!emit(bw, L, b_lvl, b_tgt, b_es, b_ent)) return false;
-    b_lvl.push_back(int(b_tgt.size() / (fast && tile ? 32 : 1)));
+    b_lvl.push_back(int(b_tgt.size() / (warp ? 32 : 1)));
     if (!tile) {
         f_es.push_back(int(f_ent.size()/2));
         b_es.push_back(int(b_ent.size()/2));
