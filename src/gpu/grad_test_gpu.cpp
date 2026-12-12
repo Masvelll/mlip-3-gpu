@@ -36,6 +36,7 @@ int main(int argc, char** argv)
 {
     if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps] [seed] [fp32 [tol]]\n", argv[0]); return 2; }
     const int reps = argc > 3 ? std::atoi(argv[3]) : 5;
+    if (reps <= 0) { std::fprintf(stderr, "expected a positive repeat count\n"); return 2; }
     const unsigned seed = argc > 4 ? (unsigned)std::atoi(argv[4]) : 4242;
     const bool fp32 = argc > 5 && std::string(argv[5]) == "fp32";
     if (argc > 5 && !fp32) { std::printf("unknown precision \"%s\": fp32\n", argv[5]); return 2; }

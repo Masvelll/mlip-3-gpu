@@ -56,6 +56,9 @@
  *     MLIP_GPU_TRAIN_PIECE=<n>      basic moments per piece in the position-derivative passes (32)
  *     MLIP_GPU_TRAIN_SHMEM=<bytes>  shared memory per block to assume instead of the device's limit
  *     MLIP_GPU_TRAIN_SLAE=0         least-squares steps on the CPU
+ *     MLIP_GPU_TRAIN_SLAE_MIB=<n>   fixed linear batch budget in MiB (1..8192) instead of
+ *                                   half the free memory capped at 8 GiB. Keep the same value
+ *                                   for every fit when sharing a GPU. Other buffers are extra.
  *     MLIP_GPU_TRAIN_SLAE_FP32=1    with precision fp32 (experimental): the derivative kernel of the least
  *                                   squares in FP32 too (half the workspace; rows and system stay FP64)
  *     MLIP_GPU_TRAIN_JTPB=512       block size of the least-squares derivative kernel (1024 default)
@@ -2183,7 +2186,18 @@ static void plan_slae(MtprCudaTrain* T)
     const int nsc = T->Pd.alpha_scalar_moments, n = T->Pd.C + nsc;
     size_t mem_free = 0, mem_total = 0;
     TRAIN_CHECK(cudaMemGetInfo(&mem_free, &mem_total));
-    const size_t budget = std::min(mem_free / 2, (size_t)8 << 30);
+    // The batch boundaries determine the reduction order. With concurrent
+    // fits the free memory at this point depends on who allocates first.
+    // Let callers request the same plan in serial and concurrent runs.
+    // This changes only the grouping, it does not reserve the whole budget.
+    size_t budget = std::min(mem_free / 2, size_t(8) << 30);
+    if (const char* mib = std::getenv("MLIP_GPU_TRAIN_SLAE_MIB")) {
+        const long value = std::strtol(mib, nullptr, 10);
+        if (value < 1 || value > 8192 || mib[std::strspn(mib, "0123456789")])
+            throw std::runtime_error("MLIP_GPU_TRAIN_SLAE_MIB must be an integer from 1 to 8192");
+        budget = size_t(value) << 20;
+        std::fprintf(stderr, "GPU training: fixed linear batch budget %ld MiB\n", value);
+    }
     T->slae_bufs.reserve(20);
     const size_t extra = T->slae_f32 ? plan_sparse_rows<float>(T, budget)
                                      : plan_sparse_rows<double>(T, budget);
@@ -2210,6 +2224,8 @@ static void plan_slae(MtprCudaTrain* T)
     T->batch.push_back(T->ncfgs);
     for (size_t b = 0; b + 1 < T->batch.size(); b++) {
         const int c0 = T->batch[b], c1 = T->batch[b + 1];
+        if (bytes(c0, c1) > mem_free)
+            throw std::runtime_error("insufficient free device memory for the fixed GPU least-squares batch");
         max_ent = std::max(max_ent, (size_t)(T->h_site_off[T->h_cfg_site_off[c1]] - T->h_site_off[T->h_cfg_site_off[c0]]));
         max_sites = std::max(max_sites, (size_t)(T->h_cfg_site_off[c1] - T->h_cfg_site_off[c0]));
         max_atoms = std::max(max_atoms, size_t(T->h_cfg_atom_off[c1] - T->h_cfg_atom_off[c0]));
