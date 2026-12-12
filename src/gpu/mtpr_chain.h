@@ -22,6 +22,7 @@
 //! The last iteration of a short row never reads the padding of its tile.
 struct ChainSched
 {
+    static constexpr int tile_width = 16;
     int stride = 0;     // 0 serial, 1 contiguous, 16 interleaved
     int nlev_f = 0, nlev_b = 0;
     int warp_energy = 0;
@@ -81,7 +82,7 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     // column, longest first, to reduce both padding and divergent work.
     // Charge both directions to one budget. If an unusually long row would
     // more than double the original 3*n terms, the caller retries untiled.
-    const size_t width = tile ? 16 : 1;
+    const size_t width = tile ? ChainSched::tile_width : 1;
     size_t remaining = 6*size_t(n);
     auto emit = [&](const Rows& rows, int level, std::vector<int>& levels,
                     std::vector<int>& targets, std::vector<int>& spans, std::vector<int>& table) {

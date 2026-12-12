@@ -57,8 +57,9 @@
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
  *                                every call (default: longest first for small calls, tiled chains,
  *                                and FP64 on sm_89 at >= 32768 terms)
- *     MLIP_GPU_CHAIN_TILE=0|1    FP32: ordinary rows | interleave 16 targets in each direction
- *                                (default: FP32 on sm_80+ at >= 32768 terms). SORT=0 disables it.
+ *     MLIP_GPU_CHAIN_TILE=0|1    ordinary rows | interleave 16 targets in each direction
+ *                                (default: FP32 on sm_80+ at >= 4096 terms, FP64 on sm_80
+ *                                at >= 32768 terms). SORT=0 disables it.
  *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
  *                                free device memory); larger batches run in chunks of sites
  */
@@ -200,7 +201,7 @@ typedef void (*BkFn)(MtprFlatPot, ChainSched, SiteBatch, int, int, double*, doub
 struct BkVariant
 {
     const char* name;
-    BkFn fn[2];               // ordinary, tiled (FP32 only)
+    BkFn fn[2];               // ordinary, tiled
     bool wsg;                 // moments + their derivatives in a global slot per block
     int  minb;                // __launch_bounds__(128, minb), 0: unbounded
     bool f32;                 // FP32 values and arithmetic within the site (auto mode: only with precision=fp32)
@@ -607,7 +608,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 
     // ---- stage 2: times chain (order-dependent), energy, backprop ----
     // Keep the stride constant to let nvcc pipeline the two dependent loads.
-    constexpr int stride = TILED ? 16 : 1;
+    constexpr int stride = TILED ? ChainSched::tile_width : 1;
     constexpr int pitch = TILED ? 2 : 1;
     if (CS.stride) {
         for (int L = 0; L < CS.nlev_f; L++) {
@@ -642,20 +643,31 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         const int lin = P.Rsize;
         site_energy += __ldg(P.coeffs + lin + tcen);
         if (cooperative) {
-            // Warp 0 loads and seeds 32 distinct moments at once. Broadcast the FP32
-            // products in index order, preserving lane 0's sequential FP64 sum.
-            // Every lane participates in shuffles, even in a partial last group.
+            // Warp 0 loads and seeds 32 distinct moments at once. Preserve lane
+            // 0's ordered FP64 sum. For FP32 broadcast the rounded products.
+            // For FP64 broadcast both operands so the original multiply-add can
+            // still contract. All lanes shuffle, even in a partial last group.
             for (int i = 0; i < P.alpha_scalar_moments; i += 32) {
-                float v = 0;
+                T c = 0, m = 0;
                 if (i + tid < P.alpha_scalar_moments) {
-                    const T c = __ldg(coef + lin + C + i + tid);
+                    c = __ldg(coef + lin + C + i + tid);
                     const int a = __ldg(P.amm + i + tid);
-                    v = c * mom[a];
+                    m = mom[a];
                     sed[a] = c;
                 }
-                #pragma unroll
-                for (int j = 0; j < 32; ++j)
-                    site_energy += __shfl_sync(0xffffffffu, v, j);
+                if (sizeof(T) == sizeof(float)) {
+                    const float v = c * m;
+                    #pragma unroll
+                    for (int j = 0; j < 32; ++j)
+                        site_energy += __shfl_sync(0xffffffffu, v, j);
+                } else {
+                    #pragma unroll
+                    for (int j = 0; j < 32; ++j) {
+                        const double x = __shfl_sync(0xffffffffu, c, j);
+                        const double y = __shfl_sync(0xffffffffu, m, j);
+                        if (tid == 0) site_energy += x * y;
+                    }
+                }
             }
         } else {
             for (int i = 0; i < P.alpha_scalar_moments; i++) {
@@ -687,7 +699,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 // The final backward level contains the longest rows. Fetch a
                 // group of independent operand pairs before the dependent sum.
                 // Keep the original grouping of each product and the sum order.
-                constexpr int U = 12;
+                constexpr int U = sizeof(T) == sizeof(float) ? 12 : 6;
                 if (TILED && WSG && L == CS.nlev_b - 1) {
                     for (; end - e >= U * stride; e += U * stride) {
                         unsigned long long a[U];
@@ -850,10 +862,14 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                                  force, vir_site, sh, warp_tot, slot); \
         __syncthreads(); \
     }
-__global__ void mtpr_block_kernel(MTPR_BK_ARGS) { MTPR_BK_SHARED(double, false, false) }
-template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lb(MTPR_BK_ARGS) { MTPR_BK_SHARED(double, false, false) }
-__global__ void mtpr_block_kernel_g(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double, false) }
-template <int MINB> __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_glb(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double, false) }
+template <bool TILED>
+__global__ void mtpr_block_kernel(MTPR_BK_ARGS) { MTPR_BK_SHARED(double, false, TILED) }
+template <int MINB, bool TILED>
+__global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lb(MTPR_BK_ARGS) { MTPR_BK_SHARED(double, false, TILED) }
+template <bool TILED>
+__global__ void mtpr_block_kernel_g(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double, TILED) }
+template <int MINB, bool TILED>
+__global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_glb(MTPR_BK_ARGS) { MTPR_BK_GLOBAL(double, TILED) }
 // FP32 within the site (mtpr_block_site with T = float)
 template <bool TILED>
 __global__ void mtpr_block_kernel_f(MTPR_BK_ARGS) { MTPR_BK_SHARED(float, false, TILED) }
@@ -875,12 +891,12 @@ __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lbtf(MTPR_BK_ARGS
 //! global6 or global) from level 22. Before tuning, auto mode runs the first one (the original
 //! kernel) and global for what it cannot take; calls too small to be timed: see bk_small.
 static const BkVariant bk_variants[] = {
-    {"shared",      {mtpr_block_kernel, nullptr},                                        false, 0, false, false},
-    {"shared8",     {mtpr_block_kernel_lb<8>, nullptr},                                  false, 8, false, false},
-    {"shared6",     {mtpr_block_kernel_lb<6>, nullptr},                                  false, 6, false, false},
-    {"global",      {mtpr_block_kernel_g, nullptr},                                      true,  0, false, false},
-    {"global8",     {mtpr_block_kernel_glb<8>, nullptr},                                 true,  8, false, false},
-    {"global6",     {mtpr_block_kernel_glb<6>, nullptr},                                 true,  6, false, false},
+    {"shared",      {mtpr_block_kernel<false>, mtpr_block_kernel<true>},                 false, 0, false, false},
+    {"shared8",     {mtpr_block_kernel_lb<8, false>, mtpr_block_kernel_lb<8, true>},     false, 8, false, false},
+    {"shared6",     {mtpr_block_kernel_lb<6, false>, mtpr_block_kernel_lb<6, true>},     false, 6, false, false},
+    {"global",      {mtpr_block_kernel_g<false>, mtpr_block_kernel_g<true>},             true,  0, false, false},
+    {"global8",     {mtpr_block_kernel_glb<8, false>, mtpr_block_kernel_glb<8, true>},   true,  8, false, false},
+    {"global6",     {mtpr_block_kernel_glb<6, false>, mtpr_block_kernel_glb<6, true>},   true,  6, false, false},
     // FP32: the candidates of auto mode with precision=fp32 (mtpr_cuda_upload)
     {"sharedf",     {mtpr_block_kernel_f<false>, mtpr_block_kernel_f<true>},             false, 0,  true, false},
     {"shared8f",    {mtpr_block_kernel_lbf<8, false>, mtpr_block_kernel_lbf<8, true>},   false, 8,  true, false},
@@ -1091,31 +1107,32 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
         P->f32 = P->bk[0].v->f32;
 
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
-    const bool large_chain = Ph.ait_count >= 32768;
-    if (!P->f32 && large_chain && cc_major == 8) {
+    bool tile = P->f32 && cc_major >= 8 && Ph.ait_count >= 4096;
+    if (!P->f32 && Ph.ait_count >= 32768 && cc_major == 8) {
         int cc_minor = 0;
         CUDA_CHECK(cudaDeviceGetAttribute(&cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
+        if (cc_minor == 0) tile = true;
         if (cc_minor == 9) P->chain_sort = 1;
     }
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
-    bool tile = P->f32 && cc_major >= 8 && large_chain;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
-    if (!P->f32 || P->chain_sort == 0) tile = false;
+    if (P->chain_sort == 0) tile = false;
     if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0))
-        for (int by_length = 0; by_length < 2; by_length++) {
+        for (int extra = 0; extra < 2; extra++) {
             std::vector<int> cbuf;
             int coff[8];
-            ChainSched& c = by_length ? P->chain_sorted : P->chain;
+            ChainSched& c = extra ? P->chain_sorted : P->chain;
+            const bool by_length = extra || P->chain_sort == 1;
             if (tile && !build_chain_sched(Ph, true, true, cbuf, coff, c)) tile = false;
-            if (!tile && !build_chain_sched(Ph, by_length != 0, false, cbuf, coff, c)) break;
-            int*& d = by_length ? P->d_chain_sorted : P->d_chain;
+            if (!tile && !build_chain_sched(Ph, by_length, false, cbuf, coff, c)) break;
+            int*& d = extra ? P->d_chain_sorted : P->d_chain;
             CUDA_CHECK(cudaMalloc(&d, sizeof(int) * cbuf.size()));
             CUDA_CHECK(cudaMemcpy(d, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
             c.f_ent = reinterpret_cast<const unsigned long long*>(d + coff[0]);
             c.b_ent = reinterpret_cast<const unsigned long long*>(d + coff[1]);
             c.f_lvl = d + coff[2]; c.f_tgt = d + coff[3]; c.f_es = d + coff[4];
             c.b_lvl = d + coff[5]; c.b_tgt = d + coff[6]; c.b_es = d + coff[7];
-            if (tile) break;  // chain already has the only order used by a tile
+            if (tile || P->chain_sort >= 0) break;  // only automatic row order needs both
         }
 
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
@@ -1134,7 +1151,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // the same value, and none can lower it under another.
     int max_tpb = 1024;
     for (BkCand& c : P->bk) {
-        c.fn = c.v->fn[P->chain.stride == 16];
+        c.fn = c.v->fn[P->chain.stride == ChainSched::tile_width];
         cudaFuncAttributes fa;
         CUDA_CHECK(cudaFuncGetAttributes(&fa, c.fn));
         c.max_shmem = optin - (int)fa.sharedSizeBytes;
@@ -1193,7 +1210,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
     const char* order = "auto";
     if (!P->chain.stride) order = "serial";
-    else if (P->chain.stride == 16 || P->chain_sort == 1) order = "longest first";
+    else if (P->chain.stride == ChainSched::tile_width || P->chain_sort == 1) order = "longest first";
     else if (P->chain_sort == 0) order = "moment";
     std::fprintf(stderr, "mtpr_cuda: block kernel %s:%s; workspace %.0f MB%s%s, chain stride %d, order %s\n",
                  !P->bk_auto ? "forced" : P->f32 ? "auto (FP32)" : "auto",
