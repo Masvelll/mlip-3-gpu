@@ -2,6 +2,7 @@
 // Compare an independent dense forward derivative with the actual sparse
 // reverse schedule, including its 8-column permutation and inner padding.
 #include "src/gpu/mtpr_jac_plan.h"
+#include "src/gpu/mtpr_horner.h"
 
 #include <cassert>
 #include <fstream>
@@ -124,6 +125,59 @@ static void check(const MtprFlatPot& p, bool allow_fallback = false)
     check_layout(p, true, allow_fallback);
 }
 
+static MtprFlatPot basis(const vector<int>& tuples, int channels)
+{
+    MtprFlatPot p = {};
+    p.K = channels;
+    p.aib_count = int(tuples.size()/4);
+    p.aib = tuples.data();
+    return p;
+}
+
+static void check_horner(const MtprFlatPot& p)
+{
+    MtprHornerPlan plan;
+    assert(plan.build(p));
+    vector<double> s(p.aib_count), m(p.aib_count);
+    auto coefficient = [](int i) { return (i%37 - 18)/16.; };
+    for (int i = 0; i < p.aib_count; ++i) {
+        s[i] = coefficient(plan.order[i]);
+        m[i] = coefficient(3*plan.order[i]+1);
+    }
+    // Include axial directions. The derivative must never divide by a coordinate.
+    const double points[][3] = {{1.,0.,0.}, {0.,-1.,0.}, {0.,0.,1.}, {.1,-.7,.3}, {-.5,.2,-.8}};
+    for (const auto& u : points) {
+        vector<double> actual(5*p.K, 0.), expected(5*p.K, 0.);
+        for (int j = 0; j < int(plan.channel.size()); ++j) {
+            const unsigned d = plan.descriptor(j);
+            const int pos = d & 65535, mu = (d >> 16) & 255, h = (d >> 24) & 15, t = d >> 28;
+            assert(mu == plan.channel[j] && pos == plan.start[j]);
+            assert(h == j-plan.offsets[mu] && t == plan.offsets[mu+1]-j-1);
+            assert(plan.start[j+1]-pos == (h+1)*(t+1));
+            double a[5], b[5];
+            mtpr_horner<true>(s.data()+pos, m.data()+pos, h, t, u[0], u[1], u[2],
+                              a[0], a[1], a[2], a[3], a[4]);
+            mtpr_horner<false>(s.data()+pos, s.data()+pos, h, t, u[0], u[1], u[2],
+                               b[0], b[1], b[2], b[3], b[4]);
+            assert(std::equal(a, a+4, b));
+            for (int i = 0; i < 5; ++i) actual[5*mu+i] += a[i];
+        }
+        for (int i = 0; i < p.aib_count; ++i) {
+            const int* a = p.aib + 4*i;
+            for (int j = 0; j < 5; ++j) {
+                double v = coefficient(j == 4 ? 3*i+1 : i);
+                for (int k = 1; k <= 3; ++k) {
+                    if (k == j) v *= a[k];
+                    for (int b = int(k == j); b < a[k]; ++b) v *= u[k-1];
+                }
+                expected[5*a[0]+j] += v;
+            }
+        }
+        for (size_t j = 0; j < expected.size(); ++j)
+            assert(std::abs(expected[j]-actual[j]) < 1e-11*(1+std::abs(expected[j])));
+    }
+}
+
 static void model(const char* path)
 {
     std::ifstream file(path);
@@ -141,12 +195,29 @@ static void model(const char* path)
     const int M = field("alpha_moments_count", 1)[0], B = field("alpha_index_basic_count", 1)[0];
     const auto terms = field("alpha_index_times", 4*field("alpha_index_times_count", 1)[0]);
     const auto mapping = field("alpha_moment_mapping", field("alpha_scalar_moments", 1)[0]);
+    const auto basic = field("alpha_index_basic", 4*B);
+    check_horner(basis(basic, field("radial_funcs_count", 1)[0]));
     std::cout << path << " ";
     check(make_pot(M, B, terms, mapping), M > 5000);
 }
 
 int main(int argc, char** argv)
 {
+    vector<int> shuffled;
+    for (int x = 0; x <= 15; ++x)
+        for (int y = 0; y <= 15-x; ++y)
+            for (int z = 0; z <= 15-x-y; ++z)
+                shuffled.insert(shuffled.end(), {255,x,y,z});
+    shuffled.insert(shuffled.end(), {0,0,0,0});
+    check_horner(basis(shuffled, 256));
+    MtprHornerPlan poly;
+    assert(!poly.build(basis({0,0,0,0, 0,1,0,0}, 1)));  // missing y and z
+    assert(!poly.build(basis({0,0,0,0, 0,0,0,0}, 1)));
+    assert(!poly.build(basis({1,0,0,0}, 1)));
+    assert(!poly.build(basis({0,-1,0,0}, 1)));
+    assert(!poly.build(basis({0,8,7,1}, 1)));
+    assert(!poly.build(basis({0,0,0,0}, 257)));
+    assert(!poly.build(basis({}, 1)));
     check(make_pot(2, 2, {}, {1,0}));
     // Multiple contributions to one target, a square, a shared ancestor and
     // a scalar with dependencies at different depths.

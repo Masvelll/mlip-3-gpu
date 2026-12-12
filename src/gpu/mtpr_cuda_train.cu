@@ -35,8 +35,8 @@
  *   unless MLIP_GPU_TRAIN_SLAE_FP32 is set.
  *
  *   Environment overrides (testing / tuning):
- *     MLIP_GPU_TRAIN_FAST=1         opt in to precomputed powers, packed chains and Tensor Core
- *                                   linear fitting where supported. Changes the reduction order.
+ *     MLIP_GPU_TRAIN_FAST=1         opt in to precomputed powers, packed chains, Horner evaluation
+ *                                   and fast linear fitting. Changes floating-point order.
  *                                   Also caches checkpoint index lists and repeated evaluations.
  *     MLIP_GPU_TRAIN_FAST=ordered  cache the original coordinate powers, keep the original
  *                                   reduction trees and leave Tensor Cores off by default.
@@ -61,6 +61,7 @@
  */
 #include "mtpr_cuda_train.h"
 #include "mtpr_warp.h"
+#include "mtpr_horner.h"
 
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -126,6 +127,7 @@ struct TrainArgs
     const int *bperm = nullptr, *pc_start = nullptr, *pc_mu = nullptr, *mu_pc = nullptr;
     const int4* aibp = nullptr;     // alpha_index_basic in piece order: aibp[m] = aib[bperm[m]]
     int npieces = 0;
+    bool horner = false;           // pieces are complete groups of monomials, see mtpr_horner.h
     // training set
     int nsites = 0, nmax = 0;
     const int *off = nullptr, *center = nullptr, *stype = nullptr, *scfg = nullptr;
@@ -357,7 +359,8 @@ __device__ inline void radial_basis(const MtprFlatPot& P, V d, F out)
 //! AnyLocalMLIP::AccumulateEFSCombinationGrad, dLdF[center] - dLdF[neighbor] + dLdS * vec.
 template <class V, PowerMode TABLE = DIRECT_POWERS>
 __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V* T, int o, int n,
-                                    int tc, bool with_w, bool with_fg, const V* fc, const V* sw)
+                                    int tc, bool with_w, bool with_fg, const V* fc, const V* sw,
+                                    bool need_powers = true)
 {
     const MtprFlatPot& P = A.P;
     const int MP = P.max_aib_pow, K = P.K, R = P.R, C = P.C;
@@ -365,7 +368,7 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
         const V x = (V)A.vx[o + j], y = (V)A.vy[o + j], z = (V)A.vz[o + j], d = (V)A.dist[o + j];
         T[0*n + j] = x; T[1*n + j] = y; T[2*n + j] = z;
         T[3*n + j] = V(1.0) / d;
-        if (TABLE == UNIT_POWERS) {
+        if (TABLE == UNIT_POWERS && need_powers) {
             // With u = x/d, store u^k and k*u^(k-1)/d. The radial
             // derivative accounts for the dependence of d on x, y and z.
             // No division by a Cartesian coordinate, including on an axis.
@@ -385,7 +388,7 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
                 xx *= ux; yy *= uy; zz *= uz;
             }
             T[dx*n + j] = T[dy*n + j] = T[dz*n + j] = V(0);
-        } else {
+        } else if (TABLE != UNIT_POWERS) {
             if (TABLE == ORDERED_POWERS) {
                 V xx = V(1), yy = V(1), zz = V(1);
                 for (int k = 0; k < MP; ++k) {
@@ -413,9 +416,23 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
             T[(TC.w + 0)*n + j] = w[0];
             T[(TC.w + 1)*n + j] = w[1];
             T[(TC.w + 2)*n + j] = w[2];
-            T[(TC.w + 3)*n + j] = w[0]*x + w[1]*y + w[2]*z;
+            const V wv = w[0]*x + w[1]*y + w[2]*z;
+            T[(TC.w + 3)*n + j] = wv;
+            if (TABLE == UNIT_POWERS && with_fg) {
+                // In gradient pass 1 the derivative is along w. Split it
+                // once into dr = w.u and du = (w - dr*u)/r, u = v/r.
+                // Each power derivative already includes the factor 1/r.
+                const V id = T[3*n+j], dr = wv*id;
+                T[(TC.w + 3)*n+j] = dr;
+                for (int a = 0; a < 3; ++a) {
+                    const V dw = w[a] - dr*(v[a]*id);
+                    for (int i = 1; i < MP; ++i)
+                        T[(TC.xp + (3+a)*MP + i)*n + j] *= dw;
+                }
+            }
         }
     }
+    if (TABLE == UNIT_POWERS && with_w && with_fg) __syncthreads();
     if (with_fg)
         for (int idx = threadIdx.x; idx < K * n; idx += blockDim.x) {
             const int mu = idx / n, j = idx - mu * n;
@@ -427,7 +444,7 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
                 g += c * dv;
             });
             T[(TC.f + mu)*n + j] = f;
-            T[(TC.g + mu)*n + j] = g;
+            T[(TC.g + mu)*n + j] = TABLE == UNIT_POWERS && with_w ? g*T[(TC.w+3)*n + j] : g;
         }
 }
 
@@ -558,7 +575,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
         const V* const sb = ws;
         TT(6)
 
-        build_tables<V, TABLE>(A, TC, T, o, n, tc, false, true, nullptr, nullptr);
+        build_tables<V, TABLE>(A, TC, T, o, n, tc, false, true, nullptr, nullptr, !A.horner);
         __syncthreads();
         TT(7)
 
@@ -573,22 +590,35 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
             const int mu = __ldg(A.pc_mu + p);
             const V fm = T[(TC.f + mu)*n + jj], gm = T[(TC.g + mu)*n + jj];
             V gx = V(0.0), gy = V(0.0), gz = V(0.0);
-            const int m1 = __ldg(A.pc_start + p + 1);
-            for (int m = __ldg(A.pc_start + p); m < m1; m++) {
-                const int4 b = __ldg(A.aibp + m);
-                const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
-                const V sd = sb[m];
-                const V ipk = FAST ? V(1) : T[(TC.ipk + k)*n + jj];
-                V px, qx, py, qy, pz, qz;
-                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.xp, x, ax, px, qx);
-                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.yp, y, ay, py, qy);
-                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.zp, z, az, pz, qz);
-                const V val = fm * ipk;
-                const V dod = (gm * ipk - k * val * id) * id;
-                const V m0 = px * py * pz * dod;
-                gx += sd * (m0 * x + (FAST || ax ? val * (FAST ? 1 : ax) * qx * py * pz : V(0.0)));
-                gy += sd * (m0 * y + (FAST || ay ? val * (FAST ? 1 : ay) * px * qy * pz : V(0.0)));
-                gz += sd * (m0 * z + (FAST || az ? val * (FAST ? 1 : az) * px * py * qz : V(0.0)));
+            if (FAST && A.horner) {
+                // d(F(r) P(u))/dv = u F' P + (F/r) (I - uu^T) grad P
+                const int start = __ldg(A.pc_start + p);
+                const int h = p - __ldg(A.mu_pc + mu), t = __ldg(A.mu_pc + mu + 1) - p - 1;
+                const V ux = x*id, uy = y*id, uz = z*id;
+                V value, dx, dy, dz, unused;
+                mtpr_horner<false>(sb+start, sb+start, h, t, ux, uy, uz, value, dx, dy, dz, unused);
+                const V fd = fm*id, r = gm*value - fd*(dx*ux + dy*uy + dz*uz);
+                gx = ux*r + fd*dx;
+                gy = uy*r + fd*dy;
+                gz = uz*r + fd*dz;
+            } else {
+                const int m1 = __ldg(A.pc_start + p + 1);
+                for (int m = __ldg(A.pc_start + p); m < m1; m++) {
+                    const int4 b = __ldg(A.aibp + m);
+                    const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
+                    const V sd = sb[m];
+                    const V ipk = FAST ? V(1) : T[(TC.ipk + k)*n + jj];
+                    V px, qx, py, qy, pz, qz;
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, TC.xp, x, ax, px, qx);
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, TC.yp, y, ay, py, qy);
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, TC.zp, z, az, pz, qz);
+                    const V val = fm * ipk;
+                    const V dod = (gm * ipk - k * val * id) * id;
+                    const V m0 = px * py * pz * dod;
+                    gx += sd * (m0 * x + (FAST || ax ? val * (FAST ? 1 : ax) * qx * py * pz : V(0.0)));
+                    gy += sd * (m0 * y + (FAST || ay ? val * (FAST ? 1 : ay) * px * qy * pz : V(0.0)));
+                    gz += sd * (m0 * z + (FAST || az ? val * (FAST ? 1 : az) * px * py * qz : V(0.0)));
+                }
             }
             if (act) {
                 part[(p*3 + 0)*A.nmax + j] = gx;
@@ -732,13 +762,19 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
                     angular<TABLE>(P.max_aib_pow, T, n, j, T1C.xp, x, ax, px, qx);
                     angular<TABLE>(P.max_aib_pow, T, n, j, T1C.yp, y, ay, py, qy);
                     angular<TABLE>(P.max_aib_pow, T, n, j, T1C.zp, z, az, pz, qz);
-                    const V val = FAST ? Fm[j] : Fm[j] * ip[j];
-                    const V dod = ((FAST ? Gm[j] : Gm[j] * ip[j]) - k * val * id) * id;
-                    V t = px * py * pz * dod * T[(T1C.w + 3)*n + j];
-                    if (FAST || ax) t += val * (FAST ? 1 : ax) * qx * py * pz * T[(T1C.w + 0)*n + j];
-                    if (FAST || ay) t += val * (FAST ? 1 : ay) * px * qy * pz * T[(T1C.w + 1)*n + j];
-                    if (FAST || az) t += val * (FAST ? 1 : az) * px * py * qz * T[(T1C.w + 2)*n + j];
-                    sum[g] += t;
+                    if (FAST) {
+                        const V xy = px*py;
+                        const V da = (qx*py + px*qy)*pz + xy*qz;
+                        sum[g] += Fm[j]*da + Gm[j]*xy*pz;
+                    } else {
+                        const V val = Fm[j]*ip[j];
+                        const V dod = (Gm[j]*ip[j] - k*val*id)*id;
+                        V t = px * py * pz * dod * T[(T1C.w + 3)*n + j];
+                        if (ax) t += val * ax * qx * py * pz * T[(T1C.w + 0)*n + j];
+                        if (ay) t += val * ay * px * qy * pz * T[(T1C.w + 1)*n + j];
+                        if (az) t += val * az * px * py * qz * T[(T1C.w + 2)*n + j];
+                        sum[g] += t;
+                    }
                 }
             }
             const V v = warp_sum4(sum[0], sum[1], sum[2], sum[3]);
@@ -797,7 +833,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
         }
         __syncthreads();
         T = sdb + aib;
-        build_tables<V, TABLE>(A, T2C, T, o, n, tc, true, false, fc, sw);
+        build_tables<V, TABLE>(A, T2C, T, o, n, tc, true, false, fc, sw, !A.horner);
         __syncthreads();
         TT(6)
 
@@ -810,32 +846,44 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
             const V x = T[0*n + jj], y = T[1*n + jj], z = T[2*n + jj];
             const V wx = T[(T2C.w + 0)*n + jj], wy = T[(T2C.w + 1)*n + jj], wz = T[(T2C.w + 2)*n + jj];
             V a0 = V(0.0), a1 = V(0.0), a2 = V(0.0), a3 = V(0.0);
-            const int m1 = __ldg(A.pc_start + p + 1);
-            for (int m = __ldg(A.pc_start + p); m < m1; m++) {
-                const int4 b = __ldg(A.aibp + m);
-                const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
-                const V sdi = sdb[m], dmi = dmb[m];
-                const V ipk = FAST ? V(1) : T[(T2C.ipk + k)*n + jj];
-                V px, qx, py, qy, pz, qz;
-                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.xp, x, ax, px, qx);
-                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.yp, y, ay, py, qy);
-                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.zp, z, az, pz, qz);
-                const V Pv = px * py * pz;
-                const V dPx = FAST || ax ? (FAST ? 1 : ax) * qx * py * pz : V(0.0);
-                const V dPy = FAST || ay ? (FAST ? 1 : ay) * px * qy * pz : V(0.0);
-                const V dPz = FAST || az ? (FAST ? 1 : az) * px * py * qz : V(0.0);
-                const V e = ipk * Pv;
-                a0 += dmi * e;
-                a1 += sdi * e;
-                a2 += sdi * k * e;
-                if (TABLE == ORDERED_POWERS) {
-                    // With the cached Cartesian powers nvcc can fuse the y
-                    // product instead of the x product. Match the ordinary
-                    // kernel by rounding the y product before the first add.
-                    const V dy = sizeof(V) == 4 ? V(__fmul_rn(wy, dPy)) : V(__dmul_rn(wy, dPy));
-                    a3 += sdi * ipk * (dy + wx * dPx + wz * dPz);
-                } else {
-                    a3 += sdi * ipk * (wx * dPx + wy * dPy + wz * dPz);
+            if (FAST && A.horner) {
+                const int start = __ldg(A.pc_start + p), mu = __ldg(A.pc_mu + p);
+                const int h = p - __ldg(A.mu_pc + mu), t = __ldg(A.mu_pc + mu + 1) - p - 1;
+                const V id = T[3*n+jj], ux = x*id, uy = y*id, uz = z*id;
+                V dx, dy, dz;
+                mtpr_horner<true>(sdb+start, dmb+start, h, t, ux, uy, uz, a1, dx, dy, dz, a0);
+                // Euler's identity gives sum(k * coefficient * monomial)
+                // as u dot grad P, including groups with mixed degrees.
+                a2 = dx*ux + dy*uy + dz*uz;
+                a3 = id*(dx*wx + dy*wy + dz*wz);
+            } else {
+                const int m1 = __ldg(A.pc_start + p + 1);
+                for (int m = __ldg(A.pc_start + p); m < m1; m++) {
+                    const int4 b = __ldg(A.aibp + m);
+                    const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
+                    const V sdi = sdb[m], dmi = dmb[m];
+                    const V ipk = FAST ? V(1) : T[(T2C.ipk + k)*n + jj];
+                    V px, qx, py, qy, pz, qz;
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.xp, x, ax, px, qx);
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.yp, y, ay, py, qy);
+                    angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.zp, z, az, pz, qz);
+                    const V Pv = px * py * pz;
+                    const V dPx = FAST || ax ? (FAST ? 1 : ax) * qx * py * pz : V(0.0);
+                    const V dPy = FAST || ay ? (FAST ? 1 : ay) * px * qy * pz : V(0.0);
+                    const V dPz = FAST || az ? (FAST ? 1 : az) * px * py * qz : V(0.0);
+                    const V e = ipk * Pv;
+                    a0 += dmi * e;
+                    a1 += sdi * e;
+                    a2 += sdi * k * e;
+                    if (TABLE == ORDERED_POWERS) {
+                        // With the cached Cartesian powers nvcc can fuse the y
+                        // product instead of the x product. Match the ordinary
+                        // kernel by rounding the y product before the first add.
+                        const V dy = sizeof(V) == 4 ? V(__fmul_rn(wy, dPy)) : V(__dmul_rn(wy, dPy));
+                        a3 += sdi * ipk * (dy + wx * dPx + wz * dPz);
+                    } else {
+                        a3 += sdi * ipk * (wx * dPx + wy * dPy + wz * dPz);
+                    }
                 }
             }
             if (act) {
@@ -1207,6 +1255,7 @@ struct MtprCudaTrain
     int grad_threads = 512;
     int h_ait_target_min = 0;              // smallest product target of the chain
     int npieces = 0;
+    bool horner = false;
     int* d_pieces = nullptr;                // [bperm (aib)] [pc_start (np+1)] [pc_mu (np)] [mu_pc (K+1)]
     int* d_aibp = nullptr;                  // alpha_index_basic in piece order
     std::vector<void*> set_bufs;            // training-set and output buffers
@@ -1470,29 +1519,39 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len, 
             T->jac_plan.build(Ph, columns || (ada && fp64 && !tensor));
     }
 
-    // pieces: basic moments sorted by mu, cut into runs of at most `piece` with the same mu
+    // For complete bases one piece is a polynomial group. The generic
+    // path partitions moments by radial channel into fixed-size runs.
     {
         const int aib = Ph.aib_count, K = Ph.K;
-        std::vector<int> bperm(aib);
-        for (int i = 0; i < aib; i++) bperm[i] = i;
-        std::stable_sort(bperm.begin(), bperm.end(), [&](int a, int b) { return Ph.aib[4*a] < Ph.aib[4*b]; });
-        std::vector<int> pc_start, pc_mu, mu_pc(K + 1, 0);
-        int i = 0;
-        for (int mu = 0; mu < K; mu++) {
-            mu_pc[mu] = (int)pc_mu.size();
-            int i1 = i;
-            while (i1 < aib && Ph.aib[4*bperm[i1]] == mu) i1++;
-            const int cnt = i1 - i;
-            const int np = (cnt + T->piece - 1) / T->piece;
-            for (int q = 0; q < np; q++) {          // np pieces of nearly equal size
-                pc_start.push_back(i + (int)((long)cnt * q / np));
-                pc_mu.push_back(mu);
+        MtprHornerPlan plan;
+        auto& bperm = plan.order;
+        auto& pc_start = plan.start;
+        auto& pc_mu = plan.channel;
+        auto& mu_pc = plan.offsets;
+        T->horner = opt && T->d_packed && !std::getenv("MLIP_GPU_TRAIN_PIECE") && plan.build(Ph);
+        if (!T->horner) {
+            plan = MtprHornerPlan();
+            bperm.resize(aib);
+            for (int i = 0; i < aib; i++) bperm[i] = i;
+            std::stable_sort(bperm.begin(), bperm.end(), [&](int a, int b) { return Ph.aib[4*a] < Ph.aib[4*b]; });
+            mu_pc.resize(K+1);
+            int i = 0;
+            for (int mu = 0; mu < K; mu++) {
+                mu_pc[mu] = (int)pc_mu.size();
+                int i1 = i;
+                while (i1 < aib && Ph.aib[4*bperm[i1]] == mu) i1++;
+                const int cnt = i1 - i;
+                const int np = (cnt + T->piece - 1) / T->piece;
+                for (int q = 0; q < np; q++) {          // np pieces of nearly equal size
+                    pc_start.push_back(i + (int)((long)cnt * q / np));
+                    pc_mu.push_back(mu);
+                }
+                i = i1;
             }
-            i = i1;
+            mu_pc[K] = (int)pc_mu.size();
+            pc_start.push_back(aib);
         }
-        mu_pc[K] = (int)pc_mu.size();
         T->npieces = (int)pc_mu.size();
-        pc_start.push_back(aib);
         std::vector<int> pbuf(bperm);
         pbuf.insert(pbuf.end(), pc_start.begin(), pc_start.end());
         pbuf.insert(pbuf.end(), pc_mu.begin(), pc_mu.end());
@@ -1548,6 +1607,7 @@ static TrainArgs<V> make_args(MtprCudaTrain* T)
     A.mu_pc = A.pc_mu + T->npieces;
     A.aibp = reinterpret_cast<const int4*>(T->d_aibp);
     A.npieces = T->npieces;
+    A.horner = T->horner && T->powers == UNIT_POWERS;
     A.nsites = T->nsites; A.nmax = T->nmax;
     A.off = T->d_off; A.center = T->d_center; A.stype = T->d_stype; A.scfg = T->d_scfg;
     A.vx = T->d_vx; A.vy = T->d_vy; A.vz = T->d_vz; A.dist = T->d_dist;
@@ -1919,11 +1979,12 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
     }
 
     std::snprintf(T->info, sizeof(T->info),
-                  "%s%stpb %d, pieces %d, chain levels %d+%d; forward: %s workspace %zu B, %d blocks (bounds %d); "
+                  "%s%s%stpb %d, pieces %d, chain levels %d+%d; forward: %s workspace %zu B, %d blocks (bounds %d); "
                   "gradient: %s workspace %zu B (moments %s), %d blocks (bounds %d); least squares: %s",
                   T->f32 ? "FP32 within a site, " : "",
                   T->powers == ORDERED_POWERS ? "packed chain (ordered), " :
                   T->powers == UNIT_POWERS ? (T->wide ? "packed chain (1024 gradient threads), " : "packed chain, ") : "",
+                  T->powers == UNIT_POWERS && T->horner ? "Horner derivatives, " : "",
                   T->tpb, T->npieces, T->chain.nf, T->chain.nb,
                   T->wsg ? "global" : "shared", vs * T->ws_f, T->grid_f, T->lb_f,
                   T->wsg ? "global" : "shared", vs * T->ws_g, T->msw ? "copied in" : "global", T->grid_g, T->lb_g,
