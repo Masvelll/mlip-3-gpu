@@ -58,6 +58,11 @@ Add `--gpu_precision=fp32` for mixed-precision GPU training. Run `make test` to
 verify your build, and see [test/examples/](test/examples/) for more `mlp`
 commands (EFS evaluation, relaxation, active learning).
 
+On this experiment branch, [GPU training options](test/gpu/tensor/README.md)
+include exact reuse of duplicate BFGS evaluations and opt-in Tensor Core
+derivatives. See [training benchmarks](test/gpu/tensor/RESULTS.md) for
+end-to-end times and the effect on fitted potentials.
+
 ### 2. Run molecular dynamics in LAMMPS
 
 Build the MLIP interface archive and compile LAMMPS with the bundled
@@ -82,8 +87,14 @@ mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
 Ready-to-run CPU, GPU FP64, and GPU FP32 input scripts using a bundled Cu
 potential are in [interface-lammps/example/](interface-lammps/example/README.md).
 
+For several trajectories on one NVIDIA GPU, see the
+[CUDA MPS launcher and benchmarks](test/gpu/mps/README.md). The guide also
+covers MPI ranks sharing a GPU for a single trajectory and the large-model
+moment-chain optimizations.
+
 ## Documentation
 
+- [One-GPU MD and fitting recommendations](test/gpu/README.md) — settings, measured speedups and limitations of this branch
 - [INSTALL.md](INSTALL.md) — full build, compiler, BLAS, MPI, CUDA, and LAMMPS instructions
 - [interface-lammps/README.md](interface-lammps/README.md) — LAMMPS interface options and supported targets
 - [interface-lammps/example/README.md](interface-lammps/example/README.md) — minimal LAMMPS MD examples
