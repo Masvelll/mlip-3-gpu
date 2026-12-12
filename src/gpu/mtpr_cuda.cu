@@ -55,7 +55,8 @@
  *                                per neighbor if they are few (default: 1 except on sm_6x/7x)
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
- *                                every call (default: longest first for small calls and tiled chains)
+ *                                every call (default: longest first for small calls, tiled chains,
+ *                                and FP64 on sm_89 at >= 32768 terms)
  *     MLIP_GPU_CHAIN_TILE=0|1    FP32: ordinary rows | interleave 16 targets in each direction
  *                                (default: FP32 on sm_80+ at >= 32768 terms). SORT=0 disables it.
  *     MLIP_GPU_SCRATCH_MB=<n>    scratch limit per thread-per-site launch (default: half the
@@ -681,7 +682,29 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
             for (int t = CS.b_lvl[L] + tid; t < CS.b_lvl[L + 1]; t += nt) {
                 const int x = CS.b_tgt[t];
                 T g = sed[x];
-                for (int e = CS.b_es[pitch*t]; e < CS.b_es[pitch*t + 1]; e += stride) {
+                int e = CS.b_es[pitch*t];
+                const int end = CS.b_es[pitch*t + 1];
+                // The final backward level contains the longest rows. Fetch a
+                // group of independent operand pairs before the dependent sum.
+                // Keep the original grouping of each product and the sum order.
+                constexpr int U = 12;
+                if (TILED && WSG && L == CS.nlev_b - 1) {
+                    for (; end - e >= U * stride; e += U * stride) {
+                        unsigned long long a[U];
+                        T mult[U], val[U];
+                        #pragma unroll
+                        for (int q = 0; q < U; ++q) a[q] = CS.b_ent[e + stride*q];
+                        #pragma unroll
+                        for (int q = 0; q < U; ++q) {
+                            mult[q] = sed[chain_y(a[q])] * chain_c(a[q]);
+                            val[q] = mom[chain_x(a[q])];
+                        }
+                        #pragma unroll
+                        for (int q = 0; q < U; ++q)
+                            g += mult[q] * val[q];
+                    }
+                }
+                for (; e < end; e += stride) {
                     const unsigned long long a = CS.b_ent[e];
                     g += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
                 }
@@ -1068,8 +1091,14 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
         P->f32 = P->bk[0].v->f32;
 
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
+    const bool large_chain = Ph.ait_count >= 32768;
+    if (!P->f32 && large_chain && cc_major == 8) {
+        int cc_minor = 0;
+        CUDA_CHECK(cudaDeviceGetAttribute(&cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
+        if (cc_minor == 9) P->chain_sort = 1;
+    }
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
-    bool tile = P->f32 && cc_major >= 8 && Ph.ait_count >= 32768;
+    bool tile = P->f32 && cc_major >= 8 && large_chain;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
     if (!P->f32 || P->chain_sort == 0) tile = false;
     if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0))
@@ -1162,10 +1191,14 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     P->gws_region = (size_t)max_G * 2 * Ph.alpha_moments_count;
     if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
-    std::fprintf(stderr, "mtpr_cuda: block kernel %s:%s; workspace %.0f MB%s%s, chain stride %d\n",
+    const char* order = "auto";
+    if (!P->chain.stride) order = "serial";
+    else if (P->chain.stride == 16 || P->chain_sort == 1) order = "longest first";
+    else if (P->chain_sort == 0) order = "moment";
+    std::fprintf(stderr, "mtpr_cuda: block kernel %s:%s; workspace %.0f MB%s%s, chain stride %d, order %s\n",
                  !P->bk_auto ? "forced" : P->f32 ? "auto (FP32)" : "auto",
                  line.c_str(), P->gws.cap / 1048576.0, earlier ? "; chosen earlier in this process: " : "",
-                 earlier ? earlier : "", P->chain.stride);
+                 earlier ? earlier : "", P->chain.stride, order);
     return owner.release();
 }
 

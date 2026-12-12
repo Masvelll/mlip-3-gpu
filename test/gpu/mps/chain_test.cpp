@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -49,7 +50,26 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
     int offsets[8];
     ChainSched s;
     std::vector<int> buf;
-    assert(build_chain_sched(p, sorted, tile, buf, offsets, s));
+    const bool built = build_chain_sched(p, sorted, tile, buf, offsets, s);
+    if (tile) {
+        // Independently count the padded columns in both directions. Small
+        // models can exceed the budget even when all their rows are valid.
+        size_t padded = 0;
+        const int levels = 1 + *std::max_element(depth.begin(), depth.end());
+        for (const Rows* rows : {&forward, &reverse})
+            for (int l = 0; l < levels; ++l) {
+                std::vector<size_t> lengths;
+                for (int i = 0; i < n; ++i)
+                    if (depth[i] == l && !(*rows)[i].empty()) lengths.push_back((*rows)[i].size());
+                std::sort(lengths.begin(), lengths.end(), std::greater<size_t>());
+                for (size_t t = 0; t < lengths.size(); t += 16) padded += 16 * lengths[t];
+            }
+        if (padded > 6 * size_t(p.ait_count)) {
+            assert(!built);
+            return 0;
+        }
+    }
+    assert(built);
     assert(s.stride == (tile ? 16 : 1));
     assert(s.warp_energy == (tile && p.alpha_scalar_moments > 256 && unique));
     assert(s.nlev_f == s.nlev_b && s.nlev_f == *std::max_element(depth.begin(), depth.end()));
@@ -125,9 +145,14 @@ static void real_model(const char* path)
     const MtprFlatPot p = make_pot(amc, terms, mapping);
     const size_t ordinary = check(p, false, false);
     assert(check(p, true, false) == ordinary);
-    const size_t tiled = check(p, true, true);
+    auto sorted = mapping;
+    std::sort(sorted.begin(), sorted.end());
+    const bool unique = std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+    const size_t tiled = check(p, true, true, unique);
     std::cout << path << " terms " << count << " bytes per schedule " << ordinary
-              << " ordinary, " << tiled << " tiled\n";
+              << " ordinary, ";
+    if (tiled) std::cout << tiled << " tiled\n";
+    else std::cout << "padding guard selected ordinary\n";
 }
 
 int main(int argc, char** argv)
