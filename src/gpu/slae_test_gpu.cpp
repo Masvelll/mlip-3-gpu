@@ -238,9 +238,12 @@ int main(int argc, char** argv)
         const char* names[] = {"moments", "neighbor values", "basic derivatives", "chain", "output"};
         double tot = 0.0;
         for (int q = 0; q < 5; q++) tot += ph_j[q];
-        std::printf("derivative kernel phases (%% of block cycles):");
-        for (int q = 0; q < 5; q++) std::printf(" %s %.1f,", names[q], 100.0 * ph_j[q] / tot);
-        std::printf("\n");
+        // Only the original derivative kernel records these five counters.
+        if (tot > 0) {
+            std::printf("derivative kernel phases (%% of block cycles):");
+            for (int q = 0; q < 5; q++) std::printf(" %s %.1f,", names[q], 100.0 * ph_j[q] / tot);
+            std::printf("\n");
+        }
     }
     mtpr_train_free(T);
     return pass ? 0 : 1;

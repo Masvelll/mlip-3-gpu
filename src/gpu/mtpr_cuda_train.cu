@@ -21,7 +21,7 @@
  *                      fixed order, so results do not vary from run to run.
  *
  *   Chain sweeps are level-scheduled: the moments of one dependency level are independent
- *   targets; a group of g lanes (g per level, a power of two up to 32) sums the entries of a
+ *   targets; a group of g lanes (per level or per warp, a power of two up to 32) sums those of a
  *   target and reduces with shuffles. Each block works in one array ("workspace") of dynamic
  *   shared memory whose regions are reused between phases (see the kernels); the moments and
  *   their energy derivatives are either copied into it (if 4 * alpha_moments_count values
@@ -35,6 +35,14 @@
  *   unless MLIP_GPU_TRAIN_SLAE_FP32 is set.
  *
  *   Environment overrides (testing / tuning):
+ *     MLIP_GPU_TRAIN_FAST=1         opt in to precomputed powers, packed chains and Tensor Core
+ *                                   linear fitting where supported. Changes the reduction order.
+ *                                   Also caches checkpoint index lists and repeated evaluations.
+ *     MLIP_GPU_TRAIN_FAST=ordered  cache the original coordinate powers, keep the original
+ *                                   reduction trees and leave Tensor Cores off by default.
+ *     MLIP_GPU_TRAIN_REUSE=0|1      override reuse of identical BFGS points (mtpr_trainer.cpp)
+ *     MLIP_GPU_TRAIN_TENSOR=0|1|cuda  override just the linear fitting path (regular, MMA or
+ *                                   sparse CUDA). MMA uses compensated TF32 for FP32 derivatives.
  *     MLIP_GPU_TRAIN_TPB=<n>        block size of both kernels: 256, 512 (default) or 1024
  *     MLIP_GPU_TRAIN_BPS=[f,]g      resident blocks per SM the kernels are compiled for (register cap);
  *                                   default forward 2, gradient 1 with the moments in shared memory, else 2;
@@ -52,6 +60,7 @@
  *     MLIP_GPU_TRAIN_JTPB=512       block size of the least-squares derivative kernel (1024 default)
  */
 #include "mtpr_cuda_train.h"
+#include "mtpr_warp.h"
 
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -90,6 +99,8 @@ __device__ unsigned long long g_train_tt[3][TRAIN_NPHASE];
 //! group size grp[L]; target t has entries ent[es[t] .. es[t+1]), packed as
 //! (a | b << 16, c): forward (x, y, c) with arr[w] += c * f(x, y), backward (o, w, c) for the
 //! products in which the target is an operand (o is the other operand, w the product).
+//! The optional packed schedule uses warp offsets in lvl, (start, width and height)
+//! pairs in es, and one destination per lane in tgt. grp is then unused.
 struct TrainChain
 {
     int nf = 0, nb = 0;
@@ -202,7 +213,7 @@ __device__ inline void powers(V x, int a, V& pa, V& pa1)
 
 //! Level-scheduled sweep over the chain: arr[target] += sum over its entries of f(entry).
 //! Every thread of the block must call it; ends synchronized.
-template <bool BWD, class V, class F>
+template <bool BWD, bool PACKED = false, class V, class F>
 __device__ inline void run_chain(const TrainChain& C, V* arr, F f)
 {
     const int nlev = BWD ? C.nb : C.nf;
@@ -213,19 +224,44 @@ __device__ inline void run_chain(const TrainChain& C, V* arr, F f)
     const int2* ent = BWD ? C.b_ent : C.f_ent;
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, nw = blockDim.x >> 5;
     for (int L = 0; L < nlev; L++) {
-        const int t0 = __ldg(lvl + L), t1 = __ldg(lvl + L + 1), g = __ldg(grp + L);
-        const int gpw = 32 / g, sub = lane / g, gl = lane - sub * g;
-        // the loop bound is uniform over the warp, so the shuffles see all 32 lanes
-        for (int base = t0 + warp * gpw; base < t1; base += nw * gpw) {
-            const int t = base + sub;
-            V v = V(0.0);
-            if (t < t1) {
-                const int e1 = __ldg(es + t + 1);
-                #pragma unroll 4
-                for (int e = __ldg(es + t) + gl; e < e1; e += g) v += f(__ldg(ent + e));
+        const int t0 = __ldg(lvl + L), t1 = __ldg(lvl + L + 1);
+        if (PACKED) {
+            // A whole warp reads a column of 32 terms per iteration.
+            // Short rows share a warp. A long row gets up to 32 lanes.
+            for (int w = t0 + warp; w < t1; w += nw) {
+                const int2 d = __ldg(reinterpret_cast<const int2*>(es) + w);
+                const int width = 1 << (unsigned(d.y) >> 16), rows = d.y & 65535;
+                const int dst = __ldg(tgt + 32*w + lane);
+                int i = 0, pos = d.x + lane;
+                V v = V(0);
+                // Fetch independent operands before the dependent sum.
+                for (; i+3 < rows; i += 4, pos += 128) {
+                    int2 ops[4];
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) ops[k] = __ldg(ent + pos + 32*k);
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) v += f(ops[k]);
+                }
+                #pragma unroll 3
+                for (; i < rows; ++i, pos += 32) v += f(__ldg(ent + pos));
+                for (int o = width >> 1; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+                if (dst >= 0) arr[dst] += v;
             }
-            for (int o = g >> 1; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
-            if (gl == 0 && t < t1) arr[__ldg(tgt + t)] += v;
+        } else {
+            const int g = __ldg(grp + L);
+            const int gpw = 32 / g, sub = lane / g, gl = lane - sub * g;
+            // the loop bound is uniform over the warp, so the shuffles see all 32 lanes
+            for (int base = t0 + warp * gpw; base < t1; base += nw * gpw) {
+                const int t = base + sub;
+                V v = V(0.0);
+                if (t < t1) {
+                    const int e1 = __ldg(es + t + 1);
+                    #pragma unroll 4
+                    for (int e = __ldg(es + t) + gl; e < e1; e += g) v += f(__ldg(ent + e));
+                }
+                for (int o = g >> 1; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+                if (gl == 0 && t < t1) arr[__ldg(tgt + t)] += v;
+            }
         }
         __syncthreads();
     }
@@ -266,16 +302,26 @@ __device__ inline void run_chain3(const TrainChain& C, V* arr, F f)
 // Per-neighbor tables, columns of length n: X, Y, Z, 1/d, 1/d^k (k < max_pow), then optionally
 // the weights wx, wy, wz, (w, vec), then optionally the radial functions F[mu] and their
 // derivatives G[mu] (scaled, summed with the coefficients of the species pair).
+// The fast tables replace inverse distance powers with three normalized
+// coordinate power columns per exponent and their three derivatives.
+// The ordered tables keep the inverse distance powers and add the three
+// unnormalized Cartesian powers, preserving the original products.
+enum PowerMode { DIRECT_POWERS, UNIT_POWERS, ORDERED_POWERS };
+
 struct TabCols
 {
-    int ipk, w, f, g, ncol;
-    __device__ TabCols(const MtprFlatPot& P, bool with_w, bool with_fg)
+    int ipk, w, f, g, ncol, xp, yp, zp;
+    __device__ TabCols(const MtprFlatPot& P, bool with_w, bool with_fg, PowerMode table = DIRECT_POWERS)
     {
         ipk = 4;
-        w = ipk + P.max_aib_pow;
+        w = ipk + (table == UNIT_POWERS ? 0 : P.max_aib_pow);
         f = w + (with_w ? 4 : 0);
         g = f + P.K;
-        ncol = f + (with_fg ? 2 * P.K : 0);
+        xp = f + (with_fg ? 2 * P.K : 0);
+        yp = xp + P.max_aib_pow;
+        zp = yp + P.max_aib_pow;
+        ncol = table == UNIT_POWERS ? zp + 4*P.max_aib_pow :
+               table == ORDERED_POWERS ? zp + P.max_aib_pow : xp;
     }
 };
 
@@ -309,7 +355,7 @@ __device__ inline void radial_basis(const MtprFlatPot& P, V d, F out)
 //! Fill the tables of the site's n neighbors (geometry: a thread per neighbor; radial functions: a
 //! thread per (mu, neighbor)). With weights: the derivative weight of neighbor j as in
 //! AnyLocalMLIP::AccumulateEFSCombinationGrad, dLdF[center] - dLdF[neighbor] + dLdS * vec.
-template <class V>
+template <class V, PowerMode TABLE = DIRECT_POWERS>
 __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V* T, int o, int n,
                                     int tc, bool with_w, bool with_fg, const V* fc, const V* sw)
 {
@@ -319,11 +365,42 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
         const V x = (V)A.vx[o + j], y = (V)A.vy[o + j], z = (V)A.vz[o + j], d = (V)A.dist[o + j];
         T[0*n + j] = x; T[1*n + j] = y; T[2*n + j] = z;
         T[3*n + j] = V(1.0) / d;
-        V dk = V(1.0);
-        T[TC.ipk*n + j] = V(1.0);
-        for (int k = 1; k < MP; k++) {
-            dk *= d;
-            T[(TC.ipk + k)*n + j] = V(1.0) / dk;
+        if (TABLE == UNIT_POWERS) {
+            // With u = x/d, store u^k and k*u^(k-1)/d. The radial
+            // derivative accounts for the dependence of d on x, y and z.
+            // No division by a Cartesian coordinate, including on an axis.
+            const V id = V(1)/d, ux = x*id, uy = y*id, uz = z*id;
+            V xx = V(1), yy = V(1), zz = V(1);
+            const int dx = TC.xp + 3*MP, dy = TC.yp + 3*MP, dz = TC.zp + 3*MP;
+            for (int k = 0; k < MP; ++k) {
+                T[(TC.xp+k)*n + j] = xx;
+                T[(TC.yp+k)*n + j] = yy;
+                T[(TC.zp+k)*n + j] = zz;
+                if (k+1 < MP) {
+                    const V scale = V(k+1)*id;
+                    T[(dx+k+1)*n + j] = scale*xx;
+                    T[(dy+k+1)*n + j] = scale*yy;
+                    T[(dz+k+1)*n + j] = scale*zz;
+                }
+                xx *= ux; yy *= uy; zz *= uz;
+            }
+            T[dx*n + j] = T[dy*n + j] = T[dz*n + j] = V(0);
+        } else {
+            if (TABLE == ORDERED_POWERS) {
+                V xx = V(1), yy = V(1), zz = V(1);
+                for (int k = 0; k < MP; ++k) {
+                    T[(TC.xp+k)*n + j] = xx;
+                    T[(TC.yp+k)*n + j] = yy;
+                    T[(TC.zp+k)*n + j] = zz;
+                    xx *= x; yy *= y; zz *= z;
+                }
+            }
+            V dk = V(1.0);
+            T[TC.ipk*n + j] = V(1.0);
+            for (int k = 1; k < MP; k++) {
+                dk *= d;
+                T[(TC.ipk + k)*n + j] = V(1.0) / dk;
+            }
         }
         if (with_w) {
             const int nb = A.natom[o + j];
@@ -354,9 +431,25 @@ __device__ inline void build_tables(const TrainArgs<V>& A, const TabCols& TC, V*
         }
 }
 
+//! With unit powers q already includes the exponent and 1/d.
+//! The regular path keeps the original unnormalized powers and products.
+template <PowerMode TABLE, class V>
+__device__ inline void angular(int mp, const V* T, int n, int j, int col, V x, int a, V& p, V& q)
+{
+    if (TABLE == UNIT_POWERS) {
+        p = T[(col + a)*n + j];
+        q = T[(col + 3*mp + a)*n + j];
+    } else if (TABLE == ORDERED_POWERS) {
+        p = T[(col + a)*n + j];
+        q = T[(col + (a > 0 ? a-1 : 0))*n + j];
+    } else {
+        powers(x, a, p, q);
+    }
+}
+
 //! Basic moments of a site from its tables (with radial functions): a warp sums four moments at a
 //! time, lanes over the neighbors. Called by every thread of the block; not synchronized.
-template <class V>
+template <PowerMode TABLE = DIRECT_POWERS, class V>
 __device__ inline void basic_moments(const MtprFlatPot& P, const TabCols& TC, const V* T, int n, V* mom)
 {
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, nw = blockDim.x >> 5;
@@ -374,10 +467,10 @@ __device__ inline void basic_moments(const MtprFlatPot& P, const TabCols& TC, co
             const V* ip = T + (TC.ipk + k)*n;
             for (int j = lane; j < n; j += 32) {
                 V px, py, pz, q;
-                powers(T[0*n + j], b.y, px, q);
-                powers(T[1*n + j], b.z, py, q);
-                powers(T[2*n + j], b.w, pz, q);
-                m[g] += (Fm[j] * ip[j]) * (px * py * pz);
+                angular<TABLE>(P.max_aib_pow, T, n, j, TC.xp, T[0*n + j], b.y, px, q);
+                angular<TABLE>(P.max_aib_pow, T, n, j, TC.yp, T[1*n + j], b.z, py, q);
+                angular<TABLE>(P.max_aib_pow, T, n, j, TC.zp, T[2*n + j], b.w, pz, q);
+                m[g] += (TABLE == UNIT_POWERS ? Fm[j] : Fm[j] * ip[j]) * (px * py * pz);
             }
         }
         const V v = warp_sum4(m[0], m[1], m[2], m[3]);
@@ -392,9 +485,10 @@ __device__ inline void basic_moments(const MtprFlatPot& P, const TabCols& TC, co
 // only the basic moments are live (pass 1), and again in pass 2 after the basic sed have been moved
 // to [0, aib).
 
-template <int MAXT, int MINB, bool WSG, class V>
+template <int MAXT, int MINB, bool WSG, class V, PowerMode TABLE = DIRECT_POWERS>
 __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
 {
+    constexpr bool FAST = TABLE == UNIT_POWERS;
     extern __shared__ double dsh[];
     __shared__ double red[32];
     V* const ws = WSG ? A.gws + blockIdx.x * A.ws_stride : reinterpret_cast<V*>(dsh);
@@ -403,7 +497,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
     const int amc = P.alpha_moments_count, aib = P.aib_count, C = P.C;
     const int tid = threadIdx.x, nt = blockDim.x, lane = tid & 31, warp = tid >> 5, nw = nt >> 5;
     const int lin = P.Rsize;
-    const TabCols TC(P, false, true);
+    const TabCols TC(P, false, true, TABLE);
     V* const mom = ws;
     V* const sed = ws + amc;
     TT_INIT
@@ -412,12 +506,12 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
         const int o = A.off[s], n = A.off[s + 1] - o, tc = A.stype[s];
         V* const T = ws + aib;
 
-        build_tables<V>(A, TC, T, o, n, tc, false, true, nullptr, nullptr);
+        build_tables<V, TABLE>(A, TC, T, o, n, tc, false, true, nullptr, nullptr);
         __syncthreads();
         TT(0)
 
         // ---- pass 1: basic moments ----
-        basic_moments(P, TC, T, n, mom);
+        basic_moments<TABLE>(P, TC, T, n, mom);
         __syncthreads();
         TT(1)
         for (int m = aib + tid; m < amc; m += nt) mom[m] = V(0.0);
@@ -426,7 +520,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
         TT(2)
 
         // ---- chain forward, site energy, chain backward ----
-        run_chain<false>(A.CH, mom, [&](int2 e) {
+        run_chain<false, TABLE != DIRECT_POWERS>(A.CH, mom, [&](int2 e) {
             const unsigned u = (unsigned)e.x;
             return (V)e.y * mom[u & 0xFFFF] * mom[u >> 16];
         });
@@ -448,7 +542,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
         const double energy = block_sum(ep, red) + __ldg(P.coeffs + lin + tc);
         TT(4)
 
-        run_chain<true>(A.CH, sed, [&](int2 e) {
+        run_chain<true, TABLE != DIRECT_POWERS>(A.CH, sed, [&](int2 e) {
             const unsigned u = (unsigned)e.x;
             return sed[u >> 16] * (V)e.y * mom[u & 0xFFFF];
         });
@@ -464,7 +558,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
         const V* const sb = ws;
         TT(6)
 
-        build_tables<V>(A, TC, T, o, n, tc, false, true, nullptr, nullptr);
+        build_tables<V, TABLE>(A, TC, T, o, n, tc, false, true, nullptr, nullptr);
         __syncthreads();
         TT(7)
 
@@ -484,17 +578,17 @@ __global__ void __launch_bounds__(MAXT, MINB) train_fwd_kernel(TrainArgs<V> A)
                 const int4 b = __ldg(A.aibp + m);
                 const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
                 const V sd = sb[m];
-                const V ipk = T[(TC.ipk + k)*n + jj];
+                const V ipk = FAST ? V(1) : T[(TC.ipk + k)*n + jj];
                 V px, qx, py, qy, pz, qz;
-                powers(x, ax, px, qx);
-                powers(y, ay, py, qy);
-                powers(z, az, pz, qz);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.xp, x, ax, px, qx);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.yp, y, ay, py, qy);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, TC.zp, z, az, pz, qz);
                 const V val = fm * ipk;
                 const V dod = (gm * ipk - k * val * id) * id;
                 const V m0 = px * py * pz * dod;
-                gx += sd * (m0 * x + (ax ? val * ax * qx * py * pz : V(0.0)));
-                gy += sd * (m0 * y + (ay ? val * ay * px * qy * pz : V(0.0)));
-                gz += sd * (m0 * z + (az ? val * az * px * py * qz : V(0.0)));
+                gx += sd * (m0 * x + (FAST || ax ? val * (FAST ? 1 : ax) * qx * py * pz : V(0.0)));
+                gy += sd * (m0 * y + (FAST || ay ? val * (FAST ? 1 : ay) * px * qy * pz : V(0.0)));
+                gz += sd * (m0 * z + (FAST || az ? val * (FAST ? 1 : az) * px * py * qz : V(0.0)));
             }
             if (act) {
                 part[(p*3 + 0)*A.nmax + j] = gx;
@@ -588,9 +682,10 @@ __global__ void train_cfg_kernel(int ncfgs, const int* cfg_site_off, const doubl
 // pass 1) keeps the tables at [aib, ...); the last phase (pass 2 + 3) moves dm and sed of the
 // basic moments to [f0, f0 + 2 aib) and keeps its tables after them.
 
-template <int MAXT, int MINB, bool WSG, bool MSW, class V>
+template <int MAXT, int MINB, bool WSG, bool MSW, class V, PowerMode TABLE = DIRECT_POWERS>
 __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
 {
+    constexpr bool FAST = TABLE == UNIT_POWERS;
     extern __shared__ double dsh[];
     V* const ws = WSG ? A.gws + blockIdx.x * A.ws_stride : reinterpret_cast<V*>(dsh);
     V* const part = A.part + blockIdx.x * A.part_stride;
@@ -600,8 +695,8 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
     const int tid = threadIdx.x, nt = blockDim.x, lane = tid & 31, warp = tid >> 5, nw = nt >> 5;
     const int4* aib4 = reinterpret_cast<const int4*>(P.aib);
     const int lin = P.Rsize;
-    const TabCols T1C(P, true, true);
-    const TabCols T2C(P, true, false);
+    const TabCols T1C(P, true, true, TABLE);
+    const TabCols T2C(P, true, false, TABLE);
     V* const ds = ws;
     V* const dm = ws + amc;
     TT_INIT
@@ -616,7 +711,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
 
         // ---- phase 1: tables, pass 1 (dloss_dsenders of the basic moments) ----
         V* T = ws + aib;
-        build_tables(A, T1C, T, o, n, tc, true, true, fc, sw);
+        build_tables<V, TABLE>(A, T1C, T, o, n, tc, true, true, fc, sw);
         __syncthreads();
         TT(0)
 
@@ -634,15 +729,15 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
                 for (int j = lane; j < n; j += 32) {
                     const V x = T[0*n + j], y = T[1*n + j], z = T[2*n + j], id = T[3*n + j];
                     V px, qx, py, qy, pz, qz;
-                    powers(x, ax, px, qx);
-                    powers(y, ay, py, qy);
-                    powers(z, az, pz, qz);
-                    const V val = Fm[j] * ip[j];
-                    const V dod = (Gm[j] * ip[j] - k * val * id) * id;
+                    angular<TABLE>(P.max_aib_pow, T, n, j, T1C.xp, x, ax, px, qx);
+                    angular<TABLE>(P.max_aib_pow, T, n, j, T1C.yp, y, ay, py, qy);
+                    angular<TABLE>(P.max_aib_pow, T, n, j, T1C.zp, z, az, pz, qz);
+                    const V val = FAST ? Fm[j] : Fm[j] * ip[j];
+                    const V dod = ((FAST ? Gm[j] : Gm[j] * ip[j]) - k * val * id) * id;
                     V t = px * py * pz * dod * T[(T1C.w + 3)*n + j];
-                    if (ax) t += val * ax * qx * py * pz * T[(T1C.w + 0)*n + j];
-                    if (ay) t += val * ay * px * qy * pz * T[(T1C.w + 1)*n + j];
-                    if (az) t += val * az * px * py * qz * T[(T1C.w + 2)*n + j];
+                    if (FAST || ax) t += val * (FAST ? 1 : ax) * qx * py * pz * T[(T1C.w + 0)*n + j];
+                    if (FAST || ay) t += val * (FAST ? 1 : ay) * px * qy * pz * T[(T1C.w + 1)*n + j];
+                    if (FAST || az) t += val * (FAST ? 1 : az) * px * py * qz * T[(T1C.w + 2)*n + j];
                     sum[g] += t;
                 }
             }
@@ -667,7 +762,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
         TT(2)
 
         // dloss_dsenders forward: ds[w] += c * (ds[y] mv[x] + ds[x] mv[y])
-        run_chain<false>(A.CH, ds, [&](int2 e) {
+        run_chain<false, TABLE != DIRECT_POWERS>(A.CH, ds, [&](int2 e) {
             const unsigned u = (unsigned)e.x;
             const int x = u & 0xFFFF, y = u >> 16;
             const V c = e.y;
@@ -675,7 +770,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
         });
         TT(3)
         // dloss_dmom backward, with the mixed term: dm[t] += c * (ds[o] sed[w] + dm[w] mv[o])
-        run_chain<true>(A.CH, dm, [&](int2 e) {
+        run_chain<true, TABLE != DIRECT_POWERS>(A.CH, dm, [&](int2 e) {
             const unsigned u = (unsigned)e.x;
             const int oo = u & 0xFFFF, w = u >> 16;
             const V c = e.y;
@@ -702,7 +797,7 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
         }
         __syncthreads();
         T = sdb + aib;
-        build_tables(A, T2C, T, o, n, tc, true, false, fc, sw);
+        build_tables<V, TABLE>(A, T2C, T, o, n, tc, true, false, fc, sw);
         __syncthreads();
         TT(6)
 
@@ -720,20 +815,28 @@ __global__ void __launch_bounds__(MAXT, MINB) train_grad_kernel(TrainArgs<V> A)
                 const int4 b = __ldg(A.aibp + m);
                 const int ax = b.y, ay = b.z, az = b.w, k = ax + ay + az;
                 const V sdi = sdb[m], dmi = dmb[m];
-                const V ipk = T[(T2C.ipk + k)*n + jj];
+                const V ipk = FAST ? V(1) : T[(T2C.ipk + k)*n + jj];
                 V px, qx, py, qy, pz, qz;
-                powers(x, ax, px, qx);
-                powers(y, ay, py, qy);
-                powers(z, az, pz, qz);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.xp, x, ax, px, qx);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.yp, y, ay, py, qy);
+                angular<TABLE>(P.max_aib_pow, T, n, jj, T2C.zp, z, az, pz, qz);
                 const V Pv = px * py * pz;
-                const V dPx = ax ? ax * qx * py * pz : V(0.0);
-                const V dPy = ay ? ay * px * qy * pz : V(0.0);
-                const V dPz = az ? az * px * py * qz : V(0.0);
+                const V dPx = FAST || ax ? (FAST ? 1 : ax) * qx * py * pz : V(0.0);
+                const V dPy = FAST || ay ? (FAST ? 1 : ay) * px * qy * pz : V(0.0);
+                const V dPz = FAST || az ? (FAST ? 1 : az) * px * py * qz : V(0.0);
                 const V e = ipk * Pv;
                 a0 += dmi * e;
                 a1 += sdi * e;
                 a2 += sdi * k * e;
-                a3 += sdi * ipk * (wx * dPx + wy * dPy + wz * dPz);
+                if (TABLE == ORDERED_POWERS) {
+                    // With the cached Cartesian powers nvcc can fuse the y
+                    // product instead of the x product. Match the ordinary
+                    // kernel by rounding the y product before the first add.
+                    const V dy = sizeof(V) == 4 ? V(__fmul_rn(wy, dPy)) : V(__dmul_rn(wy, dPy));
+                    a3 += sdi * ipk * (dy + wx * dPx + wz * dPz);
+                } else {
+                    a3 += sdi * ipk * (wx * dPx + wy * dPy + wz * dPz);
+                }
             }
             if (act) {
                 part[(p*4 + 0)*A.nmax + j] = a0;
@@ -1059,6 +1162,8 @@ __global__ void slae_gemv(const double* X, const double* w, const double* y, int
     v[k] += s;
 }
 
+#include "mtpr_cuda_jac.cuh"
+
 // ---------------------------------------------------------------------------------------
 // Host side
 // ---------------------------------------------------------------------------------------
@@ -1093,6 +1198,13 @@ struct MtprCudaTrain
     int *d_aib = nullptr, *d_ait = nullptr, *d_amm = nullptr;
     TrainChain chain;
     int* d_chain = nullptr;
+    TrainChain packed;
+    int* d_packed = nullptr;
+    PowerMode powers = DIRECT_POWERS;
+    bool ordered = false, wide = false, sparse_jac = false;
+    MtprJacPlan jac_plan;
+    TrainJac jac;
+    int grad_threads = 512;
     int h_ait_target_min = 0;              // smallest product target of the chain
     int npieces = 0;
     int* d_pieces = nullptr;                // [bperm (aib)] [pc_start (np+1)] [pc_mu (np)] [mu_pc (K+1)]
@@ -1218,6 +1330,51 @@ static bool build_train_chain(const MtprFlatPot& Ph, std::vector<int>& buf, int 
     return true;
 }
 
+// Repack a valid, longest-first train schedule. Consecutive lanes now read
+// consecutive products even across targets. Choose a reduction width per
+// warp to limit the cost of the longest row in each group.
+static void pack_train_chain(MtprCudaTrain* T, const std::vector<int>& src, const int off[10])
+{
+    std::vector<int> buf;
+    int positions[2][4];
+    for (int dir = 0; dir < 2; ++dir) {
+        const int nlev = dir ? T->chain.nb : T->chain.nf;
+        const int* entries = src.data() + off[dir];
+        const int* levels = src.data() + off[2 + 4*dir];
+        const int* targets = src.data() + off[4 + 4*dir];
+        const int* starts = src.data() + off[5 + 4*dir];
+        std::vector<int> ent, desc, dst, boundaries;
+        size_t remaining = size_t(1) << 23;
+        for (int l = 0; l < nlev; ++l) {
+            boundaries.push_back(int(desc.size()/2));
+            if (!mtpr_warp_rows(levels[l], levels[l+1],
+                    [&](int t) { return targets[t]; },
+                    [&](int t) { return starts[t+1] - starts[t]; },
+                    [&](int t, int i) {
+                        const int k = 2*(starts[t]+i);
+                        return std::make_pair(entries[k], entries[k+1]);
+                    }, 0u, remaining, ent, desc, dst, T->ordered ? src[off[3+4*dir]+l] : 0)) return;
+        }
+        boundaries.push_back(int(desc.size()/2));
+        if (buf.size() & 1) buf.push_back(0);
+        positions[dir][0] = int(buf.size());
+        buf.insert(buf.end(), ent.begin(), ent.end());
+        positions[dir][1] = int(buf.size());
+        buf.insert(buf.end(), desc.begin(), desc.end());
+        positions[dir][2] = int(buf.size());
+        buf.insert(buf.end(), boundaries.begin(), boundaries.end());
+        positions[dir][3] = int(buf.size());
+        buf.insert(buf.end(), dst.begin(), dst.end());
+    }
+    int* p = T->d_packed = dev_upload(buf.data(), buf.size());
+    TrainChain& c = T->packed;
+    c.nf = T->chain.nf; c.nb = T->chain.nb;
+    c.f_ent = reinterpret_cast<const int2*>(p + positions[0][0]);
+    c.f_es = p + positions[0][1]; c.f_lvl = p + positions[0][2]; c.f_tgt = p + positions[0][3];
+    c.b_ent = reinterpret_cast<const int2*>(p + positions[1][0]);
+    c.b_es = p + positions[1][1]; c.b_lvl = p + positions[1][2]; c.b_tgt = p + positions[1][3];
+}
+
 static void set_why(char* why, int len, const std::string& s)
 {
     if (why && len > 0) { std::strncpy(why, s.c_str(), len - 1); why[len - 1] = 0; }
@@ -1290,6 +1447,29 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len, 
         else if (std::sscanf(e, "%d", &a) == 1) T->bps_g = a;
     }
 
+    const char* fast = std::getenv("MLIP_GPU_TRAIN_FAST");
+    T->ordered = fast && std::strcmp(fast, "ordered") == 0;
+    const bool opt = fast && std::strcmp(fast, "1") == 0;
+    const char* tensor = std::getenv("MLIP_GPU_TRAIN_TENSOR");
+    const bool columns = tensor && std::strcmp(tensor, "cuda") == 0;
+    T->sparse_jac = T->cc_major >= 8 && (tensor ? columns || std::strcmp(tensor, "1") == 0 : opt);
+    if ((opt || T->ordered) && T->cc_major >= 8 && T->tpb == 512 && Ph.ait_count > 0 &&
+        !std::getenv("MLIP_GPU_TRAIN_BPS") && !std::getenv("MLIP_GPU_TRAIN_MS"))
+        pack_train_chain(T, cbuf, coff);
+
+    const char* slae = std::getenv("MLIP_GPU_TRAIN_SLAE");
+    if (T->sparse_jac && Ph.ait_count > 0 && (!slae || std::atoi(slae) != 0)) {
+        int minor = 0;
+        TRAIN_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
+        const char* e32 = std::getenv("MLIP_GPU_TRAIN_SLAE_FP32");
+        const bool fp64 = !(fp32 && e32 && std::atoi(e32) != 0);
+        const bool ada = T->cc_major == 8 && minor == 9;
+        // Avoid padded products on Ada for FP64. An explicit override
+        // permits a direct comparison with the MMA path on this GPU.
+        if (columns || !fp64 || ada || ((T->cc_major == 8 || T->cc_major == 9) && minor == 0))
+            T->jac_plan.build(Ph, columns || (ada && fp64 && !tensor));
+    }
+
     // pieces: basic moments sorted by mu, cut into runs of at most `piece` with the same mu
     {
         const int aib = Ph.aib_count, K = Ph.K;
@@ -1334,6 +1514,7 @@ static void free_set(MtprCudaTrain* T)
     for (void* p : T->slae_bufs) cudaFree(p);
     T->slae_bufs.clear();
     T->batch.clear();
+    T->jac = TrainJac();
 }
 
 void mtpr_train_free(MtprCudaTrain* T)
@@ -1342,6 +1523,7 @@ void mtpr_train_free(MtprCudaTrain* T)
     free_set(T);
     cudaFree(T->d_coeffs); cudaFree(T->d_coeffs_f); cudaFree(T->d_aib); cudaFree(T->d_ait); cudaFree(T->d_amm);
     if (T->d_chain) cudaFree(T->d_chain);
+    if (T->d_packed) cudaFree(T->d_packed);
     cudaFree(T->d_pieces);
     cudaFree(T->d_aibp);
     delete T;
@@ -1394,8 +1576,10 @@ static int lb_index(int tpb, int minb)
 }
 
 template <class V>
-static TrainKernel<V> fwd_kernel(int lb, bool wsg)
+static TrainKernel<V> fwd_kernel(int lb, bool wsg, PowerMode powers)
 {
+    if (powers == UNIT_POWERS) return train_fwd_kernel<512, sizeof(V) == 4 ? 4 : 2, false, V, UNIT_POWERS>;
+    if (powers == ORDERED_POWERS) return train_fwd_kernel<512, sizeof(V) == 4 ? 4 : 2, false, V, ORDERED_POWERS>;
     static const TrainKernel<V> k[7][2] = {
         {train_fwd_kernel<256, 2, false, V>,  train_fwd_kernel<256, 2, true, V>},
         {train_fwd_kernel<512, 1, false, V>,  train_fwd_kernel<512, 1, true, V>},
@@ -1408,8 +1592,17 @@ static TrainKernel<V> fwd_kernel(int lb, bool wsg)
 }
 
 template <class V>
-static TrainKernel<V> grad_kernel(int lb, bool wsg, bool msw)
+static TrainKernel<V> grad_kernel(int lb, bool wsg, bool msw, PowerMode powers, bool wide)
 {
+    if (wide) return train_grad_kernel<1024, 1, false, true, V, UNIT_POWERS>;
+    if (powers == UNIT_POWERS) {
+        if (msw) return train_grad_kernel<512, 1, false, true, V, UNIT_POWERS>;
+        return train_grad_kernel<512, sizeof(V) == 4 ? 4 : 2, false, false, V, UNIT_POWERS>;
+    }
+    if (powers == ORDERED_POWERS) {
+        if (msw) return train_grad_kernel<512, 1, false, true, V, ORDERED_POWERS>;
+        return train_grad_kernel<512, sizeof(V) == 4 ? 4 : 2, false, false, V, ORDERED_POWERS>;
+    }
     static const TrainKernel<V> k[7][3] = {
         {train_grad_kernel<256, 2, false, false, V>,  train_grad_kernel<256, 2, false, true, V>,  train_grad_kernel<256, 2, true, false, V>},
         {train_grad_kernel<512, 1, false, false, V>,  train_grad_kernel<512, 1, false, true, V>,  train_grad_kernel<512, 1, true, false, V>},
@@ -1424,12 +1617,13 @@ static TrainKernel<V> grad_kernel(int lb, bool wsg, bool msw)
 // The kernels of T's site precision, as the CUDA runtime takes them.
 static const void* fwd_fn(const MtprCudaTrain* T, int lb, bool wsg)
 {
-    return T->f32 ? (const void*)fwd_kernel<float>(lb, wsg) : (const void*)fwd_kernel<double>(lb, wsg);
+    return T->f32 ? (const void*)fwd_kernel<float>(lb, wsg, T->powers) : (const void*)fwd_kernel<double>(lb, wsg, T->powers);
 }
 
 static const void* grad_fn(const MtprCudaTrain* T, int lb, bool wsg, bool msw)
 {
-    return T->f32 ? (const void*)grad_kernel<float>(lb, wsg, msw) : (const void*)grad_kernel<double>(lb, wsg, msw);
+    return T->f32 ? (const void*)grad_kernel<float>(lb, wsg, msw, T->powers, T->wide)
+                  : (const void*)grad_kernel<double>(lb, wsg, msw, T->powers, T->wide);
 }
 
 //! Device array of n floats or doubles.
@@ -1475,7 +1669,7 @@ static const void* jac_fn(const MtprCudaTrain* T, int tpb, bool wsg)
 
 //! Persistent grid size: resident blocks per SM x SMs (at most one block per site). 0, with the
 //! reason in why, if the kernel cannot run with `shmem` bytes of dynamic shared memory.
-static int persistent_grid(MtprCudaTrain* T, const void* k, size_t shmem, std::string& why)
+static int persistent_grid(MtprCudaTrain* T, const void* k, size_t shmem, int threads, std::string& why)
 {
     if (cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shmem) != cudaSuccess) {
         why = "a kernel cannot get " + std::to_string(shmem) + " bytes of shared memory (" +
@@ -1485,7 +1679,7 @@ static int persistent_grid(MtprCudaTrain* T, const void* k, size_t shmem, std::s
     if (cudaFuncSetAttribute(k, cudaFuncAttributePreferredSharedMemoryCarveout, 100) != cudaSuccess)
         cudaGetLastError();                 // only a hint; not supported everywhere
     int per_sm = 0;
-    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, k, T->tpb, shmem) != cudaSuccess || per_sm < 1) {
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, k, threads, shmem) != cudaSuccess || per_sm < 1) {
         const cudaError_t e = cudaGetLastError();
         why = "a kernel with " + std::to_string(shmem) + " bytes of shared memory cannot be resident (" +
               (e != cudaSuccess ? cudaGetErrorString(e) : "no block fits on a multiprocessor") + ")";
@@ -1522,6 +1716,10 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
     int f0_ms = 0, f0_g = 0;
     const size_t ws_ms = grad_ws(true, &f0_ms), ws_nm = grad_ws(false, &f0_g);
 
+    T->powers = DIRECT_POWERS;
+    T->wide = false;
+    T->grad_threads = T->tpb;
+
     // the kernels' static shared memory counts against the same per-block limit as the workspace
     T->lb_f = lb_index(T->tpb, T->bps_f);
     auto lb_grad = [&](bool msw) { return lb_index(T->tpb, T->bps_g > 0 ? T->bps_g : (msw ? 1 : 2)); };
@@ -1554,16 +1752,59 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
     }
     T->lb_g = lb_grad(T->msw);
 
+    // A cached power column for each axis and exponent avoids rebuilding
+    // them per moment in the three derivative passes. Preserve the existing
+    // layout if the extra columns would make a site too large.
+    int ordered_grid = 0;
+    if (T->d_packed && !T->wsg) {
+        const size_t extra = (T->ordered ? 3 : 5) * size_t(MP) * nmax;
+        const size_t f = std::max(T->ws_f, aib + tf*nmax + extra);
+        const bool large = T->Pd.ait_count >= 16384;
+        const size_t wide_ws = std::max({ws_ms, aib + t1*nmax + extra,
+                                         f0_ms + 2*size_t(aib) + t2*nmax + extra});
+        const bool wide = !T->ordered && large && T->vs * wide_ws <= lim;
+        const size_t g = wide ? wide_ws :
+            std::max({T->ws_g, aib + t1*nmax + extra, T->f0 + 2*size_t(aib) + t2*nmax + extra});
+        size_t sf = 0, sg = 0;
+        // The gradient reduction tree depends on how sites are assigned to
+        // blocks. Keep the original grid even when the power tables change
+        // the occupancy of the packed kernel.
+        if (T->ordered) {
+            std::string err;
+            ordered_grid = persistent_grid(T, grad_fn(T, T->lb_g, false, T->msw),
+                                           T->vs*T->ws_g, T->tpb, err);
+            if (!err.empty()) { set_why(why, why_len, err); return false; }
+        }
+        T->powers = T->ordered ? ORDERED_POWERS : UNIT_POWERS;
+        T->wide = wide;
+        if (static_shmem(fwd_fn(T, T->lb_f, false), &sf) &&
+            static_shmem(grad_fn(T, T->lb_g, false, wide || T->msw), &sg) &&
+            T->vs * f + sf <= lim && T->vs * g + sg <= lim) {
+            T->ws_f = f;
+            T->ws_g = g;
+            if (wide) {
+                T->msw = true;
+                T->f0 = f0_ms;
+                T->grad_threads = 1024;
+                T->lb_g = lb_index(1024, 1);
+            }
+        } else {
+            T->powers = DIRECT_POWERS;
+            T->wide = false;
+        }
+    }
+
     const size_t shm_f = T->wsg ? 0 : T->vs * T->ws_f, shm_g = T->wsg ? 0 : T->vs * T->ws_g;
     std::string gwhy;
     T->nsites = std::max(S.nsites, 1);      // for the grid sizes
-    T->grid_f = persistent_grid(T, fwd_fn(T, T->lb_f, T->wsg), shm_f, gwhy);
-    T->grid_g = gwhy.empty() ? persistent_grid(T, grad_fn(T, T->lb_g, T->wsg, T->msw), shm_g, gwhy) : 0;
+    T->grid_f = persistent_grid(T, fwd_fn(T, T->lb_f, T->wsg), shm_f, T->tpb, gwhy);
+    T->grid_g = gwhy.empty() ? persistent_grid(T, grad_fn(T, T->lb_g, T->wsg, T->msw), shm_g, T->grad_threads, gwhy) : 0;
     T->nsites = S.nsites;
     if (!gwhy.empty()) {
         set_why(why, why_len, gwhy);
         return false;
     }
+    if (T->powers == ORDERED_POWERS) T->grid_g = ordered_grid;
     const int gmax = std::max(T->grid_f, T->grid_g);
 
     // device memory needed (bytes), dominated by the per-site moments
@@ -1660,23 +1901,30 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
         const char* e32 = std::getenv("MLIP_GPU_TRAIN_SLAE_FP32");
         T->slae_f32 = T->f32 && e32 && std::atoi(e32) != 0;
         const size_t vsj = T->slae_f32 ? sizeof(float) : sizeof(double);
+        // The ordinary derivative workspace may not fit even when both
+        // nonlinear kernels do. For an eligible sparse plan, keep a global
+        // regular kernel available as its fallback. Only this linear step
+        // can spill. The rest of the fit keeps its original shared memory.
+        if (!T->jac_plan.spans.empty() && vsj * T->ws_j > lim)
+            T->slae_wsg = true;
         if ((!esl || std::atoi(esl) != 0) && targets_ok && static_shmem(jac_fn(T, T->tpb_j, T->slae_wsg), &st_j) &&
             (T->slae_wsg || vsj * T->ws_j + st_j <= lim)) {
             std::string jwhy;
             T->nsites = std::max(S.nsites, 1);
-            const int tpb = T->tpb;
-            T->tpb = T->tpb_j;
-            T->grid_j = persistent_grid(T, jac_fn(T, T->tpb_j, T->slae_wsg), T->slae_wsg ? 0 : vsj * T->ws_j, jwhy);
-            T->tpb = tpb;
+            T->grid_j = persistent_grid(T, jac_fn(T, T->tpb_j, T->slae_wsg),
+                                        T->slae_wsg ? 0 : vsj * T->ws_j, T->tpb_j, jwhy);
             T->nsites = S.nsites;
             T->slae_ok = jwhy.empty();
         }
     }
 
     std::snprintf(T->info, sizeof(T->info),
-                  "%stpb %d, pieces %d, chain levels %d+%d; forward: %s workspace %zu B, %d blocks (bounds %d); "
+                  "%s%stpb %d, pieces %d, chain levels %d+%d; forward: %s workspace %zu B, %d blocks (bounds %d); "
                   "gradient: %s workspace %zu B (moments %s), %d blocks (bounds %d); least squares: %s",
-                  T->f32 ? "FP32 within a site, " : "", T->tpb, T->npieces, T->chain.nf, T->chain.nb,
+                  T->f32 ? "FP32 within a site, " : "",
+                  T->powers == ORDERED_POWERS ? "packed chain (ordered), " :
+                  T->powers == UNIT_POWERS ? (T->wide ? "packed chain (1024 gradient threads), " : "packed chain, ") : "",
+                  T->tpb, T->npieces, T->chain.nf, T->chain.nb,
                   T->wsg ? "global" : "shared", vs * T->ws_f, T->grid_f, T->lb_f,
                   T->wsg ? "global" : "shared", vs * T->ws_g, T->msw ? "copied in" : "global", T->grid_g, T->lb_g,
                   T->slae_ok ? (std::string(T->slae_f32 ? "FP32 derivatives, " : "") +
@@ -1696,6 +1944,73 @@ int mtpr_train_slae_rows(MtprCudaTrain* T)
     return T->nrows;
 }
 
+// Only dispatch when both the compiled virtual architecture and the device
+// support the instruction. A binary containing older PTX can run on a newer
+// GPU without having compiled the MMA code.
+template <class V>
+static size_t plan_sparse_rows(MtprCudaTrain* T, size_t budget)
+{
+    const MtprJacPlan& h = T->jac_plan;
+    if (h.spans.empty() || !T->nsites || !T->nmax || T->wsg) return 0;
+    cudaFuncAttributes attr;
+    const MtprFlatPot& p = T->Pd;
+    TrainJac g;
+    g.scalar = h.width == 1;
+    if (!g.scalar) {
+        TRAIN_CHECK(cudaFuncGetAttributes(&attr, jac_contract<V>));
+        if (attr.ptxVersion < 80 || attr.binaryVersion < 80) return 0;
+    }
+    size_t limit = T->max_shmem;
+    if (const char* e = std::getenv("MLIP_GPU_TRAIN_SHMEM"))
+        limit = std::min(limit, size_t(std::max(0L, std::atol(e))));
+    const size_t tab = (4 + 6*size_t(p.max_aib_pow) + 2*size_t(p.K)) * T->nmax;
+    g.smem = sizeof(V) * (p.alpha_moments_count + std::max(size_t(h.scratch), tab));
+    TRAIN_CHECK(cudaFuncGetAttributes(&attr, jac_basis<V>));
+    if (g.smem + attr.sharedSizeBytes > limit) {
+        g.temp_count = std::max(size_t(h.scratch), tab);
+        g.smem = sizeof(V)*p.alpha_moments_count;
+    }
+    if (g.smem + attr.sharedSizeBytes > limit || attr.maxThreadsPerBlock < 512) return 0;
+    g.nl = int(h.levels.size()) - 1;
+    g.groups = int(h.order.size()/8);
+    g.nval = h.width*int(h.basis.size());
+    g.leading = (3*T->nmax + 31)/32 * 32;
+    const size_t fixed = sizeof(int) * (h.levels.size()+h.offsets.size()+h.order.size()+h.basis.size())
+                       + sizeof(int4)*h.spans.size() + sizeof(int2)*h.entries.size();
+    const size_t slot = sizeof(V) * (g.temp_count + g.nval + size_t(p.aib_count)*g.leading);
+    // Reserve at most a quarter of the ordinary batch budget and at most
+    // 1 GiB for these scratch buffers, independent of data set size.
+    const size_t cap = std::min(budget/4, size_t(1) << 30);
+    if (fixed + slot > cap) return 0;
+    g.slots = std::min(std::min(512, T->nsites), int((cap-fixed)/slot));
+    TRAIN_CHECK(cudaFuncSetAttribute(jac_basis<V>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                     int(g.smem)));
+    T->jac = g;
+    return fixed + slot*g.slots;
+}
+
+static void upload_sparse_rows(MtprCudaTrain* T, size_t max_atoms)
+{
+    const MtprJacPlan& h = T->jac_plan;
+    TrainJac& g = T->jac;
+    auto keep = [&](void* p) { T->slae_bufs.push_back(p); return p; };
+    auto ints = [&](const std::vector<int>& v) {
+        return static_cast<int*>(keep(dev_upload(v.data(), v.size())));
+    };
+    static_assert(sizeof(MtprJacPlan::Span) == sizeof(int4), "Jacobian span size");
+    static_assert(sizeof(MtprJacPlan::Entry) == sizeof(int2), "Jacobian term size");
+    g.levels = ints(h.levels);
+    g.offsets = ints(h.offsets);
+    g.basis = ints(h.basis);
+    g.order = ints(h.order);
+    g.spans = static_cast<int4*>(keep(dev_upload(h.spans.data(), h.spans.size())));
+    g.entries = static_cast<int2*>(keep(dev_upload(h.entries.data(), h.entries.size())));
+    if (g.temp_count) g.temp = keep(dev_alloc_vals(T->slae_f32, size_t(g.slots)*g.temp_count));
+    g.weight = keep(dev_alloc_vals(T->slae_f32, size_t(g.slots)*g.nval));
+    g.der = keep(dev_alloc_vals(T->slae_f32, size_t(g.slots)*T->Pd.aib_count*g.leading));
+    g.atom_vir = static_cast<double*>(keep(dev_alloc<double>(max_atoms*9*T->Pd.alpha_scalar_moments)));
+}
+
 //! Batches of whole configurations whose derivatives and rows fit in `budget` bytes; buffers for the
 //! largest batch.
 static void plan_slae(MtprCudaTrain* T)
@@ -1704,14 +2019,23 @@ static void plan_slae(MtprCudaTrain* T)
     size_t mem_free = 0, mem_total = 0;
     TRAIN_CHECK(cudaMemGetInfo(&mem_free, &mem_total));
     const size_t budget = std::min(mem_free / 2, (size_t)8 << 30);
+    T->slae_bufs.reserve(20);
+    const size_t extra = T->slae_f32 ? plan_sparse_rows<float>(T, budget)
+                                     : plan_sparse_rows<double>(T, budget);
     auto bytes = [&](int c0, int c1) {
         const size_t ent = T->h_site_off[T->h_cfg_site_off[c1]] - T->h_site_off[T->h_cfg_site_off[c0]];
         const size_t sites = T->h_cfg_site_off[c1] - T->h_cfg_site_off[c0];
         const size_t rows = T->h_row_off[c1] - T->h_row_off[c0];
-        return (T->slae_f32 ? 4 : 8) * (ent * 3 * nsc + sites * nsc) + 8 * rows * (size_t)n;
+        const size_t atoms = T->h_cfg_atom_off[c1] - T->h_cfg_atom_off[c0];
+        const size_t scratch = T->jac.slots ? extra + 8*atoms*9*nsc : 0;
+        return scratch + (T->slae_f32 ? 4 : 8) * (ent * 3 * nsc + sites * nsc) + 8 * rows * (size_t)n;
     };
+    // Never force a configuration to the CPU because of optional scratch.
+    if (T->jac.slots)
+        for (int c = 0; c < T->ncfgs; ++c)
+            if (bytes(c, c+1) > budget) { T->jac = TrainJac(); break; }
     T->batch.assign(1, 0);
-    size_t max_ent = 0, max_sites = 0, max_rows = 0;
+    size_t max_ent = 0, max_sites = 0, max_rows = 0, max_atoms = 0;
     for (int c = 0; c < T->ncfgs; c++) {
         if (bytes(c, c + 1) > budget)
             throw std::runtime_error("one configuration exceeds the GPU least-squares memory budget");
@@ -1723,6 +2047,7 @@ static void plan_slae(MtprCudaTrain* T)
         const int c0 = T->batch[b], c1 = T->batch[b + 1];
         max_ent = std::max(max_ent, (size_t)(T->h_site_off[T->h_cfg_site_off[c1]] - T->h_site_off[T->h_cfg_site_off[c0]]));
         max_sites = std::max(max_sites, (size_t)(T->h_cfg_site_off[c1] - T->h_cfg_site_off[c0]));
+        max_atoms = std::max(max_atoms, size_t(T->h_cfg_atom_off[c1] - T->h_cfg_atom_off[c0]));
         max_rows = std::max(max_rows, (size_t)(T->h_row_off[c1] - T->h_row_off[c0]));
     }
     auto keep = [&](void* p) { T->slae_bufs.push_back(p); return p; };
@@ -1734,7 +2059,20 @@ static void plan_slae(MtprCudaTrain* T)
     T->d_spart = (double*)keep(dev_alloc<double>((size_t)T->nchunks * n * n));
     T->d_M     = (double*)keep(dev_alloc<double>((size_t)n * n));
     T->d_v     = (double*)keep(dev_alloc<double>(n));
-    if (T->slae_wsg) T->d_ws_j = keep(dev_alloc_vals(T->slae_f32, (size_t)T->grid_j * T->ws_j));
+    if (T->jac.slots) {
+        upload_sparse_rows(T, max_atoms);
+        const char* prec = T->jac.scalar ? (T->slae_f32 ? "FP32" : "FP64") :
+                                           (T->slae_f32 ? "compensated TF32" : "FP64");
+        std::fprintf(stderr, T->jac.scalar ?
+                     "GPU training: sparse CUDA derivatives (%s), %d site slots, %zu %s\n" :
+                     "GPU training: Tensor Core derivatives (%s), %d site slots, %zu %s\n",
+                     prec, T->jac.slots, T->batch.size()-1,
+                     T->batch.size() == 2 ? "batch" : "batches");
+    } else if (T->sparse_jac) {
+        std::fprintf(stderr, "GPU training: using regular derivatives for this model, device or memory budget\n");
+    }
+    if (T->slae_wsg && !T->jac.slots)
+        T->d_ws_j = keep(dev_alloc_vals(T->slae_f32, (size_t)T->grid_j * T->ws_j));
 }
 
 //! The rows of the configurations [c0, c1) into d_X: the derivative kernel in the precision V, then the
@@ -1751,7 +2089,21 @@ static void launch_slae_rows(MtprCudaTrain* T, int c0, int c1)
         A.s_begin = s0; A.s_end = s1; A.e_begin = T->h_site_off[s0];
         A.jn = static_cast<V*>(T->d_jn); A.bval = static_cast<V*>(T->d_bval);
         A.gws = static_cast<V*>(T->d_ws_j); A.ws_stride = T->ws_j;
-        jac_kernel<V>(T->tpb_j, T->slae_wsg)<<<std::min(s1 - s0, T->grid_j), T->tpb_j, shm>>>(A);
+        const TrainJac& g = T->jac;
+        if (g.slots) {
+            for (int first = s0; first < s1; ) {
+                const int blocks = std::min(g.slots, s1-first);
+                jac_basis<V><<<blocks, 512, g.smem>>>(A, g, first);
+                if (g.scalar)
+                    jac_columns<V><<<dim3(g.groups, blocks), 256>>>(A, g, first);
+                else
+                    jac_contract<V><<<dim3(g.groups, blocks), 32*jac_warps>>>(A, g, first);
+                TRAIN_CHECK(cudaGetLastError());
+                first += blocks;
+            }
+        } else {
+            jac_kernel<V>(T->tpb_j, T->slae_wsg)<<<std::min(s1 - s0, T->grid_j), T->tpb_j, shm>>>(A);
+        }
         TRAIN_CHECK(cudaGetLastError());
     }
     SlaeRows<V> Q;
@@ -1764,8 +2116,15 @@ static void launch_slae_rows(MtprCudaTrain* T, int c0, int c1)
     Q.jn = static_cast<const V*>(T->d_jn); Q.bval = static_cast<const V*>(T->d_bval); Q.X = T->d_X;
     const long ne = (long)(c1 - c0) * n, nf = (long)(a1 - a0) * 3 * n, ns = (long)(c1 - c0) * 9 * n;
     slae_energy_rows<V><<<(unsigned)((ne + 255) / 256), 256>>>(Q);
-    if (nf > 0) slae_force_rows<V><<<(unsigned)((nf + 255) / 256), 256>>>(Q, a1 - a0);
-    slae_stress_rows<V><<<(unsigned)((ns + 255) / 256), 256>>>(Q);
+    const TrainJac& g = T->jac;
+    if (g.slots) {
+        const size_t fa = size_t(a1-a0)*nsc, fs = size_t(c1-c0)*9*nsc;
+        if (fa) jac_sums<V><<<unsigned((fa+127)/128),128>>>(Q, a1-a0, g.order, g.atom_vir);
+        jac_stress<V><<<unsigned((fs+255)/256),256>>>(Q, g.order, g.atom_vir);
+    } else {
+        if (nf > 0) slae_force_rows<V><<<(unsigned)((nf + 255) / 256), 256>>>(Q, a1 - a0);
+        slae_stress_rows<V><<<(unsigned)((ns + 255) / 256), 256>>>(Q);
+    }
     TRAIN_CHECK(cudaGetLastError());
 }
 
@@ -1792,7 +2151,14 @@ void mtpr_train_slae(MtprCudaTrain* T, const double* w, const double* y, double*
         const int chunk = (rows + T->nchunks - 1) / T->nchunks;
         slae_syrk<<<dim3(ntile * (ntile + 1) / 2, T->nchunks), 256>>>(T->d_X, T->d_w + r0, rows, n, chunk, T->d_spart);
         slae_reduce<<<(unsigned)(((long)n * n + 255) / 256), 256>>>(T->d_spart, T->nchunks, n, T->d_M);
-        slae_gemv<<<(n + 127) / 128, 128>>>(T->d_X, T->d_w + r0, T->d_y + r0, rows, n, T->d_v);
+        if (T->jac.slots) {
+            const int parts = std::min(T->nchunks*n, std::min(256, (rows+7)/8));
+            jac_rhs_partial<<<dim3((n+31)/32, parts), dim3(32,8)>>>(
+                T->d_X, T->d_w+r0, T->d_y+r0, rows, n, T->d_spart);
+            jac_rhs_reduce<<<(n+63)/64,64>>>(T->d_spart, parts, n, T->d_v);
+        } else {
+            slae_gemv<<<(n + 127) / 128, 128>>>(T->d_X, T->d_w + r0, T->d_y + r0, rows, n, T->d_v);
+        }
         TRAIN_CHECK(cudaGetLastError());
     }
     TRAIN_CHECK(cudaMemcpy(M, T->d_M, sizeof(double) * n * n, cudaMemcpyDeviceToHost));
@@ -1820,10 +2186,11 @@ template <class V>
 static void launch_forward(MtprCudaTrain* T)
 {
     TrainArgs<V> A = make_args<V>(T);
+    if (T->powers != DIRECT_POWERS) A.CH = T->packed;
     A.gws = static_cast<V*>(T->d_ws_f); A.ws_stride = T->ws_f;
     const size_t shm = T->wsg ? 0 : sizeof(V) * T->ws_f;
     if (T->nsites > 0)
-        fwd_kernel<V>(T->lb_f, T->wsg)<<<T->grid_f, T->tpb, shm>>>(A);
+        fwd_kernel<V>(T->lb_f, T->wsg, T->powers)<<<T->grid_f, T->tpb, shm>>>(A);
     TRAIN_CHECK(cudaGetLastError());
     if (T->natoms > 0)
         train_force_kernel<V><<<(T->natoms + 127) / 128, 128>>>(T->natoms, T->d_a_site_off, T->d_a_site,
@@ -1852,10 +2219,12 @@ template <class V>
 static void launch_grad(MtprCudaTrain* T)
 {
     TrainArgs<V> A = make_args<V>(T);
+    if (T->powers != DIRECT_POWERS) A.CH = T->packed;
     A.gws = static_cast<V*>(T->d_ws_g); A.ws_stride = T->ws_g;
     const size_t shm = T->wsg ? 0 : sizeof(V) * T->ws_g;
     if (T->nsites > 0)
-        grad_kernel<V>(T->lb_g, T->wsg, T->msw)<<<T->grid_g, T->tpb, shm>>>(A);
+        grad_kernel<V>(T->lb_g, T->wsg, T->msw, T->powers, T->wide)
+            <<<T->grid_g, T->grad_threads, shm>>>(A);
     TRAIN_CHECK(cudaGetLastError());
 }
 

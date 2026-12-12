@@ -66,7 +66,9 @@ OBJ_MPI    += $(GPU_CPP:%=$(OBJ_DIR)/mpi/%.o) $(GPU_CU_OBJ)
 $(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_chain.h $(SRC_DIR)/gpu/mtpr_warp.h $(SRC_DIR)/mtpr_flat_core.h $(SRC_DIR)/mtpr_flat_core_prec.h make/config.mk
 	@mkdir -p $(dir $@)
 	$(NVCC) $(NVCCFLAGS) -c $< -o $@
-$(OBJ_DIR)/gpu/mtpr_cuda_train.o: $(SRC_DIR)/gpu/mtpr_cuda_train.cu $(SRC_DIR)/gpu/mtpr_cuda_train.h $(SRC_DIR)/mtpr_flat_core.h make/config.mk
+$(OBJ_DIR)/gpu/mtpr_cuda_train.o: $(SRC_DIR)/gpu/mtpr_cuda_train.cu $(SRC_DIR)/gpu/mtpr_cuda_train.h \
+                                 $(SRC_DIR)/gpu/mtpr_cuda_jac.cuh $(SRC_DIR)/gpu/mtpr_jac_plan.h $(SRC_DIR)/gpu/mtpr_warp.h \
+                                 $(SRC_DIR)/mtpr_flat_core.h make/config.mk
 	@mkdir -p $(dir $@)
 	$(NVCC) $(NVCCFLAGS) -c $< -o $@
 endif
