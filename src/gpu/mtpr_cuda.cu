@@ -69,6 +69,7 @@
  */
 #include "mtpr_cuda.h"
 #include "mtpr_chain.h"
+#include "mtpr_bins.h"
 #include "mtpr_horner.h"
 
 #include "../mtpr_flat_core_prec.h"   // FP32 thread-per-site kernel
@@ -255,6 +256,10 @@ struct MtprCudaPot
     // the neighbor list of the last finished batch is still in h_in / d_in (off, center, nbr,
     // shift); list_kept: the current batch reuses it (mtpr_cuda_host with keep_list)
     bool list_valid = false, list_kept = false;
+    double build_cutoff_sq = 0.0;
+    int list_reported = 0; // 1 device list, -1 LAMMPS
+    MtprBins bins;
+    DevBuf d_bins, d_neighbors;
     DevBuf    d_in, d_out, vir_site;
     // mtpr_cuda_eval() path (explicit vectors, per-neighbor derivatives)
     DevBuf count, tc, off, ntype, vx, vy, vz, dists, e, dx, dy, dz;
@@ -1392,7 +1397,8 @@ void mtpr_cuda_free(MtprCudaPot* P)
     DevBuf* bufs[] = { &P->count, &P->tc, &P->off, &P->ntype, &P->vx, &P->vy, &P->vz,
                        &P->dists, &P->e, &P->dx, &P->dy, &P->dz,
                        &P->rb_vals, &P->rb_ders, &P->mom,
-                       &P->seders, &P->nbr, &P->d_in, &P->d_out, &P->vir_site, &P->gws };
+                       &P->seders, &P->nbr, &P->d_in, &P->d_out, &P->vir_site, &P->gws,
+                       &P->d_bins, &P->d_neighbors };
     for (DevBuf* b : bufs) b->release();
     P->h_in.release(); P->h_out.release();
     delete P;
@@ -1687,13 +1693,16 @@ void mtpr_cuda_eval(MtprCudaPot* P,
 // ---------------------------------------------------------------------------------------
 
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
-                            const double lattice[9], double filter_cutoff, bool keep_list)
+                            const double lattice[9], double filter_cutoff, bool keep_list,
+                            double build_cutoff_sq)
 {
     bk_call_begin(P, nsites);
     SlabLayout& L = P->L;
     // same sizes and list kind as the batch that left its list in the buffers
     P->list_kept = keep_list && P->list_valid && L.nsites == nsites && L.total == total_nbrs &&
-                   L.natoms == natoms && (P->cutoff > 0.0) == (filter_cutoff > 0.0);
+                   L.natoms == natoms && (P->cutoff > 0.0) == (filter_cutoff > 0.0) &&
+                   P->build_cutoff_sq == build_cutoff_sq;
+    P->build_cutoff_sq = build_cutoff_sq;
     P->list_valid = false;
     L.set(nsites, total_nbrs, natoms);
     std::memcpy(P->lat, lattice, sizeof(P->lat));
@@ -1756,9 +1765,10 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         for (int k = 1; k < MtprCudaPot::NKS; k++)
             CUDA_CHECK(cudaStreamWaitEvent(P->ks[k], P->ev_zero, 0));
         copy(L.atype, sizeof(int), 0, L.natoms);
-        copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
+        if (P->build_cutoff_sq == 0.0 || P->list_kept)
+            copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
     }
-    if (!P->list_kept) {
+    if (!P->list_kept && P->build_cutoff_sq == 0.0) {
         const size_t nb0 = off[b], nn = off[e] - off[b];
         copy(L.off,    sizeof(int), b, e - b + 1);
         copy(L.center, sizeof(int), b, e - b);
@@ -1783,7 +1793,7 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     B.kmax = at<int>(d_out, L.kmax);
     B.off = at<int>(d_in, L.off);
     B.center = at<int>(d_in, L.center);
-    B.nbr = at<int>(d_in, L.nbr);
+    B.nbr = P->build_cutoff_sq > 0.0 ? static_cast<int*>(P->d_neighbors.p) : at<int>(d_in, L.nbr);
     B.shift = P->cutoff > 0.0 ? nullptr : at<int>(d_in, L.shift);
     B.atype = at<int>(d_in, L.atype);
     B.pos = at<double>(d_in, L.pos);
@@ -1793,6 +1803,103 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
         at<double>(d_out, L.force), static_cast<double*>(P->vir_site.p));
     CUDA_CHECK(cudaGetLastError());
+}
+
+//! One warp counts (then, with identical predicates, writes) the full
+//! neighbor list of each local center. Preserve the deterministic order
+//! within each bin. Ghost images are distinct LAMMPS atom indices.
+template<bool FILL>
+__global__ static void build_full_list(int ns, int na, double radius_sq, const double* pos,
+                                       const int* bins, int nx, int plane, int cells,
+                                       int* off, int* center, int* neighbors)
+{
+    const int lane = threadIdx.x % 32;
+    const int i = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
+    if (i >= ns) return;
+    const int* head = bins + na;
+    const int* order = head + cells + 1;
+    const double x = pos[3*i], y = pos[3*i+1], z = pos[3*i+2];
+    int cursor = FILL ? off[i] : 0;
+    for (int c = -1; c <= 1; ++c)
+        for (int b = -1; b <= 1; ++b) {
+            const int k = bins[i] + b*nx + c*plane;
+            const int end = head[k+2];
+            for (int a = head[k-1]; a < end; a += 32) {
+                const int j = a + lane < end ? order[a + lane] : i;
+                const double dx = pos[3*j] - x, dy = pos[3*j+1] - y, dz = pos[3*j+2] - z;
+                const double d2 = __dmul_rn(dx, dx) + __dmul_rn(dy, dy) + __dmul_rn(dz, dz);
+                const bool keep = j != i && d2 <= radius_sq;
+                const unsigned mask = __ballot_sync(0xffffffffu, keep);
+                if (FILL && keep)
+                    neighbors[cursor + __popc(mask & ((1u << lane) - 1u))] = j;
+                cursor += __popc(mask);
+            }
+        }
+    if (!FILL && lane == 0) {
+        center[i] = i;
+        off[i+1] = cursor;
+    }
+}
+
+static bool prepare_full_list(MtprCudaPot* P)
+{
+    const SlabLayout& L = P->L;
+    const int ns = L.nsites, na = L.natoms;
+    MtprBins& bins = P->bins;
+    const double* pos = at<double>(P->h_in.p, L.pos);
+    if (ns <= 0 || ns > na || P->build_cutoff_sq < P->cutoff * P->cutoff) return false;
+    int* off = at<int>(P->h_in.p, L.off);
+    double* dpos = at<double>(P->d_in.p, L.pos);
+    int* doff = at<int>(P->d_in.p, L.off);
+    int* center = at<int>(P->d_in.p, L.center);
+    CUDA_CHECK(cudaMemcpyAsync(dpos, pos, 3*sizeof(double)*na, cudaMemcpyHostToDevice, P->cs));
+    if (!bins.build(pos, na, P->build_cutoff_sq)) return false;
+    int* table = P->d_bins.get<int>(bins.data.size());
+    CUDA_CHECK(cudaMemcpyAsync(table, bins.data.data(), sizeof(int)*bins.data.size(),
+                               cudaMemcpyHostToDevice, P->cs));
+    const int blocks = (ns + 3) / 4;
+    build_full_list<false><<<blocks,128,0,P->cs>>>(ns, na, P->build_cutoff_sq, dpos,
+                              table, bins.nx, bins.plane, bins.cells, doff, center, nullptr);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaMemcpyAsync(off+1, doff+1, sizeof(int)*ns, cudaMemcpyDeviceToHost, P->cs));
+    CUDA_CHECK(cudaStreamSynchronize(P->cs));
+    // The block-kernel selector needs host counts even on subsequent calls.
+    off[0] = 0;
+    for (int i = 0; i < ns; ++i) {
+        if (off[i+1] > INT_MAX - off[i]) return false;
+        off[i+1] += off[i];
+    }
+    int* nbr = P->d_neighbors.get<int>(std::max(1, off[ns]));
+    CUDA_CHECK(cudaMemcpyAsync(doff, off, sizeof(int)*(ns+1), cudaMemcpyHostToDevice, P->cs));
+    build_full_list<true><<<blocks,128,0,P->cs>>>(ns, na, P->build_cutoff_sq, dpos,
+                              table, bins.nx, bins.plane, bins.cells, doff, center, nbr);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+}
+
+bool mtpr_cuda_submit_list(MtprCudaPot* P, int chunks)
+{
+    if (!P->force_site_kernel && (P->list_kept || prepare_full_list(P))) {
+        int start = 0;
+        for (int k = 1; k <= chunks; ++k) {
+            const int end = int((long long)P->L.nsites * k / chunks);
+            mtpr_cuda_submit(P, start, end);
+            if (!P->host_chunks.empty()) break;
+            start = end;
+        }
+        // The thread-per-site path would need neighbors on the host.
+        if (P->host_chunks.empty()) {
+            if (P->list_reported != 1)
+                std::fprintf(stderr, "mtpr_cuda: device neighbor list enabled\n");
+            P->list_reported = 1;
+            return true;
+        }
+    }
+    if (P->list_reported != -1)
+        std::fprintf(stderr, "mtpr_cuda: device neighbor list fallback to LAMMPS\n");
+    P->list_reported = -1;
+    mtpr_cuda_cancel(P);
+    return false;
 }
 
 //! Sites of the chunks the block kernel cannot take (P->host_chunks), for mtpr_cuda_finish:

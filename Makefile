@@ -63,7 +63,7 @@ GPU_CPP     := $(SRC_DIR)/gpu/mtpr_cuda_pot.cpp $(SRC_DIR)/gpu/mtpr_cuda_loss.cp
 OBJ_SERIAL += $(GPU_CPP:%=$(OBJ_DIR)/serial/%.o) $(GPU_CU_OBJ)
 OBJ_MPI    += $(GPU_CPP:%=$(OBJ_DIR)/mpi/%.o) $(GPU_CU_OBJ)
 
-$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_chain.h \
+$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_chain.h $(SRC_DIR)/gpu/mtpr_bins.h \
                            $(SRC_DIR)/gpu/mtpr_warp.h $(SRC_DIR)/gpu/mtpr_horner.h \
                            $(SRC_DIR)/mtpr_flat_core.h $(SRC_DIR)/mtpr_flat_core_prec.h make/config.mk
 	@mkdir -p $(dir $@)

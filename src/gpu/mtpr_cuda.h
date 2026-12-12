@@ -71,7 +71,13 @@ struct MtprCudaHost
 //! above NEIGHMASK, `shift` is unused (all images are explicit ghost atoms), and
 //! neighbors with distance >= filter_cutoff are skipped on the device (order preserved).
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
-                            const double lattice[9], double filter_cutoff = 0.0, bool keep_list = false);
+                            const double lattice[9], double filter_cutoff = 0.0, bool keep_list = false,
+                            double build_cutoff_sq = 0.0);
+
+//! With build_cutoff_sq > 0 and zero host neighbors, construct a full list
+//! for centers [0, nsites) at the skin radius and submit it. On false the
+//! batch has been canceled and the caller can use the LAMMPS list.
+bool mtpr_cuda_submit_list(MtprCudaPot* P, int chunks);
 
 //! Start evaluating sites [b, e). Atom data, off[0..e], center[b..e) and the neighbor
 //! entries of those sites must already be filled. Returns immediately; the caller can

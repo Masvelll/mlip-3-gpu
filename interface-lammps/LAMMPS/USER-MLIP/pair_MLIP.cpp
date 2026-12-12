@@ -37,6 +37,10 @@
 #include "domain.h"
 
 
+extern bool MLIP_CanBuildGpuList(void*);
+extern int MLIP_CalcWithGpuList(void*, int, int, double*, double**, int*, double**,
+                                double&, double*, double*, int, double);
+
 using namespace LAMMPS_NS;
 
 
@@ -149,24 +153,27 @@ void PairMLIP::compute(int eflag, int vflag)
 //                                printf("\tPairMLIP:: x[0] = %e %e %e\n", x[0][0], x[0][1], x[0][2]);
 //                                printf("\tPairMLIP:: lat = %e %e %e   %e %e %e   %e %e %e\n", lattice[0], lattice[1], lattice[2], lattice[3], lattice[4], lattice[5], lattice[6], lattice[7], lattice[8]);
     
-    // lets the GPU path keep the neighbor list on the device between two builds
-    MLIP_SetNeighAge(mlip_wrapper_ptr, neighbor->ago);
-    MLIP_CalcCfgForLammps(mlip_wrapper_ptr,
-                          this, 
-                          list->inum,              // input parameter: number of neighborhoods
-                          atom->nghost,
-                          list->ilist,                             // input parameter: 
-                          list->numneigh,                     // input parameter: number of neighbors in each neighborhood (inum integer numbers)
-                          list->firstneigh,                  // input parameter: pointer to the first neighbor
-                          lattice,                  // input parameter: lattice (9 double numbers)
-                          atom->x,                         // input parameter: array of coordinates of atoms
-                          atom->type,                     // input parameter: array of atom types (inum of integer numbers)
-                          (comm->nprocs > 1),
-                          atom->f,                    // output parameter: forces on atoms (cartesian, n x 3 double numbers)
-                          en,                    // output parameter: summ of site energies 
-                          virstr,            // output parameter: stresses in eV (9 double numbers)
-                          p_site_en,       // output parameter: array of site energies (inum double numbers). if =nullptr while call no site energy calculation is done
-                          p_site_virial);                             
+    int device = 0;
+    if (list->occasional) {
+      // Only a standalone atomic pair style has an unfiltered full list
+      // with the same cutoff for every type. Exclusions are set up after
+      // init_style(), so check them here.
+      double radius_sq = (neighbor->exclude || neighbor->includegroup) ?
+                         0.0 : neighbor->cutneighsq[1][1];
+      device = MLIP_CalcWithGpuList(mlip_wrapper_ptr, atom->nlocal, atom->nghost, lattice,
+                                    atom->x, atom->type, atom->f, en, virstr, p_site_en,
+                                    neighbor->ago, radius_sq);
+      if (device < 0)
+        error->one(FLERR, "MLIP lost its device neighbor list between rebuilds");
+      if (!device) neighbor->build_one(list);
+    }
+    if (!device) {
+      MLIP_SetNeighAge(mlip_wrapper_ptr, neighbor->ago);
+      MLIP_CalcCfgForLammps(mlip_wrapper_ptr, this, list->inum, atom->nghost,
+                            list->ilist, list->numneigh, list->firstneigh, lattice,
+                            atom->x, atom->type, comm->nprocs > 1, atom->f,
+                            en, virstr, p_site_en, p_site_virial);
+    }
     
 
 //                                  printf("\tPairMLIP:: en = %f\n", en);
@@ -286,10 +293,15 @@ void PairMLIP::init_style()
 
   inited = true;
 
-  //int irequest = neighbor->request(this,instance_me);
-  //neighbor->requests[irequest]->half = 0;
-  //neighbor->requests[irequest]->full = 1;
-  neighbor->add_request(this, NeighConst::REQ_FULL);
+  const char* setting = getenv("MLIP_GPU_DEVICE_LIST");
+  int use_device = setting && strcmp(setting, "1") == 0 && force->pair == this &&
+                   atom->molecular == Atom::ATOMIC && !neighbor->includegroup &&
+                   MLIP_CanBuildGpuList(mlip_wrapper_ptr);
+  if (comm->nprocs > 1)
+    MPI_Allreduce(MPI_IN_PLACE, &use_device, 1, MPI_INT, MPI_MIN, world);
+  int flags = NeighConst::REQ_FULL;
+  if (use_device) flags |= NeighConst::REQ_OCCASIONAL;
+  neighbor->add_request(this, flags);
 }
 
 /* ----------------------------------------------------------------------

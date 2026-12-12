@@ -96,6 +96,8 @@ class Wrapper : protected InitBySettings //, public LogWriting
     //! Non-null if, in addition, MLIP is the GPU MTP: the LAMMPS interface may then call
     //! MLMTPR_cuda::CalcLammps directly.
     MLMTPR_cuda* GpuDirect() const { return p_gpu_direct; }
+    // Keep the list provider fixed until LAMMPS exchanges atoms again.
+    bool gpu_list_active = false;
 #endif
     LOTF* p_lotf = nullptr;                    // pointer to LOTF object
     std::vector<Configuration> training_set;// training set (for pure training regime)

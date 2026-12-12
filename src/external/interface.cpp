@@ -53,6 +53,39 @@ void* MLIP_init(std::map<std::string, std::string> setup,  // settings filename
     }
 }
 
+bool MLIP_CanBuildGpuList(void* ptr)
+{
+#ifdef MLIP_CUDA
+    MLMTPR_cuda* gpu = static_cast<Wrapper*>(ptr)->GpuDirect();
+    return gpu && gpu->GpuActive();
+#else
+    return false;
+#endif
+}
+
+// 1 completed, 0 use the LAMMPS list, -1 lost a device list between
+// exchanges. Starting an occasional list partway through a skin interval
+// would not give it the same displacement bound.
+int MLIP_CalcWithGpuList(void* ptr, int nlocal, int nghost, double* lattice,
+                         double** x, int* types, double** f, double& en,
+                         double* stresses, double* site_en, int ago, double radius_sq)
+{
+#ifdef MLIP_CUDA
+    Wrapper* w = static_cast<Wrapper*>(ptr);
+    if (ago == 0) w->gpu_list_active = false;
+    else if (!w->gpu_list_active) return 0;
+    if (nlocal > 0 && radius_sq > 0 && MLIP_CanBuildGpuList(ptr) &&
+        w->GpuDirect()->CalcLammps(nlocal, nlocal + nghost, nullptr, nullptr, nullptr,
+                                  lattice, x, types, f, en, stresses, site_en, ago > 0, radius_sq)) {
+        w->gpu_list_active = true;
+        w->CountDirect();
+        return 1;
+    }
+    if (w->gpu_list_active) return -1;
+#endif
+    return 0;
+}
+
 void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper stored in lammps
                             void* p_void_pair,      // a pointer to lammps pair object calling this function (required for callback from mlip)
                             int inum,               // input parameter: number of neighborhoods (number of local atoms)

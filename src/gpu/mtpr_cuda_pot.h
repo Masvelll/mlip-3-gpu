@@ -46,11 +46,13 @@ public:
     //! cannot handle the call (an atom type absent from the potential); the caller then
     //! uses the regular path. list_unchanged: the list (ilist, numneigh, firstneigh and the
     //! atom indices in it) is the one of the previous call, as between two neighbor list
-    //! builds of LAMMPS; it is then not copied to the device again.
+    //! builds of LAMMPS; it is then not copied to the device again. If
+    //! build_cutoff_sq > 0, build a full list from the coordinates instead
+    //! of using ilist, numneigh or firstneigh.
     bool CalcLammps(int inum, int nall, const int* ilist, const int* numneigh,
                     int* const* firstneigh, const double* lattice, double* const* x,
                     const int* types, double** f, double& en, double* stresses,
-                    double* site_en, bool list_unchanged = false);
+                    double* site_en, bool list_unchanged = false, double build_cutoff_sq = 0.0);
 
 private:
     void DisableGpu(const std::string& why);
@@ -58,7 +60,7 @@ private:
     bool CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
                        int* const* firstneigh, const double* lattice, double* const* x,
                        const int* types, double** f, double& en, double* stresses,
-                       double* site_en, bool list_unchanged);
+                       double* site_en, bool list_unchanged, double build_cutoff_sq);
     //! Positions-mode evaluation; returns false (with nothing changed in cfg) if some
     //! neighbor vector cannot be expressed as (pos[n] + lattice shift) - pos[c].
     bool CalcEFS_positions(Configuration& cfg);
