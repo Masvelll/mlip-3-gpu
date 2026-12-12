@@ -1108,11 +1108,11 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
 
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
     bool tile = P->f32 && cc_major >= 8 && Ph.ait_count >= 4096;
-    if (!P->f32 && Ph.ait_count >= 32768 && cc_major == 8) {
+    if (!P->f32 && Ph.ait_count >= 32768 && (cc_major == 8 || cc_major == 9)) {
         int cc_minor = 0;
         CUDA_CHECK(cudaDeviceGetAttribute(&cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
         if (cc_minor == 0) tile = true;
-        if (cc_minor == 9) P->chain_sort = 1;
+        if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
