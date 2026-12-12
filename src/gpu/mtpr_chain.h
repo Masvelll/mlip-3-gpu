@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include "../mtpr_flat_core.h"
 #include "mtpr_warp.h"
+#include "mtpr_horner.h"
 #include <algorithm>
 #include <limits>
 #include <vector>
@@ -29,6 +30,9 @@ struct ChainSched
     int stride = 0;     // 0 serial, 1 contiguous, 16 interleaved
     int nlev_f = 0, nlev_b = 0;
     int warp_energy = 0;
+    int pieces = 0;
+    const int* poly = nullptr;    // [pieces descriptors] [permutation of basic moments]
+    MtprTrace trace;
     const int  *f_lvl = nullptr, *f_tgt = nullptr, *f_es = nullptr;
     const unsigned long long *f_ent = nullptr;
     const int  *b_lvl = nullptr, *b_tgt = nullptr, *b_es = nullptr;

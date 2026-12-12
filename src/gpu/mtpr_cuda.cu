@@ -53,8 +53,9 @@
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SPLIT3=0|1        stage 3 with one thread per neighbor always | several threads
  *                                per neighbor if they are few (default: 1 except on sm_6x/7x)
- *     MLIP_GPU_INFER_FAST=1      block kernels on sm_80+: normalized coordinate powers and,
- *                                on tiled graphs, warp reductions in the backward pass.
+ *     MLIP_GPU_INFER_FAST=1      block kernels on sm_80+: normalized coordinate powers,
+ *                                tensor traces and Horner derivatives on complete bases, warp reductions
+ *                                in both tiled graph sweeps and the site energy.
  *                                Changes the order of floating-point operations.
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
@@ -68,6 +69,7 @@
  */
 #include "mtpr_cuda.h"
 #include "mtpr_chain.h"
+#include "mtpr_horner.h"
 
 #include "../mtpr_flat_core_prec.h"   // FP32 thread-per-site kernel
 
@@ -316,7 +318,8 @@ struct MtprCudaPot
 //! (shared variants) the moments as values of vsize bytes, the 12 block sums as doubles on the next
 //! 8-byte boundary, and two ints per neighbor. Table variants: plus the stage-1 power tables of
 //! tcnt kept neighbors (4 * max_aib_pow values each). Fast mode uses a
-//! reciprocal per input neighbor and just three columns per power.
+//! reciprocal per input neighbor and just three columns per power. The
+//! final derivative pass can reuse the power table space for coefficients.
 static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt, bool wsg = false, size_t vsize = sizeof(double),
                                 int tcnt = 0, bool fast = false)
 {
@@ -395,13 +398,36 @@ __device__ __forceinline__ float  bk_exp(float x)  { return expf(x); }
 __device__ __forceinline__ const double* bk_coeffs(const MtprFlatPot& P, const SiteBatch&, double) { return P.coeffs; }
 __device__ __forceinline__ const float*  bk_coeffs(const MtprFlatPot&, const SiteBatch& B, float) { return B.coeffs_f; }
 
+//! Stage 3 on complete bases. Each piece represents F_mu(r) times a
+//! polynomial P of the unit bond vector u. Its Cartesian derivative is
+//! F'_mu P u + (F_mu / r) (I - uu^T) grad P.
+template <class T>
+__device__ __forceinline__ void poly_nbr_grad(const ChainSched& cs, const T* coeff,
+    const T* rv, const T* rd, int cap, int j, T id, T x, T y, T z,
+    int i0, int istep, T& gx, T& gy, T& gz)
+{
+    const T ux = x*id, uy = y*id, uz = z*id;
+    for (int i = i0; i < cs.pieces; i += istep) {
+        const unsigned op = __ldg(cs.poly+i);
+        const int start = op & 65535, mu = (op >> 16) & 255;
+        const int h = (op >> 24) & 15, t = op >> 28;
+        T value, dx, dy, dz, unused;
+        mtpr_horner<false>(coeff+start, coeff+start, h, t, ux, uy, uz, value, dx, dy, dz, unused);
+        const T fd = rv[mu*cap+j]*id, r = rd[mu*cap+j]*value - fd*(ux*dx + uy*dy + uz*dz);
+        gx += r*ux + fd*dx;
+        gy += r*uy + fd*dy;
+        gz += r*uz + fd*dz;
+    }
+}
+
 //! Stage 3 for neighbor j (distance d, vector v) when several threads share it: adds to g the
 //! derivative of the site energy with respect to the neighbor vector from the basic moments
 //! i0, i0 + istep, ... (and, with i0 == 0, from the repulsion).
 //! FAST differentiates the monomial of the unit bond vector u = v/d.
 //! Its radial part uses F' - k*F/d and its angular part uses F/d.
 template <bool FAST, class T>
-__device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const T* sed, const T* rv,
+__device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const ChainSched& cs,
+    const T* coeff, const T* sed, const T* rv,
     const T* rd, int cap, int j, T d, T v0, T v1, T v2, int i0, int istep,
     T& gx, T& gy, T& gz)
 {
@@ -411,6 +437,10 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const T* se
     }
 
     const T inv_d = T(1.0) / d;
+    if (FAST && cs.pieces) {
+        poly_nbr_grad(cs, coeff, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep, gx, gy, gz);
+        return;
+    }
     const T u0 = FAST ? v0*inv_d : v0, u1 = FAST ? v1*inv_d : v1, u2 = FAST ? v2*inv_d : v2;
     T ipk[MTPR_CUDA_MAX_POW], c0[MTPR_CUDA_MAX_POW], c1[MTPR_CUDA_MAX_POW], c2[MTPR_CUDA_MAX_POW];
     {
@@ -531,8 +561,8 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     T* rv  = sz + cap;                 // [K][cap] scaled radial function values
     T* rd  = rv + K * cap;             // [K][cap] scaled radial function derivatives
     const int MP = P.max_aib_pow;
-    constexpr bool tables = TAB || (WSG && LAYOUT == FAST_TILED_ROWS && sizeof(T) == sizeof(float));
-    const int tcap = tables ? B.tcap : 0;
+    constexpr bool tables = TAB || (WSG && LAYOUT == FAST_TILED_ROWS);
+    int tcap = tables ? B.tcap : 0;
     T* ipw = rd + K * cap;             // FAST: [cap] 1/d, otherwise TAB: [MP][tcap] 1/d^q
     T* cxw = ipw + (FAST ? cap : MP * tcap);  // TAB: x^q, y^q, z^q (unit vector in FAST)
     T* cyw = cxw + MP * tcap;
@@ -589,7 +619,17 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         __syncthreads();
     }
 
-    const bool tab = tables && cnt <= tcap;         // uniform across the block
+    // Until the basic moments have been computed, only mom[0..aib_count)
+    // is live. A shared kernel can borrow the remaining space for unit
+    // vector powers without changing its launch size or occupancy.
+    const bool borrow = FAST && !WSG && !TAB && MP > 0 && cnt <= (2*amc-aib_count)/(3*MP);
+    if (borrow) {
+        tcap = cnt;
+        cxw = mom + aib_count;
+        cyw = cxw + MP*tcap;
+        czw = cyw + MP*tcap;
+    }
+    const bool tab = borrow || (tables && cnt <= tcap);
     if (tables && tcap && tid == 0 && B.kmax) atomicMax(B.kmax, cnt);
 
     // ---- stage 0b: radial functions per (mu, j) ----
@@ -631,13 +671,18 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
             }
         }
     }
-    for (int m = aib_count + tid; m < amc; m += nt) mom[m] = T(0.0);
-    for (int m = tid; m < amc; m += nt) sed[m] = T(0.0);
+    if (!borrow) {
+        for (int m = aib_count + tid; m < amc; m += nt) mom[m] = T(0.0);
+        for (int m = tid; m < amc; m += nt) sed[m] = T(0.0);
+    }
     if (tid < 12) red[tid] = 0.0;
     __syncthreads();
 
-    // ---- stage 1: basic moments, one thread per moment, summing neighbors in order ----
-    for (int i = tid; i < aib_count; i += nt) {
+    // ---- stage 1: one thread per direct moment, summing neighbors in order ----
+    const int* ids = FAST ? CS.trace.ids : nullptr;
+    const int direct = ids ? CS.trace.direct : aib_count;
+    for (int u = tid; u < direct; u += nt) {
+        const int i = ids ? __ldg(ids+u) : u;
         const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
         const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
         const int k  = ax + ay + az;
@@ -668,6 +713,12 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         mom[i] = m;
     }
     __syncthreads();
+    if (FAST) mtpr_take_traces(CS.trace, mom);
+    if (borrow) {
+        for (int m = aib_count + tid; m < amc; m += nt) mom[m] = T(0.0);
+        for (int m = tid; m < amc; m += nt) sed[m] = T(0.0);
+        __syncthreads();
+    }
 
     // ---- stage 2: times chain (order-dependent), energy, backprop ----
     // Keep the stride constant to let nvcc pipeline the two dependent loads.
@@ -820,6 +871,13 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 #else
     const bool split3 = B.split3 != 0;
 #endif
+    // At this point moments and power tables are dead. Reuse shared
+    // tables when possible, otherwise the moment buffer always fits.
+    T* const perm = WSG && 3*MP*tcap >= aib_count ? cxw : mom;
+    if (FAST && CS.pieces) {
+        for (int i = tid; i < aib_count; i += nt) perm[i] = sed[__ldg(CS.poly + CS.pieces + i)];
+        __syncthreads();
+    }
     int nper = 1;
     if (split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
     if (nper == 1) {
@@ -827,7 +885,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
             const T d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
             T gx = T(0.0), gy = T(0.0), gz = T(0.0);
 
-            block_nbr_grad<FAST>(P, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1, gx, gy, gz);
+            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1, gx, gy, gz);
             if (out_derx) {                // explicit mode: no filtering, kept index == list index
                 out_derx[off + j] = gx;
                 out_dery[off + j] = gy;
@@ -850,7 +908,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         const int j = tid / nper, r = tid % nper;
         T gx = T(0.0), gy = T(0.0), gz = T(0.0);
         if (j < cnt)
-            block_nbr_grad<FAST>(P, sed, rv, rd, cap, j, sd[j], sx[j], sy[j], sz[j], r, nper, gx, gy, gz);
+            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, sd[j], sx[j], sy[j], sz[j], r, nper, gx, gy, gz);
         for (int o = nper >> 1; o > 0; o >>= 1) {
             gx += __shfl_xor_sync(0xffffffffu, gx, o);
             gy += __shfl_xor_sync(0xffffffffu, gy, o);
@@ -1128,10 +1186,11 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     }
     CUDA_CHECK(cudaEventCreateWithFlags(&P->ev_zero, cudaEventDisableTiming));
 
-    int dev = 0, cc_major = 0, optin = 0;
+    int dev = 0, cc_major = 0, cc_minor = 0, optin = 0;
     CUDA_CHECK(cudaGetDevice(&dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     CUDA_CHECK(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+    CUDA_CHECK(cudaDeviceGetAttribute(&cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
     // The precision is the caller's (fp32); MLIP_GPU_VARIANT picks a variant of that precision. For
     // tests, an FP32 variant named there (or autof) also switches an FP64 caller to FP32.
     const char* vv = std::getenv("MLIP_GPU_VARIANT");
@@ -1160,8 +1219,6 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
     bool tile = P->f32 && cc_major >= 8 && Ph.ait_count >= 4096;
     if (!P->f32 && Ph.ait_count >= 32768 && (cc_major == 8 || cc_major == 9)) {
-        int cc_minor = 0;
-        CUDA_CHECK(cudaDeviceGetAttribute(&cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
         if (cc_minor == 0) tile = true;
         if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
@@ -1171,6 +1228,10 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
     if (P->chain_sort == 0) tile = false;
+    MtprHornerPlan plan;
+    const bool ampere = cc_major == 8 && cc_minor == 0;
+    const bool ada = cc_major == 8 && cc_minor == 9;
+    const bool horner = P->fast && plan.build(Ph);
     if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0))
         for (int extra = 0; extra < 2; extra++) {
             std::vector<int> cbuf;
@@ -1179,9 +1240,25 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
             const bool by_length = extra || P->chain_sort == 1;
             if (tile && !build_chain_sched(Ph, true, true, cbuf, coff, c, P->fast)) tile = false;
             if (!tile && !build_chain_sched(Ph, by_length, false, cbuf, coff, c)) break;
+            const size_t poly_offset = cbuf.size();
+            if (horner) {
+                // Lanes sharing a neighbor make similar numbers of trips
+                // through the two Horner loops when t and h agree.
+                c.pieces = int(plan.channel.size());
+                for (int p = 0; p < c.pieces; ++p) cbuf.push_back(int(plan.descriptor(p)));
+                std::stable_sort(cbuf.begin() + poly_offset, cbuf.end(), [](unsigned a, unsigned b) {
+                    return (a >> 24) > (b >> 24);
+                });
+                cbuf.insert(cbuf.end(), plan.order.begin(), plan.order.end());
+            }
+            // On small bases the per-degree barriers cost more than the saved sums.
+            const bool trace = horner && Ph.aib_count >= (P->f32 ? 256 : 128);
+            const size_t trace_offset = trace ? plan.append_traces(Ph, cbuf, c.trace) : 0;
             int*& d = extra ? P->d_chain_sorted : P->d_chain;
             CUDA_CHECK(cudaMalloc(&d, sizeof(int) * cbuf.size()));
             CUDA_CHECK(cudaMemcpy(d, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
+            if (c.pieces) c.poly = d + poly_offset;
+            if (c.trace.levels) c.trace.ids = d + trace_offset;
             c.f_ent = reinterpret_cast<const unsigned long long*>(d + coff[0]);
             c.b_ent = reinterpret_cast<const unsigned long long*>(d + coff[1]);
             c.f_lvl = d + coff[2]; c.f_tgt = d + coff[3]; c.f_es = d + coff[4];
@@ -1192,17 +1269,17 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // Block size tuned with a level-16 MTP in LAMMPS: Kepler (16 blocks/SM cap) prefers
     // larger blocks (K40: 160 is 1.8x faster than 64), Ampere 128 (A100: ~7% over 64).
     if (!P->tpb_env) P->tpb = cc_major < 6 ? 160 : 128;
-    // Measured on large FP32 graphs with the opt-in warp sweeps. More
+    // Measured on large graphs with the opt-in warp sweeps. More
     // warps cooperate on each site's long rows. For the smaller of these
     // graphs, shared angular tables also pay off with global moments.
     const bool tiled = P->chain.stride == ChainSched::tile_width;
-    if (P->fast && tiled && P->f32 && cc_major == 8 && Ph.ait_count >= 32768) {
-        int minor = 0;
-        CUDA_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
-        if (minor == 0 || minor == 9) {
-            P->global_tab = Ph.ait_count < 65536;
-            if (P->bk_auto && !P->tpb_env)
-                P->tpb = minor == 9 && Ph.ait_count >= 131072 ? 448 : 384;
+    if (P->fast && tiled && (ampere || ada)) {
+        const int n = Ph.ait_count;
+        P->global_tab = !P->f32 || (n >= 32768 && n < (ada ? 131072 : 65536));
+        if (P->bk_auto && !P->tpb_env) {
+            if (P->f32 && ada && n >= 12288) P->tpb = n < 65536 ? 384 : 448;
+            if (P->f32 && ampere && n >= 32768) P->tpb = n < 131072 ? 384 : 1024;
+            if (!P->f32 && ampere && n >= 32768) P->tpb = 768;
         }
     }
     // Several threads per neighbor in stage 3: K (8 neighbors) 1.2-1.4x on A100 / H200 / K40 and
@@ -1278,8 +1355,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
     if (P->fast)
-        std::fprintf(stderr, "mtpr_cuda: normalized powers%s, %d threads per block%s\n",
-                     tiled ? ", warp backward and forward" : "", P->tpb,
+        std::fprintf(stderr, "mtpr_cuda: normalized powers%s%s, %d threads per block%s\n",
+                     tiled ? ", warp backward and forward" : "",
+                     P->chain.pieces ? ", Horner derivatives" : "", P->tpb,
                      P->global_tab ? ", global variant can use shared power tables" : "");
     const char* order = "auto";
     if (!P->chain.stride) order = "serial";
