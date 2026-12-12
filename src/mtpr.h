@@ -103,6 +103,8 @@ public:
         cfg.features["EFS_by"] = "MultiMTP" + to_string(alpha_count);
     }
     void CalcEFSForGrad(Configuration& cfg) override;                       //CalcEFS keeping the moments of each site for the next AccumulateEFSCombinationGrad
+    // Paired evaluation for the final training report and energy-only selection.
+    void CalcEFSAndEnergyGrad(Configuration& cfg, std::vector<double>& gradient);
     void AccumulateEFSCombinationGrad(Configuration& cfg,                   //Skips the site energies and their derivatives, and reuses the moments kept by CalcEFSForGrad
                                       double ene_weight,
                                       const std::vector<Vector3>& frc_weights,

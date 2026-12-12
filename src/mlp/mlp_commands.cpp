@@ -3,6 +3,7 @@
  *   Contributors: Alexander Shapeev, Evgeny Podryabinkin, Ivan Novikov
  */
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include "mlp.h"
 #include "../mtpr_trainer.h"
@@ -674,17 +675,24 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
         MTPR_trainer mtptr(&mtp, settings);
         mtptr.Train(training_set);
 
-        // training errrors calculation
+        // For energy-only selection the error report and the matrix need
+        // the same site moments. Consume each gradient immediately, while
+        // keeping the reference configuration for the selection queue.
+        const char* fast = std::getenv("MLIP_GPU_TRAIN_FAST");
+        const bool combine = mtptr.use_gpu && fast && (string(fast) == "1" || string(fast) == "ordered") &&
+                             mtp.mbasis_size == 1 && sel_ene_wgt != 0 && sel_frc_wgt == 0 &&
+                             sel_str_wgt == 0 && sel_nbh_wgt == 0;
         Settings erm_settings;
         erm_settings["reprt_to"] = settings["log"];
         ErrorMonitor errmon(erm_settings);
-        for (Configuration& cfg : training_set)
-        {
-            Configuration cfg_check(cfg);
-            mtp.CalcEFS(cfg_check);
-            errmon.AddToCompare(cfg, cfg_check);
+        if (!combine) {
+            for (Configuration& cfg : training_set) {
+                Configuration cfg_check(cfg);
+                mtp.CalcEFS(cfg_check);
+                errmon.AddToCompare(cfg, cfg_check);
+            }
+            errmon.GetReport();
         }
-        errmon.GetReport();
 
         {
             Settings select_setup;
@@ -698,8 +706,19 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
                 select.wgt_scale_power = sel_wgt_scl;
             }
 
-            for (auto& cfg : training_set)
-                select.AddForSelection(cfg);
+            if (combine) {
+                vector<double> gradient;
+                for (auto& cfg : training_set) {
+                    Configuration cfg_check(cfg);
+                    mtp.CalcEFSAndEnergyGrad(cfg_check, gradient);
+                    errmon.AddToCompare(cfg, cfg_check);
+                    select.AddForSelection(cfg, &gradient);
+                }
+                errmon.GetReport();
+            } else {
+                for (auto& cfg : training_set)
+                    select.AddForSelection(cfg);
+            }
 
             select.Select();
 
