@@ -9,6 +9,7 @@
 
 #include <stddef.h>
 #include "../mtpr_flat_core.h"
+#include "mtpr_warp.h"
 #include <algorithm>
 #include <limits>
 #include <vector>
@@ -20,6 +21,8 @@
 //! rows use a pair of start and exclusive end offsets per target instead.
 //! Adjacent threads read adjacent terms in a tiled schedule.
 //! The last iteration of a short row never reads the padding of its tile.
+//! The opt-in fast kernel uses a warp schedule instead for the backward
+//! direction of tiled graphs. Its b_lvl offsets count warps (mtpr_warp.h).
 struct ChainSched
 {
     static constexpr int tile_width = 16;
@@ -41,7 +44,7 @@ MLIP_HD inline int chain_c(unsigned long long a) { return (int)((long long)a >> 
 //! Returns false unless every moment is fully written before it is first read (then the
 //! level order reproduces the sequential chain exactly).
 inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
-                              std::vector<int>& buf, int off[8], ChainSched& sched)
+                              std::vector<int>& buf, int off[8], ChainSched& sched, bool fast = false)
 {
     const int n = Ph.ait_count, amc = Ph.alpha_moments_count;
     const int* A = Ph.ait;
@@ -87,13 +90,25 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     auto emit = [&](const Rows& rows, int level, std::vector<int>& levels,
                     std::vector<int>& targets, std::vector<int>& spans, std::vector<int>& table) {
         size_t first = targets.size();
-        levels.push_back(int(first));
+        const bool warp = fast && tile && &rows == &bw;
+        levels.push_back(int(warp ? first/32 : first));
         for (int m = 0; m < amc; ++m)
             if (lvl[m] == level && !rows[m].empty()) targets.push_back(m);
         if (by_length || tile)
             std::stable_sort(targets.begin() + first, targets.end(), [&](int a, int b) {
                 return rows[a].size() > rows[b].size();
             });
+        if (warp) {
+            std::vector<int> order(targets.begin()+first, targets.end());
+            targets.resize(first);
+            return mtpr_warp_rows(0, int(order.size()),
+                [&](int t) { return order[t]; },
+                [&](int t) { return rows[order[t]].size(); },
+                [&](int t, int i) {
+                    const Term a = rows[order[t]][i];
+                    return std::make_pair(int(unsigned(a)), int(unsigned(a >> 32)));
+                }, 0xffffu, remaining, table, spans, targets);
+        }
         for (size_t t = first; t < targets.size(); t += width) {
             const size_t lanes = std::min(width, targets.size() - t);
             const size_t count = rows[targets[t]].size();
@@ -122,7 +137,7 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     f_lvl.push_back(int(f_tgt.size()));
     for (int L = maxl - 1; L >= 0; --L)
         if (!emit(bw, L, b_lvl, b_tgt, b_es, b_ent)) return false;
-    b_lvl.push_back(int(b_tgt.size()));
+    b_lvl.push_back(int(b_tgt.size() / (fast && tile ? 32 : 1)));
     if (!tile) {
         f_es.push_back(int(f_ent.size()/2));
         b_es.push_back(int(b_ent.size()/2));

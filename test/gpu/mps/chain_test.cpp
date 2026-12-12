@@ -32,7 +32,7 @@ static MtprFlatPot make_pot(int amc, const std::vector<int>& terms, const std::v
     return p;
 }
 
-static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = true)
+static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = true, bool fast = false)
 {
     const int n = p.alpha_moments_count;
     Rows forward(n), reverse(n);
@@ -50,7 +50,7 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
     int offsets[8];
     ChainSched s;
     std::vector<int> buf;
-    const bool built = build_chain_sched(p, sorted, tile, buf, offsets, s);
+    const bool built = build_chain_sched(p, sorted, tile, buf, offsets, s, fast);
     if (tile) {
         // Independently count the padded columns in both directions. Small
         // models can exceed the budget even when all their rows are valid.
@@ -62,7 +62,17 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
                 for (int i = 0; i < n; ++i)
                     if (depth[i] == l && !(*rows)[i].empty()) lengths.push_back((*rows)[i].size());
                 std::sort(lengths.begin(), lengths.end(), std::greater<size_t>());
-                for (size_t t = 0; t < lengths.size(); t += 16) padded += 16 * lengths[t];
+                for (size_t t = 0; t < lengths.size(); ) {
+                    if (fast && rows == &reverse) {
+                        size_t group = 1;
+                        while (group < 32 && 20*group < lengths[t]) group *= 2;
+                        padded += 32 * ((lengths[t]+group-1)/group);
+                        t += 32/group;
+                    } else {
+                        padded += 16 * lengths[t];
+                        t += 16;
+                    }
+                }
             }
         if (padded > 6 * size_t(p.ait_count)) {
             assert(!built);
@@ -84,6 +94,51 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
         const int* spans = buf.data() + offsets[4 + 3*dir];
         std::vector<int> seen(n), read(slots);
         assert(levels[0] == 0);
+        if (dir && fast && tile) {
+            // Reconstruct each logical row from the cooperative lane groups.
+            int live = 0;
+            for (int l = 0; l < s.nlev_b; ++l) {
+                for (int w = levels[l]; w < levels[l+1]; ++w) {
+                    const int start = spans[2*w], desc = spans[2*w+1];
+                    const int height = desc & 65535;
+                    assert(height > 0 && unsigned(desc) >> 16 <= 5);
+                    const int width = 1 << (unsigned(desc) >> 16);
+                    const int leader = targets[32*w];
+                    assert(leader >= 0 && leader < n);
+                    const auto& pad = rows[leader].front();
+                    for (int lane = 0; lane < 32; ++lane) {
+                        const int m = targets[32*w + lane - lane%width];
+                        if (lane%width) assert(targets[32*w + lane] == -1);
+                        if (m >= 0 && lane%width == 0) {
+                            assert(m < n && !seen[m] && !rows[m].empty());
+                            assert(depth[m] == s.nlev_b - 1 - l);
+                            assert(int(rows[m].size()) <= width*height);
+                            seen[m] = 1;
+                        }
+                        for (int i = 0; i < height; ++i) {
+                            const int e = start + i*32 + lane;
+                            assert(e >= 0 && e < slots && !read[e]);
+                            read[e] = 1;
+                            unsigned long long packed;
+                            std::memcpy(&packed, &buf.at(base + 2*e), sizeof(packed));
+                            const int k = i*width + lane%width;
+                            if (m >= 0 && k < int(rows[m].size())) {
+                                const Triple op = {{chain_x(packed), chain_y(packed), chain_c(packed)}};
+                                assert(rows[m][k] == op);
+                                ++live;
+                            } else {
+                                assert(chain_x(packed) == pad[0] && chain_y(packed) == pad[1]);
+                                assert(chain_c(packed) == 0);
+                            }
+                        }
+                    }
+                }
+            }
+            assert(live == 2*p.ait_count);
+            assert(std::accumulate(read.begin(), read.end(), 0) == slots);
+            for (int m = 0; m < n; ++m) assert(bool(seen[m]) == !rows[m].empty());
+            continue;
+        }
         for (int l = 0; l < s.nlev_f; ++l) {
             for (int t = levels[l]; t < levels[l+1]; ++t) {
                 const int m = targets[t];
@@ -149,6 +204,7 @@ static void real_model(const char* path)
     std::sort(sorted.begin(), sorted.end());
     const bool unique = std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
     const size_t tiled = check(p, true, true, unique);
+    check(p, true, true, unique, true);
     std::cout << path << " terms " << count << " bytes per schedule " << ordinary
               << " ordinary, ";
     if (tiled) std::cout << tiled << " tiled\n";
@@ -178,8 +234,10 @@ int main(int argc, char** argv)
         check(p, false, false);
         check(p, true, false);
         check(p, true, true);
+        assert(check(p, true, true, true, true));
         mapping.back() = mapping.front();
         check(p, true, true, false);
+        check(p, true, true, false, true);
     }
     auto accepts = [](const std::vector<int>& a, bool tile) {
         ChainSched s;
