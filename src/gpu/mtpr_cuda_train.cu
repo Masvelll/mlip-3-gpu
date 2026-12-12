@@ -1350,7 +1350,7 @@ struct MtprCudaTrain
     void *d_ws_f = nullptr, *d_ws_g = nullptr, *d_part = nullptr;
 
     // kernel configuration
-    int max_shmem = 48 * 1024, nsm = 1, cc_major = 0;
+    int max_shmem = 48 * 1024, nsm = 1, cc_major = 0, cc_minor = 0;
     int tpb = 512, piece = 32;
     int bps_f = 2, bps_g = 0;               // min. resident blocks per SM asked of the compiler (0: by mode)
     int lb_f = 2, lb_g = 2;                 // launch-bounds instantiation (lb_index)
@@ -1560,8 +1560,8 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len, 
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->max_shmem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->nsm, cudaDevAttrMultiProcessorCount, dev));
     TRAIN_CHECK(cudaDeviceGetAttribute(&T->cc_major, cudaDevAttrComputeCapabilityMajor, dev));
-    int minor = 0;
-    TRAIN_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
+    TRAIN_CHECK(cudaDeviceGetAttribute(&T->cc_minor, cudaDevAttrComputeCapabilityMinor, dev));
+    const int minor = T->cc_minor;
     // FP32 values take half the registers and half the shared memory: four blocks of 512 threads per SM
     // (A100, levels 16 and 24 and Pd: 1.2 - 1.5 times faster than two; RTX 4500: no slower;
     // fp32_training_plan.md §7.5). Older devices keep the FP64 settings (not measured).
@@ -1746,6 +1746,7 @@ static TrainKernel<V> fwd_kernel(int lb, bool wsg, PowerMode powers)
 template <class V>
 static TrainKernel<V> grad_kernel(int lb, bool wsg, bool msw, PowerMode powers, bool wide)
 {
+    if (wide && powers == ORDERED_POWERS) return train_grad_kernel<1024, 1, false, true, V, ORDERED_POWERS>;
     if (wide) return train_grad_kernel<1024, 1, false, true, V, UNIT_POWERS>;
     if (powers == UNIT_POWERS) {
         if (msw) return train_grad_kernel<512, 1, false, true, V, UNIT_POWERS>;
@@ -1919,7 +1920,11 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
         const bool large = T->Pd.ait_count >= 16384;
         const size_t wide_ws = std::max({ws_ms, aib + t1*nmax + extra,
                                          f0_ms + 2*size_t(aib) + last});
-        const bool wide = !T->ordered && large && T->vs * wide_ws <= lim;
+        // The ordered gradient also reduces one (mu, xi) per warp.
+        // On sm_80/89 the wider grid of warps improves latency hiding for
+        // large models. Its site assignment stays tied to ordered_grid.
+        const bool wider_ordered = T->cc_major == 8 && (T->cc_minor == 0 || T->cc_minor == 9);
+        const bool wide = (!T->ordered || wider_ordered) && large && T->vs * wide_ws <= lim;
         const size_t g = wide ? wide_ws :
             std::max({T->ws_g, aib + t1*nmax + extra, T->f0 + 2*size_t(aib) + last});
         size_t sf = 0, sg = 0;
@@ -2087,7 +2092,7 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
                   "%s%s%s%stpb %d, pieces %d, chain levels %d+%d; forward: %s workspace %zu B, %d blocks (bounds %d); "
                   "gradient: %s workspace %zu B (moments %s), %d blocks (bounds %d); least squares: %s",
                   T->f32 ? "FP32 within a site, " : "",
-                  T->powers == ORDERED_POWERS ? "packed chain (ordered), " :
+                  T->powers == ORDERED_POWERS ? (T->wide ? "packed chain (ordered), 1024 gradient threads, " : "packed chain (ordered), ") :
                   T->powers == UNIT_POWERS ? (T->wide ? "packed chain (1024 gradient threads), " : "packed chain, ") : "",
                   T->powers == UNIT_POWERS && T->horner ? "Horner derivatives, " : "",
                   T->powers == UNIT_POWERS && T->tiles ? "FP64 MMA moments, " :
