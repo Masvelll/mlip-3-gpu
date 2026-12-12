@@ -26,12 +26,15 @@ inline bool mtpr_warp_rows(int first, int end, Target target, Length length, Ter
     const size_t limit = std::numeric_limits<int>::max();
     if (fixed_width < 0 || fixed_width > 32 || (fixed_width & (fixed_width - 1))) return false;
     for (int t = first; t < end; ) {
-        // Keep a requested reduction tree, or aim for at most 20 terms per lane.
+        // Keep the requested reduction tree, or aim for at most 20 terms per lane.
         const size_t longest = length(t);
         if (!longest || longest > 65535) return false;
         int lg = 0;
         if (fixed_width) {
-            while ((1 << lg) < fixed_width) ++lg;
+            // Drop whole empty halves of the tree. All occupied lanes
+            // still process the same terms, in the same order. For a row
+            // longer than fixed_width the original stride is mandatory.
+            while ((1 << lg) < fixed_width && (size_t(1) << lg) < longest) ++lg;
         } else {
             while (lg < 5 && (20u << lg) < longest) ++lg;
         }

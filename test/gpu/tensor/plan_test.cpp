@@ -3,6 +3,7 @@
 // reverse schedule, including its 8-column permutation and inner padding.
 #include "src/gpu/mtpr_jac_plan.h"
 #include "src/gpu/mtpr_horner.h"
+#include "src/gpu/mtpr_warp.h"
 
 #include <cassert>
 #include <fstream>
@@ -254,8 +255,51 @@ static void model(const char* path)
     check(make_pot(M, B, terms, mapping), M > 5000);
 }
 
+// For ordered training a lane must accumulate exactly the terms at
+// its original stride. A smaller group is equivalent only when every
+// lane it drops had no terms and all retained lanes have one at most.
+static void check_ordered_rows(int original)
+{
+    vector<int> lengths;
+    for (int n : {1397, 96, 65, 33, 32, 31, 16, 15, 9, 8, 7, 4, 3, 2, 1})
+        lengths.insert(lengths.end(), 35, n);
+    auto target = [](int t) { return t; };
+    auto length = [&](int t) { return lengths.at(t); };
+    auto term = [](int t, int i) { return std::make_pair(t, i+1); };
+    vector<int> entries, desc, dst, seen(lengths.size());
+    size_t remaining = 1u << 22;
+    bool ok = mtpr_warp_rows(0, int(lengths.size()), target, length, term, 0,
+                             remaining, entries, desc, dst, original);
+    if (original < 1 || original > 32 || (original & (original-1))) {
+        assert(!ok);
+        return;
+    }
+    assert(ok && desc.size()*16 == dst.size());
+    for (size_t w = 0; w < desc.size()/2; ++w) {
+        const int base = desc[2*w], rows = desc[2*w+1] & 65535;
+        const int width = 1 << (desc[2*w+1] >> 16);
+        assert(width > 0 && width <= original && rows > 0);
+        for (int i = 0; i < 32; ++i) {
+            const int lane = i % width, t = dst[32*w+i-lane];
+            if (lane) assert(dst[32*w+i] == -1);
+            else if (t >= 0) ++seen.at(t);
+            if (t >= 0) assert(rows*width >= length(t) && (width == original || width >= length(t)));
+            for (int k = 0; k < rows; ++k) {
+                const int idx = 2*(base + k*32 + i), j = lane + k*original;
+                if (t >= 0 && j < length(t)) {
+                    assert(entries.at(idx) == t && entries.at(idx+1) == j+1);
+                } else {
+                    assert(entries.at(idx+1) == 0);
+                }
+            }
+        }
+    }
+    for (int count : seen) assert(count == 1);
+}
+
 int main(int argc, char** argv)
 {
+    for (int width : {1, 2, 4, 8, 16, 32, -1, 3, 64}) check_ordered_rows(width);
     check_horner(basis({0,0,0,0}, 1));
     vector<int> shuffled;
     for (int x = 0; x <= 15; ++x)

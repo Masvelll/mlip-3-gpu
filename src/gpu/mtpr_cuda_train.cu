@@ -278,28 +278,41 @@ __device__ inline void run_chain(const TrainChain& C, V* arr, F f)
 //! The same sweep (forward schedule only) for gradients with three components, arr[3*m + t]: the
 //! target's value is set to the sum of f over its entries (targets start from zero, so no
 //! accumulation is needed). f(entry, v0, v1, v2) adds an entry's three terms.
-template <class V, class F>
+template <bool PACKED, class V, class F>
 __device__ inline void run_chain3(const TrainChain& C, V* arr, F f)
 {
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, nw = blockDim.x >> 5;
     for (int L = 0; L < C.nf; L++) {
-        const int t0 = __ldg(C.f_lvl + L), t1 = __ldg(C.f_lvl + L + 1), g = __ldg(C.f_grp + L);
+        const int t0 = __ldg(C.f_lvl + L), t1 = __ldg(C.f_lvl + L + 1);
+        const int g = PACKED ? 32 : __ldg(C.f_grp + L);
         const int gpw = 32 / g, sub = lane / g, gl = lane - sub * g;
         for (int base = t0 + warp * gpw; base < t1; base += nw * gpw) {
             const int t = base + sub;
             V v0 = V(0.0), v1 = V(0.0), v2 = V(0.0);
-            if (t < t1) {
+            int width = g, dst = -1;
+            if (PACKED) {
+                // One warp per descriptor. Preserve the reduction for
+                // each coordinate of the original forward derivative.
+                const int2 d = __ldg(reinterpret_cast<const int2*>(C.f_es) + base);
+                width = 1 << (unsigned(d.y) >> 16);
+                dst = __ldg(C.f_tgt + 32*base + lane);
+                const int rows = d.y & 65535;
+                #pragma unroll 2
+                for (int i = 0; i < rows; ++i)
+                    f(__ldg(C.f_ent + d.x + lane + 32*i), v0, v1, v2);
+            } else if (t < t1) {
                 const int e1 = __ldg(C.f_es + t + 1);
                 #pragma unroll 4
                 for (int e = __ldg(C.f_es + t) + gl; e < e1; e += g) f(__ldg(C.f_ent + e), v0, v1, v2);
+                if (gl == 0) dst = __ldg(C.f_tgt + t);
             }
-            for (int o = g >> 1; o > 0; o >>= 1) {
+            for (int o = width >> 1; o > 0; o >>= 1) {
                 v0 += __shfl_xor_sync(0xffffffffu, v0, o);
                 v1 += __shfl_xor_sync(0xffffffffu, v1, o);
                 v2 += __shfl_xor_sync(0xffffffffu, v2, o);
             }
-            if (gl == 0 && t < t1) {
-                V* a = arr + 3 * __ldg(C.f_tgt + t);
+            if (dst >= 0) {
+                V* a = arr + 3 * dst;
                 a[0] = v0; a[1] = v1; a[2] = v2;
             }
         }
@@ -1044,7 +1057,7 @@ __global__ void train_grad_reduce(const double* gpart, int nslots, int ncoeff, d
 // With V = float (MLIP_GPU_TRAIN_SLAE_FP32, experimental) the moments and their derivatives are FP32
 // and the workspace half as large; the rows are summed, and the system accumulated, in FP64.
 
-template <int MAXT, bool WSG, class V>
+template <int MAXT, bool WSG, class V, bool PACKED>
 __global__ void __launch_bounds__(MAXT, 1) train_jac_kernel(TrainArgs<V> A)
 {
     extern __shared__ double dsh[];
@@ -1070,7 +1083,7 @@ __global__ void __launch_bounds__(MAXT, 1) train_jac_kernel(TrainArgs<V> A)
         __syncthreads();
         for (int m = aib + tid; m < amc; m += nt) mom[m] = V(0.0);
         __syncthreads();
-        run_chain<false>(A.CH, mom, [&](int2 e) {
+        run_chain<false, PACKED>(A.CH, mom, [&](int2 e) {
             const unsigned u = (unsigned)e.x;
             return (V)e.y * mom[u & 0xFFFF] * mom[u >> 16];
         });
@@ -1121,7 +1134,7 @@ __global__ void __launch_bounds__(MAXT, 1) train_jac_kernel(TrainArgs<V> A)
             __syncthreads();
             TT(2)
 
-            run_chain3(A.CH, g, [&](int2 e, V& v0, V& v1, V& v2) {
+            run_chain3<PACKED>(A.CH, g, [&](int2 e, V& v0, V& v1, V& v2) {
                 const unsigned u = (unsigned)e.x;
                 const int xm = u & 0xFFFF, ym = u >> 16;
                 const V c = e.y, mx = mom[xm], my = mom[ym];
@@ -1808,16 +1821,23 @@ static bool static_shmem(const void* k, size_t* bytes)
     return true;
 }
 
-template <class V>
+template <class V, bool PACKED>
 static TrainKernel<V> jac_kernel(int tpb, bool wsg)
 {
-    if (tpb > 512) return wsg ? train_jac_kernel<1024, true, V> : train_jac_kernel<1024, false, V>;
-    return wsg ? train_jac_kernel<512, true, V> : train_jac_kernel<512, false, V>;
+    if (tpb > 512) return wsg ? train_jac_kernel<1024, true, V, PACKED> : train_jac_kernel<1024, false, V, PACKED>;
+    return wsg ? train_jac_kernel<512, true, V, PACKED> : train_jac_kernel<512, false, V, PACKED>;
 }
 
-static const void* jac_fn(const MtprCudaTrain* T, int tpb, bool wsg)
+template <class V>
+static TrainKernel<V> jac_kernel(const MtprCudaTrain* T)
 {
-    return T->slae_f32 ? (const void*)jac_kernel<float>(tpb, wsg) : (const void*)jac_kernel<double>(tpb, wsg);
+    return T->powers == ORDERED_POWERS ? jac_kernel<V, true>(T->tpb_j, T->slae_wsg)
+                                       : jac_kernel<V, false>(T->tpb_j, T->slae_wsg);
+}
+
+static const void* jac_fn(const MtprCudaTrain* T)
+{
+    return T->slae_f32 ? (const void*)jac_kernel<float>(T) : (const void*)jac_kernel<double>(T);
 }
 
 //! Persistent grid size: resident blocks per SM x SMs (at most one block per site). 0, with the
@@ -2077,11 +2097,11 @@ bool mtpr_train_upload_set(MtprCudaTrain* T, const MtprTrainSet& S, char* why, i
         // can spill. The rest of the fit keeps its original shared memory.
         if (!T->jac_plan.spans.empty() && vsj * T->ws_j > lim)
             T->slae_wsg = true;
-        if ((!esl || std::atoi(esl) != 0) && targets_ok && static_shmem(jac_fn(T, T->tpb_j, T->slae_wsg), &st_j) &&
+        if ((!esl || std::atoi(esl) != 0) && targets_ok && static_shmem(jac_fn(T), &st_j) &&
             (T->slae_wsg || vsj * T->ws_j + st_j <= lim)) {
             std::string jwhy;
             T->nsites = std::max(S.nsites, 1);
-            T->grid_j = persistent_grid(T, jac_fn(T, T->tpb_j, T->slae_wsg),
+            T->grid_j = persistent_grid(T, jac_fn(T),
                                         T->slae_wsg ? 0 : vsj * T->ws_j, T->tpb_j, jwhy);
             T->nsites = S.nsites;
             T->slae_ok = jwhy.empty();
@@ -2288,7 +2308,8 @@ static void launch_slae_rows(MtprCudaTrain* T, int c0, int c1)
                 first += blocks;
             }
         } else {
-            jac_kernel<V>(T->tpb_j, T->slae_wsg)<<<std::min(s1 - s0, T->grid_j), T->tpb_j, shm>>>(A);
+            if (T->powers == ORDERED_POWERS) A.CH = T->packed;
+            jac_kernel<V>(T)<<<std::min(s1 - s0, T->grid_j), T->tpb_j, shm>>>(A);
         }
         TRAIN_CHECK(cudaGetLastError());
     }
