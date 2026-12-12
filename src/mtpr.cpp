@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <random>
+#include <sstream>
 #include "mtpr.h"
 #include "mtpr_flat_core.h"
 
@@ -384,6 +385,11 @@ void MLMTPR::Load(const string& filename)
 
 void MLMTPR::Save(const string& filename)
 {
+    SaveCheckpoint(filename, nullptr);
+}
+
+void MLMTPR::SaveCheckpoint(const string& filename, string* indices)
+{
     ofstream ofs(filename);
     ofs.setf(ios::scientific);
     ofs.precision(15);
@@ -436,6 +442,43 @@ void MLMTPR::Save(const string& filename)
         }
     }
 
+    if (!indices) {
+        WriteMomentIndices(ofs);
+    } else {
+        if (indices->empty()) {
+            ostringstream text;
+            text.imbue(ofs.getloc());
+            WriteMomentIndices(text);
+            *indices = text.str();
+        }
+        ofs << *indices;
+    }
+
+    if (inited)
+    {
+        ofs << "species_coeffs = {";
+        for (int i = 0; i < species_count; i++)
+        {
+            if (i != 0)
+                ofs << ", ";
+            ofs << linear_coeffs(i);
+        }
+        ofs << '}' << endl;
+
+        ofs << "moment_coeffs = {";
+        for (int i = 0; i < alpha_count - 1; i++)
+        {
+            if (i != 0)
+                ofs << ", ";
+            ofs << linear_coeffs(i + species_count);
+        }
+        ofs << '}';
+    }
+    ofs.close();
+}
+
+void MLMTPR::WriteMomentIndices(ostream& ofs) const
+{
     ofs << "alpha_moments_count = " << alpha_moments_count << '\n';
     ofs << "alpha_index_basic_count = " << alpha_index_basic_count << '\n';
     ofs << "alpha_index_basic = {";
@@ -468,28 +511,6 @@ void MLMTPR::Save(const string& filename)
     for (int i = 0; i < alpha_scalar_moments - 1; i++)
         ofs << alpha_moment_mapping[i] << ", ";
     ofs << alpha_moment_mapping[alpha_scalar_moments - 1] << "}\n";
-
-    if (inited)
-    {
-        ofs << "species_coeffs = {";
-        for (int i = 0; i < species_count; i++)
-        {
-            if (i != 0)
-                ofs << ", ";
-            ofs << linear_coeffs(i);
-        }
-        ofs << '}' << endl;
-
-        ofs << "moment_coeffs = {";
-        for (int i = 0; i < alpha_count - 1; i++)
-        {
-            if (i != 0)
-                ofs << ", ";
-            ofs << linear_coeffs(i + species_count);
-        }
-        ofs << '}';
-    }
-    ofs.close();
 }
 
 void MLMTPR::CalcEFSComponents(Configuration& cfg)

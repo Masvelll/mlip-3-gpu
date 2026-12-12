@@ -7,6 +7,8 @@
 #include <sstream>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <typeinfo>
 #ifdef MLIP_CUDA
 #include "gpu/mtpr_cuda_loss.h"
 #endif
@@ -715,10 +717,32 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
     const int prec_check = use_gpu && prec_check_env != nullptr ? std::atoi(prec_check_env) : 0;
     std::vector<double> other_g(n);
 
+    // After accepting a line search, Set_x starts the next step from the point
+    // we just evaluated. loss_ and loss_grad_ still contain its *normalized*
+    // local contribution. Retain the usual MPI reductions and BFGS updates.
+    // The alternate precision diagnostic overwrites both, so opt out then.
+    const char* fast_env = std::getenv("MLIP_GPU_TRAIN_FAST");
+    const bool fast = fast_env && (std::strcmp(fast_env, "1") == 0 || std::strcmp(fast_env, "ordered") == 0);
+    const char* reuse_env = std::getenv("MLIP_GPU_TRAIN_REUSE");
+    int reuse = use_gpu && (reuse_env ? std::atoi(reuse_env) == 1 : fast) && prec_check <= 0;
+#ifdef MLIP_MPI
+    // Evaluation itself is collective. Honour a veto by any rank.
+    if (use_gpu)
+        MPI_Allreduce(MPI_IN_PLACE, &reuse, 1, MPI_INT, MPI_MIN, mpi.comm);
+#endif
+    std::vector<double> previous_x(reuse ? n : 0);
+    int reused = 0;
+    // Training changes the coefficients but never the graph. Serialize its
+    // index lists once per loop, leaving custom Save overrides untouched.
+    const bool cache_indices = use_gpu && fast && typeid(*p_mlmtpr) == typeid(MLMTPR);
+    std::string indices;
+
     while (!converge)
     {
+        int same_objective = reuse && gpu_set_unchanged_ && !linesearch;
         if (gpu_fp32_ && fp64_from >= 0 && num_step >= fp64_from) {
             gpu_fp32_ = false;
+            same_objective = false;
             if (mpi.rank == 0) {
                 logstrm1 << "GPU training: FP64 from BFGS iteration " << num_step << " on" << endl;
                 MLP_LOG("fit", logstrm1.str()); logstrm1.str("");
@@ -745,6 +769,7 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
             {
                 const double t0 = wall();
                 LinOptimize(training_set);    //finding the linear coefficients
+                same_objective = false;
                 t_lin += wall() - t0;
 #ifdef MLIP_MPI
                 if (mpi.rank == 0)
@@ -768,8 +793,12 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
 #endif
             {
                 const double t0 = wall();
-                if (mlip_fitted_fnm != "")
-                    p_mlmtpr->Save(mlip_fitted_fnm);     //save the current state of the potential
+                if (!mlip_fitted_fnm.empty()) {
+                    if (cache_indices)
+                        p_mlmtpr->SaveCheckpoint(mlip_fitted_fnm, &indices);
+                    else
+                        p_mlmtpr->Save(mlip_fitted_fnm);
+                }
                 t_save += wall() - t0;
             }
         }
@@ -781,14 +810,25 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
         MPI_Bcast(&x[0], n, MPI_DOUBLE, 0, mpi.comm);
 #endif
         const double t_eval0 = wall();
-        CalcObjectiveFunctionGrad(training_set);
-        gpu_set_unchanged_ = true;
+        // Compare only after the broadcast. Never use a tolerance here.
+        if (same_objective && std::memcmp(x, previous_x.data(), n * sizeof(double)) != 0)
+            same_objective = false;
+#ifdef MLIP_MPI
+        if (reuse && !linesearch)
+            MPI_Allreduce(MPI_IN_PLACE, &same_objective, 1, MPI_INT, MPI_MIN, mpi.comm);
+#endif
+        if (same_objective) {
+            reused++;
+        } else {
+            if (reuse) std::copy(x, x + n, previous_x.begin());
+            CalcObjectiveFunctionGrad(training_set);
+            gpu_set_unchanged_ = true;
+            n_eval++;
+            loss_ /= K;
+            for (int i = 0; i < n; i++)
+                loss_grad_[i] /= K;
+        }
         t_eval += wall() - t_eval0;
-        n_eval++;
-        //divide the loss function and its gradients on the training set size
-        loss_ /= K;
-        for (int i = 0; i < n; i++)
-            loss_grad_[i] /= K;
 
         const double t_reduce0 = wall();
 #ifdef MLIP_MPI
@@ -923,6 +963,8 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
                 "reduction %.2f s, BFGS update %.2f s, saving the potential %.2f s, least squares %.2f s, other %.2f s\n",
                 t_all, num_step, n_eval, t_eval, t_reduce, t_bfgs, t_save, t_lin,
                 t_all - t_eval - t_reduce - t_bfgs - t_save - t_lin);
+        if (reuse)
+            fprintf(stderr, "BFGS reused %d of %d loss and gradient requests\n", reused, n_eval + reused);
     }
     //the potential was initialized
     p_mlmtpr->inited = true;
