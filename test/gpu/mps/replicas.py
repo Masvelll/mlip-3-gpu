@@ -11,20 +11,69 @@ import tempfile
 import time
 
 
+def assigned_cores(allowed, count, ids):
+    """Intersect one Slurm task's allocation with the process affinity mask."""
+    cpus = set()
+    for group in ids.split(","):
+        lo, _, hi = group.partition("-")
+        cpus.update(range(int(lo), int(hi or lo) + 1))
+    # One test node advertises two Slurm thread IDs per physical core
+    # but the OS exposes a single thread. Its mask has an extra CPU after
+    # each non-contiguous range. Never use these extra CPUs for workers.
+    if len(cpus) == 2*count and all((c ^ 1) in cpus for c in cpus):
+        cpus = {c//2 for c in cpus}
+    if len(cpus) != count or not cpus <= set(allowed):
+        raise ValueError("Check Slurm CPU_IDs against the Linux CPU affinity mask")
+    return sorted(cpus)
+
+
+def task_cores(env):
+    allowed = sorted(os.sched_getaffinity(0))
+    count = int(env.get("SLURM_CPUS_PER_TASK", len(allowed)))
+    if (len(allowed) > count and env.get("SLURM_JOB_ID") and
+            env.get("SLURM_NTASKS", "1") == env.get("SLURM_JOB_NUM_NODES", "1") == "1"):
+        info = sp.check_output(["scontrol", "show", "job", "-d", env["SLURM_JOB_ID"]],
+                               text=True, timeout=15)
+        ids, = re.findall(r"\bCPU_IDs=([0-9,-]+)", info)
+        return assigned_cores(allowed, count, ids)
+    return allowed[:count]
+
+
 def run_batch(binary, deck, out, seeds, jobs, mps, env, ranks=1):
     """Measure from before MPS startup until all processes and MPS exit."""
-    cpus = sorted(os.sched_getaffinity(0))
-    if "SLURM_CPUS_PER_TASK" in env:
-        cpus = cpus[:int(env["SLURM_CPUS_PER_TASK"])]
     binary, deck, out = binary.resolve(), deck.resolve(), out.resolve()
     if not deck.is_file() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("Check the LAMMPS executable and input paths")
+    if any(s < 1 or s > 900000000 for s in seeds):
+        raise ValueError("Invalid LAMMPS seed")
+
+    def command(seed):
+        return [str(binary), "-var", "seed", str(seed), "-in", str(deck), "-log", "none"]
+
+    return run_workers(command, out, seeds, jobs, mps, env, ranks, check_lammps)
+
+
+def check_lammps(work, ranks):
+    text = (work / "screen").read_text()
+    mapping = set(re.findall(r"rank (\d+) -> [^\s:]+:GPU(\d+)/(\d+)", text))
+    if mapping != {(str(i), "0", "1") for i in range(ranks)} or "Loop time of " not in text:
+        raise RuntimeError(f"Unexpected CUDA rank mapping in {work}")
+    if re.search(r"^ERROR\b|\bnan\b|\binf\b|fallback|using the CPU|using auto", text, re.I | re.M):
+        raise RuntimeError(f"Bad LAMMPS screen in {work}")
+    if any(map(int, re.findall(r"Dangerous builds = (\d+)", text))):
+        raise RuntimeError(f"Dangerous neighbor builds in {work}")
+
+
+def run_workers(command, out, seeds, jobs, mps, env, ranks, verify):
+    """Run isolated processes with a private MPS daemon and audit their PIDs."""
+    cpus = task_cores(env)
+    out = out.resolve()
+    if any(not isinstance(s, int) or s < 1 for s in seeds):
+        raise ValueError("Worker IDs must be positive integers")
     if jobs < 1 or ranks < 1 or jobs*ranks > len(cpus) or not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("Need distinct seeds and one allocated CPU per simultaneous rank")
     if jobs > 1 and ranks > 1:
         raise ValueError("Use --ranks for one MPI simulation at a time or --jobs for independent runs")
-    if any(s < 1 or s > 900000000 for s in seeds):
-        raise ValueError("Invalid LAMMPS seed")
     visible = env.get("CUDA_VISIBLE_DEVICES", "")
     if visible != "0" and not re.fullmatch(r"GPU-[0-9a-fA-F-]+", visible):
         raise ValueError("Use one GPU exposed as CUDA_VISIBLE_DEVICES=0 or one GPU UUID")
@@ -61,13 +110,13 @@ exec taskset -c "$cpu" "$@"
                         record["end_s"] = time.monotonic() - start
                         del active[cpu]
                         if proc.returncode:
-                            raise RuntimeError(f"LAMMPS failed in {out / str(record['seed'])}")
+                            raise RuntimeError(f"Worker failed in {out / str(record['seed'])}")
                     seed = next(todo, None)
                     if seed is None:
                         continue
                     work = out / str(seed)
                     work.mkdir()
-                    cmd = [str(binary), "-var", "seed", str(seed), "-in", str(deck), "-log", "none"]
+                    cmd = command(seed)
                     if ranks == 1:
                         cmd = ["taskset", "-c", str(cpu)] + cmd
                     else:
@@ -99,14 +148,7 @@ exec taskset -c "$cpu" "$@"
     pids = set()
     for row in records:
         work = out / str(row["seed"])
-        text = (work / "screen").read_text()
-        mapping = set(re.findall(r"rank (\d+) -> [^\s:]+:GPU(\d+)/(\d+)", text))
-        if mapping != {(str(i), "0", "1") for i in range(ranks)} or "Loop time of " not in text:
-            raise RuntimeError(f"Unexpected CUDA rank mapping for seed {row['seed']}")
-        if re.search(r"^ERROR\b|\bnan\b|\binf\b|fallback|using the CPU|using auto", text, re.I | re.M):
-            raise RuntimeError(f"Bad LAMMPS screen for seed {row['seed']}")
-        if any(map(int, re.findall(r"Dangerous builds = (\d+)", text))):
-            raise RuntimeError(f"Dangerous neighbor builds for seed {row['seed']}")
+        verify(work, ranks)
         if ranks > 1:
             row["cpus"] = cpus[:ranks]
             row["rank_pids"] = [int((work / f"pid.{i}").read_text()) for i in range(ranks)]

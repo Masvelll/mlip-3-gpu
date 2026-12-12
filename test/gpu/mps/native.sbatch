@@ -46,7 +46,7 @@ python3 - <<'PY'
 from campaign import inputs
 from pathlib import Path
 import math
-for c in ("si24","si26","quartz24","quartz26","tav28"):
+for c in ("si20","si22","si24","si26","quartz20","quartz22","quartz24","quartz26","tav28"):
     pot, data, _, _=inputs(c,True)
     Path(c+".mtp").symlink_to(pot)
     lines = data.read_text().splitlines()
@@ -70,7 +70,7 @@ for c in ("si24","si26","quartz24","quartz26","tav28"):
             print("END_CFG\n",file=out)
 PY
 fails=0
-for c in si24 si26 quartz24 quartz26 tav28; do
+for c in si20 si22 si24 si26 quartz20 quartz22 quartz24 quartz26 tav28; do
     for p in fp64 fp32; do
         params=(1e-8)
         if [[ $p == fp32 ]]; then params=(0.01 fp32); fi

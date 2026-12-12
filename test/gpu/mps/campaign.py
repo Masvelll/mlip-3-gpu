@@ -16,9 +16,13 @@ import time
 # (number of repeats along each axis, baseline timed MD steps).
 # The step count is scaled only by --scale. Each replica gets that many steps.
 # cu500 is a smoke test with the bundled example's 200 steps (80 warmup + 120).
-CASES = dict(c990=(1, 12000), cu500=(5, 120), al500=(5, 12000), al16=(16, 1100),
-             al64=(25, 300), si24=(6, 125), si26=(6, 60), tav28=(5, 30),
+CASES = dict(c990=(1, 12000), c7920=(2, 1800), c26730=(3, 520),
+             cu500=(5, 120), al500=(5, 12000), al16=(16, 1100),
+             al64=(25, 300), si18=(6, 420), si20=(6, 300), si22=(6, 200),
+             si24=(6, 125), si26=(6, 60), tav28=(5, 30),
+             quartz18=(6, 420), quartz20=(6, 300), quartz22=(6, 200),
              quartz24=(6, 125), quartz26=(6, 60))
+CARBON_CASES = {"c990", "c7920", "c26730"}
 W = Path.home() / "_Maslov/mlip2paper_bench"
 PAPER = W / "paper_fp32_tables_b9beadb_20261113/inputs"
 CARBON = W / "diamond_l12_rtx_20261113/recommended"
@@ -39,9 +43,13 @@ def digest(path):
 
 def inputs(case, small):
     n = CASES[case][0]
-    if case == "c990":
+    if case in CARBON_CASES:
         data = CARBON / "990/structure.data"
-        return CARBON / "model.mtp", data, 990, f"read_data {data}\nmass 1 12.011"
+        n = 1 if small else n
+        setup = f"read_data {data}\nmass 1 12.011"
+        if n > 1:
+            setup += f"\nreplicate {n} {n} {n}"
+        return CARBON / "model.mtp", data, 990*n**3, setup
     if case.startswith(("al", "cu")):
         n = 3 if small else n
         model, a, mass = ((COPPER, 3.65, 63.546) if case.startswith("cu")
@@ -64,10 +72,12 @@ def inputs(case, small):
     return model, data, base*n**3, f"read_data {data}\nreplicate {n} {n} {n}"
 
 
-def lammps(case, prec, steps, replica, cpu=False, verify=False, skin=None):
+def lammps(case, prec, steps, replica, cpu=False, verify=False, skin=None, timestep_fs=1.):
+    if not math.isfinite(timestep_fs) or timestep_fs <= 0:
+        raise ValueError("Expected a finite positive timestep in fs")
     check = steps == 0
     model, _, atoms, setup = inputs(case, check)
-    carbon = case == "c990"
+    carbon = case in CARBON_CASES
     # create_atoms assigns different IDs for different MPI decompositions.
     # Generate the FCC lattice with one rank before any parallel checks or MD.
     generate = case.startswith(("al", "cu"))
@@ -87,7 +97,7 @@ newton on
 pair_style mlip load_from={model} gpu={'false' if cpu else 'true'} precision={prec}
 pair_coeff * *
 {neighbor}
-timestep 0.001
+timestep {timestep_fs / 1000}
 compute pc all pressure NULL virial
 thermo_style custom step atoms temp pe etotal c_pc[1] c_pc[2] c_pc[3] c_pc[4] c_pc[5] c_pc[6]
 thermo_modify format float %.17g lost error
@@ -108,7 +118,7 @@ print "CHECK $(pe:%.17g) $(c_pc[1]:%.17g) $(c_pc[2]:%.17g) $(c_pc[3]:%.17g) $(c_
         if case.startswith("cu"):
             init = (f"velocity all create 300 {seed} mom yes rot yes dist gaussian\n"
                     "fix thermostat all nvt temp 300 300 0.1")
-        warm = 1000 if carbon else (80 if generate else 35)
+        warm = 1000 if case == "c990" else 150 if carbon else (80 if generate else 35)
         body = f"""{init}
 run {warm}
 shell sh ../gate.sh
@@ -182,7 +192,7 @@ def compare(case, prec, snap, ref):
     if prec == "fp64":
         limits = [1e-9+1e-10*abs(rv[0]/n), 1e-7+1e-10*max(map(abs,rf)),
                   1e-4+1e-10*max(map(abs,rv[1:]))]
-    elif case == "c990":
+    elif case in CARBON_CASES:
         limits = [1e-6, 1e-4, 1.]
     else:
         limits = [1e-5+1e-6*abs(rv[0]/n), 1e-3+2e-5*max(map(abs,rf)),
@@ -218,7 +228,7 @@ def validate(folder, ranks, cpu, atoms, steps):
                 phases={k:float(v) for k,v in re.findall(r"^(Pair|Comm|Neigh|Modify|Other)\s+\|.*\|\s*([\d.]+)\s*$",text,re.M)})
 
 
-def check_end(folder, case, prec, env):
+def check_end(folder, case, prec, env, binary=None):
     """Rebuild the final periodic cell and neighbor list on CPU outside timing."""
     _, _, n, _ = inputs(case, False)
     lines = (folder/"forces.dump").read_text().splitlines()
@@ -254,7 +264,7 @@ def check_end(folder, case, prec, env):
         script += 'print "MD_COMPLETE"\n'
     (d/"in").write_text(script)
     with (d/"screen").open("w") as out:
-        sp.run([str(args.binary),"-in","in","-log","none"],cwd=d,env=env,
+        sp.run([str(binary or args.binary),"-in","in","-log","none"],cwd=d,env=env,
                stdout=out,stderr=sp.STDOUT,check=True,timeout=90)
     cpu = validate(d, 1, True, n, 0)
     return compare(case,prec,gpu,cpu)
@@ -278,7 +288,8 @@ exec taskset -c "$cpu" "$@"
             d = folder / str(i)
             dirs.append(d)
             d.mkdir()
-            script, atoms = lammps(case,prec,steps,first+i,cpu,args.verify_end,env.get("MLIP_MPS_SKIN"))
+            script, atoms = lammps(case,prec,steps,first+i,cpu,args.verify_end,
+                                   env.get("MLIP_MPS_SKIN"),args.timestep_fs)
             (d/"in").write_text(script)
             cores = cpus[i*ranks:(i+1)*ranks]
             if len(cores) != ranks:
@@ -308,6 +319,10 @@ exec taskset -c "$cpu" "$@"
             if p.wait(timeout=max(1,deadline-time.monotonic())):
                 raise RuntimeError(f"Process failed: {folder}")
         rows = [validate(d,ranks,cpu,atoms,steps) for d in dirs]
+        if not cpu and env.get("MLIP_GPU_DEVICE_LIST") == "1":
+            for d in dirs:
+                if (d/"screen").read_text().count("mtpr_cuda: device neighbor list enabled") < ranks:
+                    raise ValueError(f"Device list unavailable in {d}")
         if not steps:
             return rows[0]
         starts = [r["start_ns"] for r in rows]
@@ -346,18 +361,24 @@ def options(mode):
     settings = {}
     seen = set()
     for knob in knobs:
-        if not re.fullmatch(r"alt|[cgk][1-9][0-9]*|t[1-9][0-9]*|v[a-zA-Z0-9_]+|[sib][01]", knob):
+        if not re.fullmatch(r"alt|[acgkt][1-9][0-9]*|v[a-zA-Z0-9_]+|[sibfd][01]", knob):
             raise ValueError(f"Unknown option in {mode}")
-        if knob[0] in seen:
+        key = "alt" if knob == "alt" else knob[0]
+        if key in seen:
             raise ValueError(f"Repeated option in {mode}")
-        seen.add(knob[0])
+        seen.add(key)
         if knob == "alt":
             exe = args.candidate
+        elif knob[0] == "a":
+            if ordinary or int(knob[1:]) > 100:
+                raise ValueError("Set active threads to 1-100 percent on MPS clients")
+            settings["CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"] = knob[1:]
         elif re.fullmatch(r"k[1-9][0-9]*", knob):
             settings["MLIP_MPS_SKIN"] = str(int(knob[1:]) / 10)
         else:
             name = {"c":"CHUNKS","t":"TPB","v":"VARIANT","s":"CHAIN_SORT",
-                    "i":"CHAIN_TILE","b":"SERIAL_CHAIN","g":"BLOCKS_PER_SM"}[knob[0]]
+                    "i":"CHAIN_TILE","b":"SERIAL_CHAIN","g":"BLOCKS_PER_SM",
+                    "f":"INFER_FAST","d":"DEVICE_LIST"}[knob[0]]
             settings["MLIP_GPU_"+name] = knob[1:]
     return exe, not ordinary, n if kind=="p" else 1, n if kind=="e" else 1, settings
 
@@ -373,6 +394,11 @@ def main():
     precs = args.precisions.split(",")
     if not set(cases) <= CASES.keys() or not set(precs) <= {"fp32", "fp64"}:
         raise ValueError("Check case names and precisions")
+    if args.cells is not None:
+        if args.cells < 1 or any(not c.startswith(("si", "quartz", "tav")) for c in cases):
+            raise ValueError("--cells requires positive replication and Si, quartz or TaVCrW inputs")
+        for case in cases:
+            CASES[case] = (args.cells, CASES[case][1])
     if any(len(set(xs)) != len(xs) for xs in (cases, precs, modes)):
         raise ValueError("Use --repeats instead of duplicate modes, cases or precisions")
     for mode in modes:
@@ -397,6 +423,7 @@ def main():
                 sha256={str(k):digest(k) for k in sorted(files)})
     (args.out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
     env = {k:v for k,v in os.environ.items() if not k.startswith("MLIP_")}
+    env.pop("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE", None)
     env["MLIP_GPU_LIST_REUSE"]="1"
     refs = {}
     passed = set()
@@ -440,6 +467,8 @@ if __name__ == "__main__":
     p.add_argument("--modes",default="ne1,ne2,np2,e1,e2,e4,e8,p2,p4,p8")
     p.add_argument("--repeats",type=int,default=1)
     p.add_argument("--scale",type=float,default=1.)
+    p.add_argument("--timestep-fs", type=float, default=1., help="MD timestep in fs, unchanged step counts")
+    p.add_argument("--cells",type=int,help="Replicate Si, quartz or TaVCrW this many times per axis")
     p.add_argument("--seeds",type=int,default=0,help="Use the same fixed set of seeds in every mode")
     p.add_argument("--verify-end",action="store_true",help="Re-evaluate every final frame on CPU FP64")
     args = p.parse_args()

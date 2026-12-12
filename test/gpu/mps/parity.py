@@ -12,7 +12,7 @@ import tarfile
 from campaign import digest, inputs
 
 
-def evaluate(exe, folder, model, atoms, prec, label, reference):
+def evaluate(exe, folder, model, atoms, prec, label, reference, tiled_fp64, small=False):
     path = folder / label
     path.mkdir()
     script = f"""units metal
@@ -38,8 +38,12 @@ print "MD_COMPLETE"
     (path / "in").write_text(script)
     env = {k:v for k,v in os.environ.items() if not k.startswith("MLIP_")}
     env.update(MLIP_GPU_CHUNKS="1", MLIP_GPU_VARIANT="global16f" if prec == "fp32" else "global8")
+    if small:
+        env["MLIP_GPU_VARIANT"] = "sharedtf" if prec == "fp32" else "shared"
     if label == "disabled":
         env["MLIP_GPU_CHAIN_TILE"] = "0"
+        if small:
+            env["MLIP_GPU_TAB_CAP"] = "1"  # force local powers with unchanged arithmetic
     with (path / "screen").open("w") as screen:
         sp.run([str(exe), "-in", "in", "-log", "none"], env=env, cwd=path, check=True,
                timeout=90, stdout=screen, stderr=sp.STDOUT)
@@ -49,7 +53,7 @@ print "MD_COMPLETE"
     if re.search(r"^ERROR\b|\bnan\b|\binf\b|fallback|using the CPU|using auto", text, re.I | re.M):
         raise ValueError(f"Bad screen in {path}")
     if label in ("candidate", "disabled"):
-        stride = 16 if prec == "fp32" and label == "candidate" else 1
+        stride = 16 if (prec == "fp32" or tiled_fp64) and label == "candidate" and not small else 1
         if not re.search(r"chain stride %d\b" % stride, text):
             raise ValueError(f"Unexpected layout in {path}")
     values = list(map(float, re.search(r"^CHECK (.+)$", text, re.M)[1].split()))
@@ -83,11 +87,14 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("baseline/build/lmp"))
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True, help="logs.tar.gz from --verify-end")
+    parser.add_argument("--tiled-fp64", action="store_true", help="Expect FP64 tiles in the candidate")
+    parser.add_argument("--small", action="store_true", help="Compare shared kernels on carbon, Al and Si-O L18")
     args = parser.parse_args()
     base, candidate = args.binary.resolve(), args.candidate.resolve()
     print("Binaries", digest(base), digest(candidate))
     with tarfile.open(args.archive) as logs, (args.out / "parity.jsonl").open("w") as out:
-        for case in ("si24", "si26", "tav28"):
+        cases = ("c990", "c26730", "al16", "si18") if args.small else ("si24", "si26", "tav28")
+        for case in cases:
             model, _, n, _ = inputs(case, False)
             for prec in ("fp32", "fp64"):
                 same = args.work / (case + "-" + prec)
@@ -95,10 +102,10 @@ def main():
                 frame = same / "frame.data"
                 source = f"runs/{case}-{prec}-ne1.alt-1/0/cpu/frame.data"
                 frame.write_bytes(logs.extractfile(source).read())
-                ref = evaluate(base, same, model, n, prec, "original", None)
+                ref = evaluate(base, same, model, n, prec, "original", None, args.tiled_fp64, args.small)
                 for label in ("repeat", "disabled", "candidate"):
                     exe = base if label == "repeat" else candidate
-                    errors = evaluate(exe, same, model, n, prec, label, ref)
+                    errors = evaluate(exe, same, model, n, prec, label, ref, args.tiled_fp64, args.small)
                     print(case, prec, label, errors)
                     print(json.dumps(dict(case=case, precision=prec, mode=label, atoms=n,
                                           frame_sha256=digest(frame), **errors)), file=out, flush=True)
