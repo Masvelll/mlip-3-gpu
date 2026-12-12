@@ -10,6 +10,7 @@
  *   fp32: the GPU kernels run in FP32 within a site (still against the FP64 CPU code; tol, 1e-4 by
  *   default, is then the tolerance of the gradient instead of 1e-11).
  *   MLIP_GRAD_TEST_NOCPU=1 skips the CPU reference and the comparison (timing only).
+ *   MLIP_GRAD_TEST_DUMP=<file> writes energies, forces, stresses and the gradient as FP64 arrays.
  */
 #include "mtpr_flat.h"
 #include "mtpr_cuda_train.h"
@@ -20,6 +21,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -172,7 +175,11 @@ int main(int argc, char** argv)
     double ph_f[16], ph_g[16];
     mtpr_train_timing(ph_f, ph_g, 1);
     double tf = 0.0, tg = 0.0;
-    const std::vector<double> g0(ggpu), e0(e_gpu), f0(f_gpu);
+    const std::vector<double> g0(ggpu), e0(e_gpu), f0(f_gpu), s0(s_gpu);
+    auto identical = [](const std::vector<double>& a, const std::vector<double>& b) {
+        return a.size() == b.size() &&
+               (a.empty() || !std::memcmp(a.data(), b.data(), a.size()*sizeof(double)));
+    };
     bool same = true;                       // repeated evaluations bit-identical
     for (int r = 0; r < reps; r++) {
         double t0 = now();
@@ -184,9 +191,21 @@ int main(int argc, char** argv)
         mtpr_train_grad_end(T, ggpu.data());
         double t2 = now();
         tf += t1 - t0; tg += t2 - t1;
-        same = same && ggpu == g0 && e_gpu == e0 && f_gpu == f0;
+        same = same && identical(ggpu, g0) && identical(e_gpu, e0) &&
+               identical(f_gpu, f0) && identical(s_gpu, s0);
     }
     std::printf("repeated evaluations bit-identical: %s\n", same ? "yes" : "NO");
+    for (const auto* v : {&e0, &f0, &s0, &g0})
+        for (double value : *v) if (!std::isfinite(value)) pass = false;
+    if (const char* path = std::getenv("MLIP_GRAD_TEST_DUMP")) {
+        FILE* file = std::fopen(path, "wb");
+        if (!file) pass = false;
+        else {
+            for (const auto* v : {&e0, &f0, &s0, &g0})
+                if (std::fwrite(v->data(), sizeof(double), v->size(), file) != v->size()) pass = false;
+            if (std::fclose(file)) pass = false;
+        }
+    }
     tf /= reps; tg /= reps;
     if (cpu)
         std::printf("CPU (1 core, this node): %.3f s = %.1f us/atom (CalcEFSForGrad + AccumulateEFSCombinationGrad)\n",
@@ -213,5 +232,5 @@ int main(int argc, char** argv)
     }
 
     mtpr_train_free(T);
-    return pass ? 0 : 1;
+    return pass && same ? 0 : 1;
 }
