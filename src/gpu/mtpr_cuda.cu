@@ -257,6 +257,7 @@ struct MtprCudaPot
     // shift); list_kept: the current batch reuses it (mtpr_cuda_host with keep_list)
     bool list_valid = false, list_kept = false;
     double build_cutoff_sq = 0.0;
+    bool forces_only = false;
     int list_reported = 0; // 1 device list, -1 LAMMPS
     MtprBins bins;
     DevBuf d_bins, d_neighbors;
@@ -753,8 +754,14 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         }
     }
 
-    const bool cooperative = tiled && (FAST || WSG) && CS.warp_energy;
-    if (tid < (cooperative ? 32 : 1)) {
+    const bool cooperative = (FAST || (tiled && WSG)) && CS.warp_energy;
+    // A force-only call needs the seeds, but can skip the scalar sum.
+    // warp_energy certifies unique destinations. A serial backward sweep
+    // (stride zero) must still follow the seeds in the same thread.
+    if (!out_energy && CS.warp_energy && CS.stride) {
+        for (int i = tid; i < P.alpha_scalar_moments; i += nt)
+            sed[__ldg(P.amm+i)] = __ldg(coef + P.Rsize + C + i);
+    } else if (tid < (cooperative ? 32 : 1)) {
         double site_energy = 0.0;
         if (P.repuls && tid == 0) {
             for (int j = 0; j < cnt; j++) {
@@ -812,7 +819,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 sed[a] = c;
             }
         }
-        if (tid == 0) out_energy[s] = site_energy;
+        if (tid == 0 && out_energy) out_energy[s] = site_energy;
 
         if (!CS.stride)
             for (int i = P.ait_count - 1; i >= 0; i--) {
@@ -903,9 +910,10 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 atomic_add_f64(force + 3*n + 2, -gz);
                 const T g[3] = {gx, gy, gz}, v[3] = {v0, v1, v2};
                 acc[0] += gx; acc[1] += gy; acc[2] += gz;
-                for (int a = 0; a < 3; a++)
-                    for (int b = 0; b < 3; b++)
-                        acc[3 + a*3 + b] -= g[a] * v[b];
+                if (vir_site)
+                    for (int a = 0; a < 3; a++)
+                        for (int b = 0; b < 3; b++)
+                            acc[3 + a*3 + b] -= g[a] * v[b];
             }
         }
     } else {
@@ -932,23 +940,31 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
                 atomic_add_f64(force + 3*n + 2, -gz);
                 const T g[3] = {gx, gy, gz}, v[3] = {sx[j], sy[j], sz[j]};
                 acc[0] += gx; acc[1] += gy; acc[2] += gz;
-                for (int a = 0; a < 3; a++)
-                    for (int b = 0; b < 3; b++)
-                        acc[3 + a*3 + b] -= g[a] * v[b];
+                if (vir_site)
+                    for (int a = 0; a < 3; a++)
+                        for (int b = 0; b < 3; b++)
+                            acc[3 + a*3 + b] -= g[a] * v[b];
             }
         }
     }
 
     if (force) {                       // uniform across the block
-        for (int q = 0; q < 12; q++)
+        for (int q = 0; q < 3; q++)
             for (int o = 16; o > 0; o >>= 1)
                 acc[q] += __shfl_down_sync(0xffffffffu, acc[q], o);
         if ((tid & 31) == 0)
-            for (int q = 0; q < 12; q++) atomic_add_f64(red + q, acc[q]);
+            for (int q = 0; q < 3; q++) atomic_add_f64(red + q, acc[q]);
+        if (vir_site) {
+            for (int q = 3; q < 12; q++)
+                for (int o = 16; o > 0; o >>= 1)
+                    acc[q] += __shfl_down_sync(0xffffffffu, acc[q], o);
+            if ((tid & 31) == 0)
+                for (int q = 3; q < 12; q++) atomic_add_f64(red + q, acc[q]);
+        }
         __syncthreads();
         if (tid < 3)
             atomic_add_f64(force + 3*cen + tid, red[tid]);
-        else if (tid < 12)
+        else if (tid < 12 && vir_site)
             vir_site[(size_t)s*9 + tid - 3] = red[tid];
     }
 }
@@ -1244,7 +1260,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
             ChainSched& c = extra ? P->chain_sorted : P->chain;
             const bool by_length = extra || P->chain_sort == 1;
             if (tile && !build_chain_sched(Ph, true, true, cbuf, coff, c, P->fast)) tile = false;
-            if (!tile && !build_chain_sched(Ph, by_length, false, cbuf, coff, c)) break;
+            if (!tile && !build_chain_sched(Ph, by_length, false, cbuf, coff, c, P->fast)) break;
             const size_t poly_offset = cbuf.size();
             if (horner) {
                 // Lanes sharing a neighbor make similar numbers of trips
@@ -1694,7 +1710,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
 
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
                             const double lattice[9], double filter_cutoff, bool keep_list,
-                            double build_cutoff_sq)
+                            double build_cutoff_sq, bool forces_only)
 {
     bk_call_begin(P, nsites);
     SlabLayout& L = P->L;
@@ -1702,6 +1718,7 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     P->list_kept = keep_list && P->list_valid && L.nsites == nsites && L.total == total_nbrs &&
                    L.natoms == natoms && (P->cutoff > 0.0) == (filter_cutoff > 0.0) &&
                    P->build_cutoff_sq == build_cutoff_sq;
+    P->forces_only = forces_only;
     P->build_cutoff_sq = build_cutoff_sq;
     P->list_valid = false;
     L.set(nsites, total_nbrs, natoms);
@@ -1800,8 +1817,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     std::memcpy(B.lat, P->lat, sizeof(B.lat));
     B.cutoff = P->cutoff;
     launch_block_kernel(P, c, ks, shmem, B, b, e - b, (P->nsub - 1) % MtprCudaPot::NKS,
-        at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
-        at<double>(d_out, L.force), static_cast<double*>(P->vir_site.p));
+        P->forces_only ? nullptr : at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
+        at<double>(d_out, L.force), P->forces_only ? nullptr : static_cast<double*>(P->vir_site.p));
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -1963,6 +1980,7 @@ static void eval_host_chunks(MtprCudaPot* P)
     double* site_e = at<double>(h_out, L.site_e);
     double* f = at<double>(h_out, L.force);
     double* w = at<double>(h_out, L.virial);
+    if (P->forces_only) std::fill(w, w+9, 0.0);
     for (int i = 0; i < ns; i++) {
         const int s = site[i];
         site_e[s] = se[i];
@@ -2012,13 +2030,19 @@ void mtpr_cuda_finish(MtprCudaPot* P)
             CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
             CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
         }
-        // host-chunk sites have no device virial: zero their slots (stale from earlier batches)
-        for (const auto& r : P->host_chunks)
-            CUDA_CHECK(cudaMemsetAsync(vir_site + 9 * (size_t)r.first, 0,
-                                       sizeof(double) * 9 * (size_t)(r.second - r.first), P->ks[0]));
-        mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(vir_site, ns, at<double>(d_out, L.virial));
-        CUDA_CHECK(cudaGetLastError());
-        CUDA_CHECK(cudaMemcpyAsync(P->h_out.p, d_out, L.out_bytes, cudaMemcpyDeviceToHost, P->ks[0]));
+        if (!P->forces_only) {
+            // Host chunks have no device virial. Clear their stale slots.
+            for (const auto& r : P->host_chunks)
+                CUDA_CHECK(cudaMemsetAsync(vir_site + 9 * (size_t)r.first, 0,
+                                           sizeof(double) * 9 * (size_t)(r.second - r.first), P->ks[0]));
+            mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(vir_site, ns, at<double>(d_out, L.virial));
+            CUDA_CHECK(cudaGetLastError());
+        }
+        // The range [force, virial) also includes the retained count kmax.
+        const size_t begin = P->forces_only ? L.force : 0;
+        const size_t end = P->forces_only ? L.virial : L.out_bytes;
+        CUDA_CHECK(cudaMemcpyAsync(at<char>(P->h_out.p, begin), d_out + begin, end - begin,
+                                   cudaMemcpyDeviceToHost, P->ks[0]));
         CUDA_CHECK(cudaStreamSynchronize(P->ks[0]));
         if (const int km = *at<int>(P->h_out.p, L.kmax)) P->tab_kmax = km;   // written by table variants only
     }

@@ -81,7 +81,9 @@ static size_t check(const MtprFlatPot& p, bool sorted, bool tile, bool unique = 
     }
     assert(built);
     assert(s.stride == (tile ? 16 : 1));
-    assert(s.warp_energy == (tile && p.alpha_scalar_moments > 256 && unique));
+    const bool cooperative = (tile && p.alpha_scalar_moments > 256) ||
+                             (fast && p.alpha_scalar_moments >= 16);
+    assert(s.warp_energy == (cooperative && unique));
     assert(s.nlev_f == s.nlev_b && s.nlev_f == *std::max_element(depth.begin(), depth.end()));
     assert(offsets[0] == 0 && std::is_sorted(offsets, offsets + 8));
     for (int dir = 0; dir < 2; ++dir) {
@@ -203,6 +205,7 @@ static void real_model(const char* path)
     auto sorted = mapping;
     std::sort(sorted.begin(), sorted.end());
     const bool unique = std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+    assert(check(p, true, false, unique, true) == ordinary);
     const size_t tiled = check(p, true, true, unique);
     check(p, true, true, unique, true);
     std::cout << path << " terms " << count << " bytes per schedule " << ordinary
@@ -233,10 +236,12 @@ int main(int argc, char** argv)
         auto p = make_pot(end, terms, mapping);
         check(p, false, false);
         check(p, true, false);
+        check(p, true, false, true, true);
         check(p, true, true);
         assert(check(p, true, true, true, true));
         mapping.back() = mapping.front();
         check(p, true, true, false);
+        check(p, true, false, false, true);
         check(p, true, true, false, true);
     }
     auto accepts = [](const std::vector<int>& a, bool tile) {

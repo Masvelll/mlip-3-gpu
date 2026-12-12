@@ -158,7 +158,7 @@ inline bool build_chain_sched(const MtprFlatPot& Ph, bool by_length, bool tile,
     sched.stride = int(width);
     // Only the cooperative energy loop writes several derivative seeds
     // simultaneously. Repeated scalar indices must retain last-writer order.
-    sched.warp_energy = tile && Ph.alpha_scalar_moments > 256;
+    sched.warp_energy = (tile && Ph.alpha_scalar_moments > 256) || (fast && Ph.alpha_scalar_moments >= 16);
     if (sched.warp_energy) {
         std::vector<char> seen(amc, 0);
         for (int i = 0; i < Ph.alpha_scalar_moments; ++i) {

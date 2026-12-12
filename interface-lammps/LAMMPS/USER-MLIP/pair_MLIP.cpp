@@ -37,9 +37,10 @@
 #include "domain.h"
 
 
+extern void MLIP_SetStep(void*, int, bool);
 extern bool MLIP_CanBuildGpuList(void*);
 extern int MLIP_CalcWithGpuList(void*, int, int, double*, double**, int*, double**,
-                                double&, double*, double*, int, double);
+                                double&, double*, double*, int, double, bool);
 
 using namespace LAMMPS_NS;
 
@@ -162,13 +163,13 @@ void PairMLIP::compute(int eflag, int vflag)
                          0.0 : neighbor->cutneighsq[1][1];
       device = MLIP_CalcWithGpuList(mlip_wrapper_ptr, atom->nlocal, atom->nghost, lattice,
                                     atom->x, atom->type, atom->f, en, virstr, p_site_en,
-                                    neighbor->ago, radius_sq);
+                                    neighbor->ago, radius_sq, !eflag && !vflag);
       if (device < 0)
         error->one(FLERR, "MLIP lost its device neighbor list between rebuilds");
       if (!device) neighbor->build_one(list);
     }
     if (!device) {
-      MLIP_SetNeighAge(mlip_wrapper_ptr, neighbor->ago);
+      MLIP_SetStep(mlip_wrapper_ptr, neighbor->ago, !eflag && !vflag);
       MLIP_CalcCfgForLammps(mlip_wrapper_ptr, this, list->inum, atom->nghost,
                             list->ilist, list->numneigh, list->firstneigh, lattice,
                             atom->x, atom->type, comm->nprocs > 1, atom->f,
