@@ -138,6 +138,59 @@ static void check_horner(const MtprFlatPot& p)
 {
     MtprHornerPlan plan;
     assert(plan.build(p));
+    // Test a misaligned prefix as in the actual combined device uploads.
+    MtprTrace trace;
+    vector<int> packed(3, -1);
+    const size_t base = plan.append_traces(p, packed, trace);
+    if (trace.levels) {
+        assert(base%4 == 0 && trace.op_start()%4 == 0 && packed[2] == -1);
+        trace.ids = packed.data()+base;
+        const int* offsets = trace.ids + trace.direct;
+        const int* ops = trace.ids + trace.op_start();
+        assert(offsets[0] == 0 && offsets[trace.levels] == p.aib_count-trace.direct);
+        assert(base+trace.op_start()+4*offsets[trace.levels] == packed.size());
+        vector<int> level(p.aib_count, -1);
+        for (int i = 0; i < trace.direct; ++i) {
+            const int j = trace.ids[i];
+            assert(j >= 0 && j < p.aib_count && level[j] == -1);
+            level[j] = 0;
+        }
+        for (int l = 0; l < trace.levels; ++l) {
+            for (int i = offsets[l]; i < offsets[l+1]; ++i) {
+                const int* row = ops + 4*i;
+                const int dst = row[0];
+                assert(dst >= 0 && dst < p.aib_count && level[dst] == -1);
+                for (int axis = 1; axis <= 3; ++axis) {
+                    const int j = row[axis];
+                    assert(j >= 0 && j < p.aib_count && level[j] == l);
+                    for (int k = 0; k <= 3; ++k)
+                        assert(p.aib[4*j+k] == p.aib[4*dst+k]+2*(k == axis));
+                }
+                level[dst] = l+1;
+            }
+        }
+        for (int l : level) assert(l >= 0);
+    } else assert(packed.size() == 3 && !trace.ids);
+    // Reconstruct each lane's two destinations. Every original tuple
+    // must be written once, including rows in a partial second x tile.
+    const size_t first = plan.append_tiles(packed);
+    const int tiles = packed[first];
+    assert(first+1+tiles*MtprHornerPlan::tile_words == packed.size());
+    vector<int> written(p.aib_count, 0);
+    for (int t = 0; t < tiles; ++t) {
+        const int* ptr = packed.data()+first+1+t*MtprHornerPlan::tile_words;
+        for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 8; ++c) {
+                const int lane = r*4+c/2;
+                const int index = ptr[8+2*lane+(c%2)];
+                if (index == -1) continue;
+                assert(index >= 0 && index < p.aib_count && written[index]++ == 0);
+                const int* a = p.aib+4*index;
+                assert(a[0] == (ptr[c] & 255) && a[1] == (ptr[r]>>24)+r);
+                assert(a[2] == ((ptr[c]>>8) & 255) && a[3] == ((ptr[c]>>16) & 255));
+            }
+    }
+    for (int i : written) assert(i == 1);
     vector<double> s(p.aib_count), m(p.aib_count);
     auto coefficient = [](int i) { return (i%37 - 18)/16.; };
     for (int i = 0; i < p.aib_count; ++i) {
@@ -203,6 +256,7 @@ static void model(const char* path)
 
 int main(int argc, char** argv)
 {
+    check_horner(basis({0,0,0,0}, 1));
     vector<int> shuffled;
     for (int x = 0; x <= 15; ++x)
         for (int y = 0; y <= 15-x; ++y)
