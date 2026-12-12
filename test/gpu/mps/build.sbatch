@@ -51,6 +51,9 @@ timeout 60 build/lmp -h > build/help.txt
 ldd build/lmp > build/linkage.txt
 if grep 'not found' build/linkage.txt; then exit 1; fi
 sha256sum build/lmp lib/lib_mlip_interface.a src/gpu/mtpr_cuda.cu make/config.mk > build/identities.sha256
+if [[ -f src/gpu/mtpr_chain.h ]]; then
+    sha256sum src/gpu/mtpr_chain.h >> build/identities.sha256
+fi
 sha256sum "${objects[@]}" > build/lammps_objects.sha256
 cat build/identities.sha256
 date -Is

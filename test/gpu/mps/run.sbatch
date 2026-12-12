@@ -11,7 +11,10 @@ set -eo pipefail
 umask 077
 cd "${SLURM_SUBMIT_DIR:?}"
 load_mlip_env() {
-    if [[ ${SITE:-calc} == hse ]]; then
+    if [[ ${SITE:-calc} == custom ]]; then
+        # Use the caller's CUDA, Intel MPI and library paths.
+        return 0
+    elif [[ ${SITE:-calc} == hse ]]; then
         module load cuda/12.9 intel/oneAPI_2022
         module load mpi/2021.7.1
     else
@@ -49,5 +52,15 @@ nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total,memory.used,u
 nvidia-smi topo -m > "$out/topo.txt"
 lscpu > "$out/cpu.txt"
 cp test/gpu/mps/{campaign.py,run.sbatch} "$out"
-python3 -u "$out/campaign.py" --work "$scratch/runs" --out "$out" "$@"
+runner=campaign.py
+if [[ ${1:-} == --cold-batch ]]; then
+    shift
+    cp test/gpu/mps/{replicas.py,cold.py} "$out"
+    runner=cold.py
+elif [[ ${1:-} == --parity ]]; then
+    shift
+    cp test/gpu/mps/parity.py "$out"
+    runner=parity.py
+fi
+python3 -u "$out/$runner" --work "$scratch/runs" --out "$out" "$@"
 date -Is

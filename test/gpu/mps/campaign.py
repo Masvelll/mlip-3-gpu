@@ -15,8 +15,10 @@ import time
 
 # (number of repeats along each axis, baseline timed MD steps).
 # The step count is scaled only by --scale. Each replica gets that many steps.
-CASES = dict(c990=(1, 12000), al500=(5, 12000), al16=(16, 1100),
-             al64=(25, 300), si24=(6, 125), si26=(6, 60), tav28=(5, 30))
+# cu500 is a smoke test with the bundled example's 200 steps (80 warmup + 120).
+CASES = dict(c990=(1, 12000), cu500=(5, 120), al500=(5, 12000), al16=(16, 1100),
+             al64=(25, 300), si24=(6, 125), si26=(6, 60), tav28=(5, 30),
+             quartz24=(6, 125), quartz26=(6, 60))
 W = Path.home() / "_Maslov/mlip2paper_bench"
 PAPER = W / "paper_fp32_tables_b9beadb_20261113/inputs"
 CARBON = W / "diamond_l12_rtx_20261113/recommended"
@@ -25,6 +27,10 @@ CARBON = W / "diamond_l12_rtx_20261113/recommended"
 if os.environ.get("SITE") == "hse":
     PAPER = Path.home() / "paper_b9beadb_hse_20261114/inputs"
     CARBON = Path.cwd() / "bench/carbon"
+
+PAPER = Path(os.environ.get("MLIP_MPS_INPUTS", PAPER)).resolve()
+CARBON = Path(os.environ.get("MLIP_MPS_CARBON", CARBON)).resolve()
+COPPER = Path(os.environ.get("MLIP_MPS_CU", "interface-lammps/example/pot.almtp")).resolve()
 
 
 def digest(path):
@@ -36,34 +42,42 @@ def inputs(case, small):
     if case == "c990":
         data = CARBON / "990/structure.data"
         return CARBON / "model.mtp", data, 990, f"read_data {data}\nmass 1 12.011"
-    if case.startswith("al"):
+    if case.startswith(("al", "cu")):
         n = 3 if small else n
-        setup = (f"lattice fcc 4.05\nregion box block 0 {n} 0 {n} 0 {n}\n"
-                 "create_box 1 box\ncreate_atoms 1 box\nmass 1 26.9815")
-        return PAPER / "run/al.mtp", None, 4*n**3, setup
-    if case.startswith("si"):
+        model, a, mass = ((COPPER, 3.65, 63.546) if case.startswith("cu")
+                          else (PAPER / "run/al.mtp", 4.05, 26.9815))
+        setup = (f"lattice fcc {a}\nregion box block 0 {n} 0 {n} 0 {n}\n"
+                 f"create_box 1 box\ncreate_atoms 1 box\nmass 1 {mass}")
+        return model, None, 4*n**3, setup
+    if case.startswith(("si", "quartz")):
         model = PAPER / f"run/sio{case[-2:]}.mtp"
-        data = PAPER / "run/si_relaxed_2x.data"
-        base = 64
-    else:
+        crystal = case[:-2]
+        data = PAPER / f"run/{crystal}_relaxed_2x.data"
+        base = 64 if crystal == "si" else 72
+    elif case == "tav28":
         model = PAPER / "tav/tav28.mtp"
         data = PAPER / "tav/tavcrw_a3097.data"
         base = 128
+    else:
+        raise ValueError(f"Unknown case {case}")
     n = 2 if small else n
     return model, data, base*n**3, f"read_data {data}\nreplicate {n} {n} {n}"
 
 
-def lammps(case, prec, steps, replica, cpu=False):
+def lammps(case, prec, steps, replica, cpu=False, verify=False, skin=None):
     check = steps == 0
     model, _, atoms, setup = inputs(case, check)
     carbon = case == "c990"
     # create_atoms assigns different IDs for different MPI decompositions.
-    # Generate Al with one rank once, before running any parallel checks or MD.
-    if case.startswith("al") and not cpu:
+    # Generate the FCC lattice with one rank before any parallel checks or MD.
+    generate = case.startswith(("al", "cu"))
+    if generate and not cpu:
         setup = f"read_data ../../{case}-cpu/0/{'small' if check else 'full'}.data"
-    seed = (20261112 if carbon else 4928459) + replica
+    seed = (20261112 if carbon or case.startswith("cu") else 4928459) + replica
     neighbor = ("neighbor 2 bin\nneigh_modify every 1 delay 0 check yes one 20000 page 200000"
                 if carbon else "neighbor 1 bin\nneigh_modify delay 0 every 1 check yes")
+    if skin is not None:
+        neighbor = f"neighbor {skin} bin\n" + neighbor.split("\n", 1)[1]
     common = f"""units metal
 atom_style atomic
 atom_modify map yes
@@ -91,14 +105,21 @@ print "CHECK $(pe:%.17g) $(c_pc[1]:%.17g) $(c_pc[2]:%.17g) $(c_pc[3]:%.17g) $(c_
         init = (f"velocity all create 3000 {seed} mom yes rot no dist gaussian\n"
                 "fix thermostat all nvt temp 3000 3000 0.1" if carbon else
                 f"velocity all create 600 {seed} mom yes rot yes dist gaussian\nfix integrate all nve")
-        warm = 1000 if carbon else (80 if case.startswith("al") else 35)
+        if case.startswith("cu"):
+            init = (f"velocity all create 300 {seed} mom yes rot yes dist gaussian\n"
+                    "fix thermostat all nvt temp 300 300 0.1")
+        warm = 1000 if carbon else (80 if generate else 35)
         body = f"""{init}
 run {warm}
 shell sh ../gate.sh
 run {steps} pre no
 shell sh ../done.sh
 """
-    if cpu and case.startswith("al"):
+        if verify:
+            body += """write_dump all custom forces.dump id x y z fx fy fz type modify sort id format float %.17g
+print "CHECK $(pe:%.17g) $(c_pc[1]:%.17g) $(c_pc[2]:%.17g) $(c_pc[3]:%.17g) $(c_pc[4]:%.17g) $(c_pc[5]:%.17g) $(c_pc[6]:%.17g)"
+"""
+    if cpu and generate:
         common += "write_data small.data nocoeff\n"
         body += ("clear\nunits metal\natom_style atomic\n" + inputs(case,False)[3]
                  + "\nwrite_data full.data nocoeff\n")
@@ -132,7 +153,7 @@ def clients():
     return sorted(result)
 
 
-def snapshot(folder, text, atoms):
+def snapshot(folder, text, atoms, with_types=False):
     lines = (folder/"forces.dump").read_text().splitlines()[9:]
     values = list(map(float, re.search(r"^CHECK (.+)$", text, re.M)[1].split()))
     coords = []
@@ -141,10 +162,10 @@ def snapshot(folder, text, atoms):
         raise ValueError("Invalid snapshot size")
     for i, line in enumerate(lines, 1):
         atom, *row = line.split()
-        if int(atom) != i or len(row) != 6:
+        if int(atom) != i or len(row) != 6 + with_types:
             raise ValueError("Unsorted dump or missing atoms")
         coords.extend(map(float, row[:3]))
-        forces.extend(map(float, row[3:]))
+        forces.extend(map(float, row[3:6]))
     if not all(map(math.isfinite, coords + forces + values)):
         raise ValueError("Nonfinite snapshot")
     return coords, forces, values
@@ -173,7 +194,7 @@ def compare(case, prec, snap, ref):
 
 def validate(folder, ranks, cpu, atoms, steps):
     text = (folder/"screen").read_text()
-    if "MD_COMPLETE" not in text or re.search(r"^ERROR\b|\bnan\b|\binf\b|fallback|using the CPU",text,re.I|re.M):
+    if "MD_COMPLETE" not in text or re.search(r"^ERROR\b|\bnan\b|\binf\b|fallback|using the CPU|using auto",text,re.I|re.M):
         raise ValueError(f"Bad screen in {folder}")
     if not cpu:
         mapping = set(re.findall(r"rank (\d+) -> [^\s:]+:GPU(\d+)/(\d+)", text))
@@ -197,7 +218,49 @@ def validate(folder, ranks, cpu, atoms, steps):
                 phases={k:float(v) for k,v in re.findall(r"^(Pair|Comm|Neigh|Modify|Other)\s+\|.*\|\s*([\d.]+)\s*$",text,re.M)})
 
 
-def run(label, exe, case, prec, steps, ranks, replicas, env, cpu=False):
+def check_end(folder, case, prec, env):
+    """Rebuild the final periodic cell and neighbor list on CPU outside timing."""
+    _, _, n, _ = inputs(case, False)
+    lines = (folder/"forces.dump").read_text().splitlines()
+    if lines[4] != "ITEM: BOX BOUNDS pp pp pp":
+        raise ValueError("Expected orthogonal cell")
+    box = [tuple(map(float, s.split())) for s in lines[5:8]]
+    if lines[8] != "ITEM: ATOMS id x y z fx fy fz type":
+        raise ValueError("Missing types in final frame")
+    gpu = snapshot(folder, (folder/"screen").read_text(), n, with_types=True)
+    xyz = gpu[0]
+    types = [int(line.split()[-1]) for line in lines[9:]]
+    ntypes = 4 if case == "tav28" else 2 if case.startswith(("si", "quartz")) else 1
+    data = ["Final frame", "", f"{n} atoms", f"{ntypes} atom types", ""]
+    for (lo, hi), axis in zip(box, "xyz"):
+        data.append(f"{lo:.17g} {hi:.17g} {axis}lo {axis}hi")
+    # Only the potential energy, forces and virial pressure are compared at run 0.
+    data += ["", "Masses", ""] + [f"{i+1} 1" for i in range(ntypes)]
+    data += ["", "Atoms # atomic", ""]
+    for i in range(n):
+        for j,(lo,hi) in enumerate(box):
+            xyz[3*i+j] = lo + (xyz[3*i+j]-lo) % (hi-lo)
+        data.append(f"{i+1} {types[i]} " + " ".join("%.17g" % v for v in xyz[3*i:3*i+3]))
+    d = folder/"cpu"
+    d.mkdir()
+    (d/"frame.data").write_text("\n".join(data)+"\n")
+    script, _ = lammps(case,"fp64",0,0,cpu=True)
+    # Reuse the CPU check's pressure and force outputs on these exact coordinates.
+    script = ("units metal\natom_style atomic\nboundary p p p\nread_data frame.data\n"
+              + script[script.index("pair_style"):])
+    start = script.index("thermo 1000000")
+    script = script[:start] + script[script.index("run 0\n"):].split("clear\n")[0]
+    if "MD_COMPLETE" not in script:
+        script += 'print "MD_COMPLETE"\n'
+    (d/"in").write_text(script)
+    with (d/"screen").open("w") as out:
+        sp.run([str(args.binary),"-in","in","-log","none"],cwd=d,env=env,
+               stdout=out,stderr=sp.STDOUT,check=True,timeout=90)
+    cpu = validate(d, 1, True, n, 0)
+    return compare(case,prec,gpu,cpu)
+
+
+def run(label, exe, case, prec, steps, ranks, replicas, env, cpu=False, first=0):
     folder = args.work / label
     folder.mkdir()
     # Gate one rank per simulation after warmup. No CUDA instrumentation in timed loops.
@@ -215,7 +278,7 @@ exec taskset -c "$cpu" "$@"
             d = folder / str(i)
             dirs.append(d)
             d.mkdir()
-            script, atoms = lammps(case,prec,steps,i,cpu)
+            script, atoms = lammps(case,prec,steps,first+i,cpu,args.verify_end,env.get("MLIP_MPS_SKIN"))
             (d/"in").write_text(script)
             cores = cpus[i*ranks:(i+1)*ranks]
             if len(cores) != ranks:
@@ -249,6 +312,9 @@ exec taskset -c "$cpu" "$@"
             return rows[0]
         starts = [r["start_ns"] for r in rows]
         wall = (max(r["end_ns"] for r in rows)-min(starts))/1e9
+        if args.verify_end:
+            for d, row in zip(dirs, rows):
+                row["end_check"] = check_end(d,case,prec,env)
         return dict(atoms=atoms, steps=steps, ranks=ranks, replicas=replicas, mps=active,
                     pids=pids, clients=attached if active else [], memory_mib=memory, runs=rows,
                     skew_ms=(max(starts)-min(starts))/1e6, wall_s=wall,
@@ -269,19 +335,29 @@ exec taskset -c "$cpu" "$@"
 def options(mode):
     # eN runs N replicas, pN domain-decomposes one simulation, n disables MPS.
     # .c1, .t192, .s1 and .vNAME set chunks, block size, sorting and variant.
+    # .k15 requests a LAMMPS neighbor skin of 1.5 Angstroms.
     label, *knobs = mode.split(".")
-    match = re.fullmatch(r"(n?)([ep])([1248])",label)
+    match = re.fullmatch(r"(n?)([ep])([1248]|16)",label)
     if not match:
         raise ValueError(mode)
     ordinary, kind, n = match.groups()
     n = int(n)
     exe = args.binary
     settings = {}
+    seen = set()
     for knob in knobs:
+        if not re.fullmatch(r"alt|[cgk][1-9][0-9]*|t[1-9][0-9]*|v[a-zA-Z0-9_]+|[sib][01]", knob):
+            raise ValueError(f"Unknown option in {mode}")
+        if knob[0] in seen:
+            raise ValueError(f"Repeated option in {mode}")
+        seen.add(knob[0])
         if knob == "alt":
             exe = args.candidate
+        elif re.fullmatch(r"k[1-9][0-9]*", knob):
+            settings["MLIP_MPS_SKIN"] = str(int(knob[1:]) / 10)
         else:
-            name = {"c":"CHUNKS","t":"TPB","v":"VARIANT","s":"CHAIN_SORT"}[knob[0]]
+            name = {"c":"CHUNKS","t":"TPB","v":"VARIANT","s":"CHAIN_SORT",
+                    "i":"CHAIN_TILE","b":"SERIAL_CHAIN","g":"BLOCKS_PER_SM"}[knob[0]]
             settings["MLIP_GPU_"+name] = knob[1:]
     return exe, not ordinary, n if kind=="p" else 1, n if kind=="e" else 1, settings
 
@@ -294,6 +370,21 @@ def record(name, row):
 def main():
     cases = args.cases.split(",")
     modes = args.modes.split(",")
+    precs = args.precisions.split(",")
+    if not set(cases) <= CASES.keys() or not set(precs) <= {"fp32", "fp64"}:
+        raise ValueError("Check case names and precisions")
+    if any(len(set(xs)) != len(xs) for xs in (cases, precs, modes)):
+        raise ValueError("Use --repeats instead of duplicate modes, cases or precisions")
+    for mode in modes:
+        _, _, nr, ns, settings = options(mode)
+        if nr * ns > len(cpus):
+            raise ValueError(f"{mode} requires at least {nr*ns} available CPUs")
+        if args.seeds and args.seeds % ns:
+            raise ValueError("Concurrency must divide the number of seeds")
+        if "MLIP_GPU_TPB" in settings:
+            threads = int(settings["MLIP_GPU_TPB"])
+            if threads > 1024 or threads % 32:
+                raise ValueError(f"Invalid thread block size in {mode}")
     binaries = {options(m)[0] for m in modes}
     files = set(binaries) | {args.binary}
     for c in cases:
@@ -313,7 +404,7 @@ def main():
         refs[case] = run(case+"-cpu",args.binary,case,"fp64",0,1,1,env,cpu=True)
     for rep in range(1,args.repeats+1):
         for case in cases:
-            for prec in args.precisions.split(","):
+            for prec in precs:
                 steps = max(10,round(CASES[case][1]*args.scale))
                 for mode in (modes if rep%2 else modes[::-1]):
                     exe,mps,ranks,replicas,settings = options(mode)
@@ -328,10 +419,13 @@ def main():
                         record("checks", dict(info,**check))
                         print("CHECK",label,check["max_errors"])
                         passed.add(checkkey)
-                    row = run(label,exe,case,prec,steps,ranks,replicas,runenv)
-                    record("timings",dict(info,**row))
-                    print("TIMED",label,"steps/s loop %.2f aggregate %.2f, skew %.3f ms" %
-                          (row["loop_sps"],row["aggregate_sps"],row["skew_ms"]))
+                    size = args.seeds or replicas
+                    for first in range(0,size,replicas):
+                        wave = f"{label}-seed{first}" if args.seeds else label
+                        row = run(wave,exe,case,prec,steps,ranks,replicas,runenv,first=first)
+                        record("timings",dict(info,first=first,**row))
+                        print("TIMED",wave,"steps/s loop %.2f aggregate %.2f, skew %.3f ms" %
+                              (row["loop_sps"],row["aggregate_sps"],row["skew_ms"]))
     print("CAMPAIGN_COMPLETE")
 
 
@@ -346,9 +440,15 @@ if __name__ == "__main__":
     p.add_argument("--modes",default="ne1,ne2,np2,e1,e2,e4,e8,p2,p4,p8")
     p.add_argument("--repeats",type=int,default=1)
     p.add_argument("--scale",type=float,default=1.)
+    p.add_argument("--seeds",type=int,default=0,help="Use the same fixed set of seeds in every mode")
+    p.add_argument("--verify-end",action="store_true",help="Re-evaluate every final frame on CPU FP64")
     args = p.parse_args()
+    if args.repeats < 1 or args.seeds < 0 or not math.isfinite(args.scale) or args.scale <= 0:
+        p.error("Need positive repeats and scale and a nonnegative seed count")
     args.binary, args.candidate = args.binary.resolve(), args.candidate.resolve()
     cpus = sorted(os.sched_getaffinity(0))
+    if "SLURM_CPUS_PER_TASK" in os.environ:
+        cpus = cpus[:int(os.environ["SLURM_CPUS_PER_TASK"])]
     active = False
     try:
         main()

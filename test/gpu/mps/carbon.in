@@ -1,0 +1,21 @@
+variable root getenv MLIP_MPS_CARBON
+units metal
+atom_style atomic
+atom_modify map yes
+boundary p p p
+newton on
+read_data ${root}/990/structure.data
+mass 1 12.011
+pair_style mlip load_from=${root}/model.mtp gpu=true precision=fp32
+pair_coeff * *
+neighbor 2 bin
+neigh_modify every 1 delay 0 check yes one 20000 page 200000
+timestep 0.001
+compute pc all pressure NULL virial
+thermo_style custom step atoms temp pe etotal c_pc[1] c_pc[2] c_pc[3] c_pc[4] c_pc[5] c_pc[6]
+thermo_modify format float %.17g lost error
+thermo 1000000
+velocity all create 3000 ${seed} mom yes rot no dist gaussian
+fix thermostat all nvt temp 3000 3000 0.1
+run 12000
+print "MD_COMPLETE"
