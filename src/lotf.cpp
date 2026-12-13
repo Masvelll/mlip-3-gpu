@@ -134,7 +134,9 @@ void LOTF::CalcAbInitio()
                     ofstream ofs(p_external->input_filename, ios::binary|ios::app);
                     if (!ofs.is_open())
                         ERROR("Can't open output file \"" + tmp_cfg_fnm + "\"");
-                    cfg.Save(ofs);
+                    // Fragment states need the neighboring ghost atoms at
+                    // the reference calculation as well as during selection.
+                    cfg.Save(ofs, Configuration::SAVE_GHOST_ATOMS);
                 }
 
             MPI_Barrier(mpi.comm);
@@ -247,7 +249,8 @@ void LOTF::Retrain()
                 if (!ofs.is_open())
                     ERROR("Can't open output file \"" + tmp_cfg_fnm + "\"");
                 for (Configuration& cfg : train_set)
-                    if (cfg.size()) cfg.Save(ofs);
+                    if (cfg.size()) cfg.Save(ofs, Configuration::SAVE_GHOST_ATOMS |
+                                                 Configuration::SAVE_NO_LOSS);
             }
 
             MPI_Barrier(mpi.comm);

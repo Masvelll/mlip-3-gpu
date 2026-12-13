@@ -51,6 +51,13 @@ for mode, options in [
                       "--save_to=" + mode + ".almtp"] + options)
 
 
+# A three-species repulsive basis, a bond below its clamped radius, an
+# isolated atom and a triclinic box exercise distinct derivative and list paths.
+run(1, args.mlp, ["select", str(example.parents[1] / "self-test/PdAg_20g_str.mtp"),
+                  str(example / "train.cfg"), "--save_to=repuls.almtp",
+                  "--energy_weight=1", "--site_en_weight=1"])
+
+
 def simulate(mode, ranks, direct=True, slab=False, steps="run 2", threshold=0, stop=0, log="stdout"):
     for path in work.glob("sample.cfg*"):
         path.unlink()
@@ -62,16 +69,23 @@ def simulate(mode, ranks, direct=True, slab=False, steps="run 2", threshold=0, s
         create = "region upper block 0 4 0 4 14.1 15.8\ncreate_atoms 1 region upper"
     elif slab:
         create = "region lower block 0 4 0 4 0.1 1.8\ncreate_atoms 1 region lower"
+    box = f"region box block 0 4 0 4 0 {height}\ncreate_box 1 box"
+    if mode == "repuls":
+        box = "region box prism 0 20 0 20 0 20 1.5 0.6 -1 units box\ncreate_box 3 box"
+        create = """create_atoms 1 single 6 6 9.5 units box
+create_atoms 2 single 7.7 6.1 9.7 units box
+create_atoms 3 single 6.5 8.4 9.2 units box
+create_atoms 1 single 5.7 5.3 11.8 units box
+create_atoms 2 single 15 15 15 units box"""
     gpu = args.gpu and direct
     (work / "in.test").write_text(f"""units metal
 atom_style atomic
 boundary p p p
 processors 1 1 {ranks}
 lattice bcc 3.15
-region box block 0 4 0 4 0 {height}
-create_box 1 box
+{box}
 {create}
-mass 1 95.95
+mass * 95.95
 displace_atoms all random 0.02 0.02 0.02 89723
 pair_style mlip load_from={mode}.almtp gpu={str(gpu).lower()} extrapolation_control=true log={log} threshold_save={threshold} threshold_break={stop} save_extrapolative_to=sample.cfg
 pair_coeff * *
@@ -86,7 +100,7 @@ timestep 0.0001
 {steps}
 """)
     out = run(ranks, args.lmp, ["-in", "in.test", "-log", "none"], direct, bool(stop))
-    fused = direct and mode in ("cfg", "scaled", "nbh", "mixed")
+    fused = direct and mode in ("cfg", "scaled", "nbh", "mixed", "repuls")
     assert ("fused EFS and active grade" in out) == fused, out[-2500:]
     if gpu:
         assert ":CPU" not in out and "unavailable (" not in out and ":GPU" in out, out[-2000:]
@@ -113,7 +127,7 @@ timestep 0.0001
         dumps.append(sorted([float(v) for v in row.split()[1:]] for row in data))
     assert len(dumps) == 3
     sites = {}
-    if mode in ("nbh", "mixed", "all") and not threshold:
+    if mode in ("nbh", "mixed", "all", "repuls") and not threshold:
         for path in files:
             first = path.read_text().split("BEGIN_CFG")[1]
             header, *rows = first.split("AtomData:")[1].split(" Feature")[0].splitlines()
@@ -123,7 +137,7 @@ timestep 0.0001
                 if fields and "true" not in fields:
                     sites[tuple(fields[2:5])] = float(fields[-1])
         assert len(sites) == len(dumps[0]), (len(sites), len(dumps[0]))
-    if mode in ("cfg", "scaled", "mixed", "stress", "all") and not threshold:
+    if mode in ("cfg", "scaled", "mixed", "stress", "all", "repuls") and not threshold:
         assert len(samples) == 3
         for g, frame in zip(grades, samples):
             close(float(re.search(r"MV_grade\s+(\S+)", frame).group(1)), g, 6e-7)
@@ -152,7 +166,7 @@ def compare(ref, test):
     assert ref[3] == test[3]
 
 
-for mode in ("cfg", "scaled", "nbh", "mixed", "force", "stress", "all"):
+for mode in ("cfg", "scaled", "nbh", "mixed", "repuls", "force", "stress", "all"):
     ref = simulate(mode, 1, False)
     compare(ref, simulate(mode, 1))
     compare(ref, simulate(mode, args.ranks))

@@ -499,6 +499,7 @@ bool utest_active_updates()
     class RecordingTrainer : public AnyTrainer {
     public:
         int calls = 0;
+        bool expect_ghost = false;
         bool valid = true;
         void Train(std::vector<Configuration>& set) override
         {
@@ -508,44 +509,50 @@ bool utest_active_updates()
                 if (!cfg.size()) continue;
                 ++local;
                 valid &= cfg.size() == 2 && cfg.has_energy() && cfg.has_forces();
+                valid &= cfg.ghost_inds.size() == (expect_ghost ? 1u : 0u);
             }
             MPI_Allreduce(&local, &total, 1, MPI_INT, MPI_SUM, mpi.comm);
             valid &= total == calls;
         }
     };
     MLMTPR model("MTP9fitted.mtp");
-    for (bool replace : {false, true}) {
-        RecordingTrainer trainer;
-        trainer.p_mlip = &model;
-        trainer.mlip_fitted_fnm = "temp/update.mtp";
-        Settings options;
-        options["save_extrapolative_to"] = "temp/update-samples.cfg";
-        options["threshold_save"] = "0";
-        options["threshold_break"] = "0.5";
-        CfgSampling sampler(&model, "", options);
-        sampler.Reset();
-        sampler.batch_size = 1;
-        Settings training;
-        training["fit_to_active_set"] = replace ? "true" : "false";
-        if (!replace) training["save_ts_to"] = "temp/update-set.cfg";
-        LOTF learner(&model, &sampler, &trainer, training);
-        for (double distance : {2.1, 3.2}) {
-            Configuration cfg;
-            cfg.resize(2);
-            cfg.pos(0) = Vector3(0., 0., 0.);
-            cfg.pos(1) = Vector3(distance, 0., 0.);
-            cfg.type(0) = cfg.type(1) = 0;
-            cfg.InitNbhs(model.CutOff());
-            cfg.is_mpi_splited = mpi.size > 1;
-            for (int i = 1; i >= 0; --i) {
-                if (i % mpi.size == mpi.rank) continue;
-                cfg.ghost_inds.insert(i);
-                cfg.nbhs.erase(cfg.nbhs.begin()+i);
+    for (bool by_site : {false, true}) {
+        for (bool replace : {false, true}) {
+            RecordingTrainer trainer;
+            trainer.expect_ghost = by_site && mpi.size > 1;
+            trainer.p_mlip = &model;
+            trainer.mlip_fitted_fnm = "temp/update.mtp";
+            Settings options;
+            options["save_extrapolative_to"] = "temp/update-samples.cfg";
+            options["threshold_save"] = "0.1";
+            options["threshold_break"] = "0.5";
+            CfgSampling sampler(&model, "", options);
+            sampler.MV_ene_cmpnts_weight = by_site ? 0 : 1;
+            sampler.MV_nbh_cmpnts_weight = by_site ? 1 : 0;
+            sampler.Reset();
+            sampler.batch_size = 1;
+            Settings training;
+            training["fit_to_active_set"] = replace ? "true" : "false";
+            if (!replace) training["save_ts_to"] = "temp/update-set.cfg";
+            LOTF learner(&model, &sampler, &trainer, training);
+            for (double distance : {2.1, 3.2}) {
+                Configuration cfg;
+                cfg.resize(2);
+                cfg.pos(0) = Vector3(0., 0., 0.);
+                cfg.pos(1) = Vector3(distance, 0., 0.);
+                cfg.type(0) = cfg.type(1) = 0;
+                cfg.InitNbhs(model.CutOff());
+                cfg.is_mpi_splited = mpi.size > 1;
+                for (int i = 1; i >= 0; --i) {
+                    if (i % mpi.size == mpi.rank) continue;
+                    cfg.ghost_inds.insert(i);
+                    cfg.nbhs.erase(cfg.nbhs.begin()+i);
+                }
+                learner.CalcEFS(cfg);
             }
-            learner.CalcEFS(cfg);
+            learner.UpdateMLIP();  // no new samples
+            if (!trainer.valid || trainer.calls != 2) FAIL("Wrong training data after a split update");
         }
-        learner.UpdateMLIP();  // no new samples
-        if (!trainer.valid || trainer.calls != 2) FAIL("Wrong training data after a split update");
     }
     return true;
 }
@@ -625,5 +632,37 @@ bool utest_grade_derivatives()
                     FAIL("Wrong graded site derivative");
         }
     }
+    return true;
+}
+
+bool utest_reference_geometry()
+{
+    Settings settings;
+    settings["input_file"] = "unused.in";
+    settings["output_file"] = "unused.out";
+    settings["start_command"] = "unused";
+    ExternalPotential reference(settings);
+    const string err = "temp/geometry" + mpi.fnm_ending;
+    Configuration a;
+    a.resize(2);
+    a.type(0) = a.type(1) = 0;
+    a.pos(0) = Vector3(0., 0., 0.);
+    a.pos(1) = Vector3(2., 0., 0.);
+    a.ghost_inds.insert(1);
+    Configuration b = a;
+    if (!reference.CheckCfgNotChanged(a, b, err)) FAIL("Identical fragments rejected");
+    b.pos(1,0) += 0.1;
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Displaced ghost accepted");
+    a.ghost_inds.clear();
+    a.lattice = Matrix3(10.,0.,0., 1.,10.,0., 0.,0.,10.);
+    b = a;
+    b.pos(1) += Vector3(1.,10.,0.);
+    if (!reference.CheckCfgNotChanged(a, b, err)) FAIL("Wrapped coordinate rejected");
+    b.pos(1,0) += 0.1;
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Displaced atom accepted");
+    b.resize(3);
+    b.type(2) = 0;
+    b.pos(2) = Vector3(3.,0.,0.);
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Extra atom accepted");
     return true;
 }
