@@ -988,7 +988,7 @@ void MLMTPR::SetInferencePrecision(const std::string& precision)
 // operations as the general loop below, arranged so that the radial functions are evaluated once per
 // neighbor instead of once per basic moment and the inner loops run over the neighbors (vectorized),
 // and skips the magnetic part.
-bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
+bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient)
 {
     if (mbasis_size != 1 || cfg_magnetic_basis_val.size2 > 1)
         return false;
@@ -1029,7 +1029,8 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     // heap placement of the buffer (which changes when LAMMPS re-creates the potential at each run)
     const size_t m = mtpr_flat_stride(count);
     const size_t n_fixed = (2 * (size_t)P.R + 7) & ~(size_t)7;
-    const size_t n_total = 8 + n_fixed + (6 + (size_t)mtpr_flat_nbr_scratch(P)) * m;
+    const size_t grade_columns = gradient ? P.R + P.max_aib_pow : 0;
+    const size_t n_total = 8 + n_fixed + (6 + mtpr_flat_nbr_scratch(P) + grade_columns) * m;
     if (flat_scratch_.size() < n_total)
         flat_scratch_.resize(n_total);
     if ((int)flat_types_.size() < count)
@@ -1069,7 +1070,10 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh)
     CH.bw = MtprFlatGather{ ci + n[0] + n[1], ci + n[0] + n[1] + n[3], compact ? nullptr : t + n[2],
                             pq + (compact ? n[2] : 0), cx + (compact ? n[2] : 0), ct, n[3] };
 
-    if (inference_precision_ == 1)
+    if (gradient)
+        mtpr_flat_site<true>(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
+                            &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH, gradient);
+    else if (inference_precision_ == 1)
         mtpr_flat_site_prec<MtprPrecP32e>(P, precision_p32e_, count, type_central,
             vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
     else if (inference_precision_ == 2)

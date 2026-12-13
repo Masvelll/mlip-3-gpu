@@ -254,6 +254,7 @@ MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d,
 //! out_der{x,y,z}[j] (derivative of the site energy w.r.t. neighbor j's position vec).
 //! With CH, the times chain runs in gather form (mtpr_flat_gather), otherwise as loops over
 //! alpha_index_times. Host code only: the device code keeps the loops and ignores CH.
+template<bool GRADE = false>
 MLIP_HD inline void mtpr_flat_site(
     const MtprFlatPot& P,
     const MtprFlatScratch& S,
@@ -264,7 +265,7 @@ MLIP_HD inline void mtpr_flat_site(
     const int* nbr_type,       // relative types of neighbors
     double* out_energy,
     double* out_derx, double* out_dery, double* out_derz,
-    const MtprFlatChain* CH = nullptr)
+    const MtprFlatChain* CH = nullptr, double* gradient = nullptr)
 {
     const int C = P.C, K = P.K, R = P.R;
     const int aib_count = P.aib_count;
@@ -282,12 +283,19 @@ MLIP_HD inline void mtpr_flat_site(
     double* const rad  = cpow + 3 * max_pow * n;      // [((mu*max_pow + k)*2 + {0: val, 1: der/d})*n + j]
     double* const rsum = rad + 2 * K * max_pow * n;   // [(mu*2 + {0: val, 1: der})*n + j] radial functions
     double* const tmp  = rsum + 2 * K * n;            // [4*n]
+    // A site energy gradient needs the Chebyshev values and the inverse
+    // distance powers already computed below. Reuse rsum after pass 1.
+    double* const basis = GRADE ? tmp + 4*n : nullptr;
+    double* const invpow = GRADE ? basis + R*n : nullptr;
     for (int j = 0; j < count; j++) {
         const double d = dists[j];
         const double v0 = vx[j], v1 = vy[j], v2 = vz[j];
 
         mtpr_flat_radial(P, d, S.rb_vals, S.rb_ders);
         for (int xi = 0; xi < R; xi++) { S.rb_vals[xi] *= P.scaling; S.rb_ders[xi] *= P.scaling; }
+
+        if (GRADE)
+            for (int xi = 0; xi < R; ++xi) basis[j*R + xi] = S.rb_vals[xi];
 
         double c0 = 1.0, c1 = 1.0, c2 = 1.0;
         cpow[(0*max_pow)*n + j] = 1.0; cpow[(1*max_pow)*n + j] = 1.0; cpow[(2*max_pow)*n + j] = 1.0;
@@ -332,6 +340,8 @@ MLIP_HD inline void mtpr_flat_site(
             if (k > 0) for (int j = 0; j < count; j++) dk[j] *= dists[j];
             if (k > 0) for (int j = 0; j < count; j++) ipk[j] = 1.0 / dk[j];
             else       for (int j = 0; j < count; j++) ipk[j] = 1.0;
+            if (GRADE)
+                for (int j = 0; j < count; ++j) invpow[k*n+j] = ipk[j];
             for (int mu = 0; mu < K; mu++) {
                 const double* __restrict__ v  = rsum + (mu*2 + 0)*n;
                 const double* __restrict__ dv = rsum + (mu*2 + 1)*n;
@@ -408,6 +418,14 @@ MLIP_HD inline void mtpr_flat_site(
         S.se_ders[i0] += S.se_ders[i3] * c2 * a1;
     }
 
+    if (GRADE) {
+        for (int i = 0; i < lin + C; ++i) gradient[i] = 0;
+        gradient[lin + type_central] = 1;
+        for (int i = 0; i < P.alpha_scalar_moments; ++i)
+            gradient[lin + C + i] = S.moment_vals[P.amm[i]];
+        for (size_t j = 0; j < K*n; ++j) rsum[j] = 0;
+    }
+
     // ---- Pass 2: derivatives w.r.t. each neighbor, one basic moment at a time ----
     for (int i = 0; i < aib_count; i++) {
         const int mu = P.aib[i*4 + 0];
@@ -424,6 +442,14 @@ MLIP_HD inline void mtpr_flat_site(
         const double* qy = (ay != 0) ? cpow + (1*max_pow + ay - 1)*n : p0;
         const double* qz = (az != 0) ? cpow + (2*max_pow + az - 1)*n : p0;
 
+        if (GRADE) {
+            // dE / d(radial function mu) for each neighbor. Contract
+            // with the basis once per mu, not once per basic moment.
+            double* __restrict__ angular = rsum + mu*n;
+            const double* __restrict__ pk = invpow + (ax+ay+az)*n;
+            for (int j = 0; j < count; ++j)
+                angular[j] += sd * (pk[j] * (p0[j]*p1[j]*p2[j]));
+        }
         switch (4*(ax != 0) + 2*(ay != 0) + (az != 0)) {
 #define MLIP_FLAT_PASS2(X, Y, Z) mtpr_flat_pass2_loop<X, Y, Z>(count, sd, ax, ay, az, val, dod, p0, p1, p2, \
                                      qx, qy, qz, vx, vy, vz, out_derx, out_dery, out_derz); break
@@ -436,6 +462,16 @@ MLIP_HD inline void mtpr_flat_site(
             case 6: MLIP_FLAT_PASS2(true,  true,  false);
             default: MLIP_FLAT_PASS2(true, true,  true);
 #undef MLIP_FLAT_PASS2
+        }
+    }
+    if (GRADE) {
+        for (int j = 0; j < count; ++j) {
+            double* __restrict__ g = gradient + (type_central*C + nbr_type[j])*K*R;
+            for (int mu = 0; mu < K; ++mu) {
+                const double a = rsum[mu*n+j];
+                for (int xi = 0; xi < R; ++xi)
+                    g[mu*R+xi] += a * basis[j*R+xi];
+            }
         }
     }
 }

@@ -525,11 +525,15 @@ bool utest_efsgrad()
 
     mtp.AnyLocalMLIP::CalcStressesGrads(cfg, str_grad2);
 
+    // Applying a strain direction to all bonds at once changes the order
+    // of summation compared with assembling stress from force derivatives.
     for (int i=0; i<str_grad.size1; i++)
         for (int j=0; j<str_grad.size2; j++)
-            for (int k=0; k<str_grad.size3; k++)
-                if (str_grad(i, j, k) != str_grad2(i, j, k))
+            for (int k=0; k<str_grad.size3; k++) {
+                const double expected = str_grad(i, j, k);
+                if (!(fabs(expected - str_grad2(i, j, k)) <= 1.e-13 * (1 + fabs(expected))))
                     FAIL();
+            }
 
     mtp.AnyLocalMLIP::CalcEnergyGrad(cfg, ene_grad2);
 

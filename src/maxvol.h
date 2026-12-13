@@ -81,6 +81,11 @@ public:
     int InitedRowsCount();                                       //!< Returns the number of inited rows in A
     //void RecalculateInvA();                                    //!< Not actually required
 
+    // Project against the fixed inverse. Reuses BinvA, never swaps rows.
+    const double* InverseTranspose() { return invA.data(); }
+    double RowGrades(double* rows, int count, double* grades = nullptr,
+                     int first = 0, int length = 0, int tail = 0);
+
     double CalcSwapGrade(   std::vector<int>* rows_ranges=nullptr,
                             std::vector<double>* out_grades=nullptr); //!< Calculates BinvA and finds array 'out_grades' of maximal-in-modulus elements in each submatrix of it (submatrices are defined by rows_ranges array). BinvA is sotored and can be used in MaximizeVol until MaximizeVol is called.
     int MaximizeVol(double threshold, int swap_limit=HUGE_INT);  //!< Main function maximizing |det(A)| by swapping its rows with rows of B. Does not calculate BinvA if CalcSwapGrade() called before (use BinvA calulated in CalcSwapGrade()).

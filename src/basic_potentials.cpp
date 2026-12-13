@@ -12,7 +12,7 @@ void AnyPotential::ResetEFS(Configuration & cfg) //!< Declaring and cleaning EFS
     cfg.has_forces(true);
     cfg.has_stresses(true);
     cfg.energy = 0.0;
-    memset(&cfg.force(0, 0), 0, cfg.size() * sizeof(Vector3));
+    if (cfg.size()) memset(&cfg.force(0, 0), 0, cfg.size() * sizeof(Vector3));
     memset(&cfg.stresses[0][0], 0, sizeof(Matrix3));
 }
 

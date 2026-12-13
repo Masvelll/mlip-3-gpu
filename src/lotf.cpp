@@ -23,28 +23,18 @@ LOTF::LOTF(AnyPotential * _p_abinitio,
     Settings _settings) :
     p_abinitio(_p_abinitio),
     p_selector(_p_selector),
-    p_trainer(_p_trainer),
-    EFS_via_abinitio(EFS_via_abinitio)
+    p_trainer(_p_trainer)
 {
     if (p_selector->p_mlip != p_trainer->p_mlip)
         ERROR("p_selector->p_mlip != p_trainer->p_mlip");
     p_mlip = p_selector->p_mlip;
-
-    if (p_selector->sampled_cfgs_fnm.empty())   // selection without saving sampled to a file is temporary unavailable. It requires splitting maxvol.B matrices between Cfg_Sampling and Cfg_selection.
-        ERROR("Invalid settings: \"sample:save_extrapolative_to\" must be specified for MPI splitted configurations");
+    if (p_selector->sampled_cfgs_fnm.empty())
+        ERROR("LOTF requires extrapolation_control:save_extrapolative_to");
 
     InitSettings();
     ApplySettings(_settings);
     PrintSettings();
-
-    if (!p_selector->sampled_cfgs_fnm.empty())
-    {
-        p_selector->sampled_cfgs_fnm += mpi.fnm_ending;
-        ofstream ofs(p_selector->sampled_cfgs_fnm); // cleaning up sampling files
-    }
-    else
-        if (p_selector->batch_size * mpi.size < max_sampled_count)
-            ERROR("Inconsistent settings: select:batch_size * Ncores < lotf:sampling_limit");
+    ClearSamples();
 
     if (!lotf_log.empty() && lotf_log != "stdout" && lotf_log != "stderr")
     {
@@ -58,81 +48,70 @@ LOTF::LOTF(AnyPotential * _p_abinitio,
     SetTagLogStream("lotf", lotf_log);
 }
 
+// The shared file holds assembled configurations. Fragment-mode jobs
+// instead write rank files and merge them once per update. Neither file
+// is the output of selection and neither may survive into the next batch.
+void LOTF::ClearSamples()
+{
+    const string& base = p_selector->sampled_cfgs_fnm;
+    if (mpi.rank == 0 && !ofstream(base, ios::binary | ios::trunc))
+        ERROR("Cannot clear " + base);
+    if (!mpi.fnm_ending.empty() && !ofstream(base + mpi.fnm_ending, ios::binary | ios::trunc))
+        ERROR("Cannot clear " + base + mpi.fnm_ending);
+    MPI_Barrier(mpi.comm);
+}
+
 void LOTF::Select()
 {
     Message("LOTF: Starting configuration selection");
-
     p_selector->track_changes = true;
-
-    if (!p_selector->sampled_cfgs_fnm.empty())
-    {
-        ifstream ifs(p_selector->sampled_cfgs_fnm, ios::binary);
-        if (!ifs.is_open())
-            ERROR("Can't open file \""+p_selector->selected_cfgs_fnm+"\" for reading configurations");
-
-        // combine all files in one to make the number of configurations more equal on processors
-        if (mpi.size > 1)
-        {
-            string tmp_fnm = p_selector->sampled_cfgs_fnm.substr(0, p_selector->sampled_cfgs_fnm.length()-mpi.fnm_ending.length());
-            for (int rnk=0; rnk<mpi.size; rnk++)
-            {
-                if (rnk == mpi.rank)
-                {
-                    ofstream ofs(tmp_fnm, ios::binary | ios::app);
-                    ofs << ifs.rdbuf();
+    const string& base = p_selector->sampled_cfgs_fnm;
+    if (!shared_samples && mpi.size > 1) {
+        for (int r = 0; r < mpi.size; ++r) {
+            if (r == mpi.rank) {
+                ifstream part(base + mpi.fnm_ending, ios::binary);
+                if (!part) ERROR("Cannot read " + base + mpi.fnm_ending);
+                if (part.peek() != EOF) {
+                    ofstream out(base, ios::binary | ios::app);
+                    out << part.rdbuf();
+                    if (!out) ERROR("Cannot merge samples into " + base);
                 }
-                MPI_Barrier(mpi.comm);
             }
-
-            ifs.close();
-            ifs.open(tmp_fnm, ios::binary);
-        }
-
-        int cntr = 0;
-        for (Configuration cfg; cfg.Load(ifs); cntr++)
-            if (cntr % mpi.size == mpi.rank)
-            {
-                if (cfg.features.find("is_new") == cfg.features.end())   //
-                    cfg.features["is_new"] = "yes";
-                else
-                    ERROR("Feature \"new\" is used as a mark involved in internal routines.\
-                           configurations should not have it in LOTF.");
-                p_selector->Process(cfg);
-            }
-
-        if ((cntr % mpi.size != 0) && mpi.rank >= (cntr % mpi.size))
-        {
-            Configuration cfg;  // empty cfg submitted. Important for parallel selection 
-            p_selector->Process(cfg);
+            MPI_Barrier(mpi.comm);
         }
     }
-    else
-    {
-        for (auto& cfg : p_selector->cfgs_queue)
-            if (cfg.features.find("is_new") == cfg.features.end())   //
-                cfg.features["is_new"] = "yes";
-            else
-                ERROR("Feature \"new\" is used as a mark involved in internal routines.\
-                           configurations should not have it in LOTF.");
+    const string input = mpi.size == 1 ? base + mpi.fnm_ending : base;
+    ifstream ifs(input, ios::binary);
+    if (!ifs) ERROR("Cannot read samples from " + input);
+    int count = 0;
+    for (Configuration cfg; cfg.Load(ifs); ++count) {
+        if (count % mpi.size != mpi.rank) continue;
+        if (!cfg.features.emplace("is_new", "yes").second)
+            ERROR("Feature is_new is reserved for LOTF");
+        p_selector->Process(cfg);
     }
-
+    ifs.close();
+    if (count % mpi.size && mpi.rank >= count % mpi.size) {
+        Configuration empty;
+        p_selector->Process(empty);
+    }
     p_selector->Select();
 
     new_cfgs.clear();
+    entered.clear();
     for (Configuration& cfg : p_selector->selected_cfgs)
     {
         if (cfg.features["is_new"] == "yes")
         {
+            entered.push_back(&cfg);
             new_cfgs.push_back(cfg);
             new_cfgs.back().features.erase("is_new");
         }
         cfg.features.erase("is_new");
     }
 
-    if (!p_selector->sampled_cfgs_fnm.empty())
-        ofstream ofs(p_selector->sampled_cfgs_fnm);  // cleaning sampling files
-
-    sampled_count=0;
+    ClearSamples();
+    sampled_count = 0;
 
     Message("LOTF: Selection complete. "+to_string(new_cfgs.size())+" new configurations selected");
 }
@@ -213,8 +192,9 @@ void LOTF::CalcAbInitio()
         {
             new_cfgs.clear();
             new_cfgs = MPI_LoadCfgs(p_external->output_filename);
-            int pot_calcs_count_global2, pot_calcs_count_local = (int)new_cfgs.size();
-            MPI_Allreduce(&pot_calcs_count_local, &pot_calcs_count_global2, 1, MPI_INT, MPI_MAX, mpi.comm);
+            int pot_calcs_count_global2, pot_calcs_count_local = 0;
+            for (const auto& cfg : new_cfgs) pot_calcs_count_local += cfg.size() > 0;
+            MPI_Allreduce(&pot_calcs_count_local, &pot_calcs_count_global2, 1, MPI_INT, MPI_SUM, mpi.comm);
             if (pot_calcs_count_global != pot_calcs_count_global2)
                 ERROR("The number of configurations changed after abinitio calculation");
         }
@@ -238,7 +218,14 @@ void LOTF::Retrain()
     Message("LOTF: Updating MLIP's parameters");
 
     if (replace_ts)
-        train_set = vector<Configuration>(p_selector->selected_cfgs.begin(), p_selector->selected_cfgs.end());
+    {
+        // Reference calculations updated the copies in new_cfgs.
+        if (entered.size() != new_cfgs.size())
+            ERROR("Cannot align reference data with the active set");
+        for (size_t i = 0; i < entered.size(); ++i)
+            *entered[i] = new_cfgs[i];
+        train_set.assign(p_selector->selected_cfgs.begin(), p_selector->selected_cfgs.end());
+    }
     else
     {
         for (Configuration& cfg : new_cfgs)
@@ -247,10 +234,10 @@ void LOTF::Retrain()
 
     if (!tmp_cfg_fnm.empty()) // saving and loading the training set to make the configuration distrubuted more equally among processors. Otherwise istribution of configurations among processors is not computationally efficient  
     {
-        string orig_tmp_cfg_fnm = tmp_cfg_fnm;
-        if (save_history)
-
-        { if (mpi.rank == 0) ofstream ofs(tmp_cfg_fnm); } // clean up output file
+        // This is a snapshot of the entire training set, including old
+        // samples. Appending it duplicates earlier frames at every update.
+        if (mpi.rank == 0 && !ofstream(tmp_cfg_fnm, ios::binary | ios::trunc))
+            ERROR("Cannot clear " + tmp_cfg_fnm);
 
         for (int rnk=0; rnk<mpi.size; rnk++)
         {
@@ -260,7 +247,7 @@ void LOTF::Retrain()
                 if (!ofs.is_open())
                     ERROR("Can't open output file \"" + tmp_cfg_fnm + "\"");
                 for (Configuration& cfg : train_set)
-                    cfg.Save(ofs);
+                    if (cfg.size()) cfg.Save(ofs);
             }
 
             MPI_Barrier(mpi.comm);
@@ -268,8 +255,6 @@ void LOTF::Retrain()
 
         train_set.clear();
         train_set = MPI_LoadCfgs(tmp_cfg_fnm);
-
-        tmp_cfg_fnm = orig_tmp_cfg_fnm;
     }
 
     p_trainer->Train(train_set);
@@ -284,11 +269,16 @@ void LOTF::UpdateSelectionState()
     Message("LOTF: Updating selection state");
 
     new_cfgs.clear();
-
+    entered.clear();
     p_selector->Reset();
 
-    for (auto& cfg : train_set)
-        p_selector->Process(cfg);
+    // Batch boundaries can involve collectives. A rank with fewer selected
+    // configurations must still enter them at the same time as its peers.
+    int local = (int)train_set.size(), longest = 0;
+    MPI_Allreduce(&local, &longest, 1, MPI_INT, MPI_MAX, mpi.comm);
+    Configuration empty;
+    for (int i = 0; i < longest; ++i)
+        p_selector->Process(i < local ? train_set[i] : empty);
 
     p_selector->Select();
 
@@ -300,23 +290,22 @@ void LOTF::UpdateSelectionState()
     Message("LOTF: Selection state updated");
 }
 
-void LOTF::WriteCfgToFile(Configuration& cfg, string filename)
+void LOTF::WriteCfgToFile(const Configuration& cfg)
 {
-    if (cfg.is_mpi_splited && (p_selector->MV_ene_cmpnts_weight!=0 || p_selector->MV_str_cmpnts_weight!=0))
-        cfg.AppendToFile(p_selector->selected_cfgs_fnm);
-    else
-    {
-        // Do not use AppendToFile. It involve MPI communication for splitted configuration
-        ofstream ofs(filename, ios::binary | ios::app);
-        if (mpi.size == 1)
-            cfg.Save(ofs);
-        else
-            cfg.Save(ofs, Configuration::SAVE_GHOST_ATOMS);
+    const string& base = p_selector->sampled_cfgs_fnm;
+    if (shared_samples) {
+        cfg.AppendToFile(base);
+    } else {
+        ofstream ofs(base + mpi.fnm_ending, ios::binary | ios::app);
+        cfg.Save(ofs, mpi.size == 1 ? 0 : Configuration::SAVE_GHOST_ATOMS);
+        if (!ofs) ERROR("Cannot write " + base + mpi.fnm_ending);
     }
 }
 
 void LOTF::UpdateMLIP()
 {
+    MPI_Allreduce(&sampled_count, &global_sampled_count, 1, MPI_INT, MPI_SUM, mpi.comm);
+    if (!global_sampled_count) return;
     Select();
 
     int local_new_size = (int)new_cfgs.size();
@@ -334,25 +323,20 @@ void LOTF::CalcEFS(Configuration & cfg)
 {
     step_count++;
 
-    if (cfg.is_mpi_splited && p_selector->sampled_cfgs_fnm.empty())
-        ERROR("Invalid settings: \"sample:save_extrapolative_to\" must be specified for MPI splitted configurations");
-
     cfg.features["step"] = to_string(step_count);
-
-    double grade = p_selector->Grade(cfg);
-    double global_max_grade;
-    MPI_Allreduce(&grade, &global_max_grade, 1, MPI_DOUBLE, MPI_MAX, mpi.comm);
-
-    if (grade < p_selector->threshold_sample)
+    shared_samples = cfg.is_mpi_splited && p_selector->WholeFrame();
+    const auto score = p_selector->Calculate(cfg);
+    double global_max_grade = score.global;
+    if (!cfg.is_mpi_splited && mpi.size > 1) {
+        double local = score.sample;
+        MPI_Allreduce(&local, &global_max_grade, 1, MPI_DOUBLE, MPI_MAX, mpi.comm);
+    }
+    if (score.sample < p_selector->threshold_sample)
         interp_cfg_count++;
-    else
-    {
-        sampled_count++;
-        extrap_cfg_count++;
-        if (!p_selector->sampled_cfgs_fnm.empty())
-            WriteCfgToFile(cfg, p_selector->sampled_cfgs_fnm);
-        else
-            p_selector->AddForSelection(cfg);
+    else {
+        if (!shared_samples || mpi.rank == 0) ++sampled_count;
+        ++extrap_cfg_count;
+        WriteCfgToFile(cfg);
     }
 
     if (global_max_grade < p_selector->threshold_break)
@@ -368,7 +352,7 @@ void LOTF::CalcEFS(Configuration & cfg)
         Message("LOTF: Mlip update is complete. Resuming calculations");
 
         // calculate EFS via mlip if necesary
-        if (EFS_via_abinitio)
+        if (EFS_via_abinitio || cfg.p_void_pair || !cfg.has_forces())
         {
             p_mlip->CalcEFS(cfg);
             MTP_calcs_count++;

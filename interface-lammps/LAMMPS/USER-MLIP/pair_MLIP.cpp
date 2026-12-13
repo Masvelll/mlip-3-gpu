@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <streambuf>
 #include <vector>
@@ -38,6 +39,7 @@
 
 
 extern void MLIP_SetStep(void*, int, bool);
+extern void MLIP_SetGradeStop(void*, const std::function<void(const std::string&)>&);
 extern bool MLIP_CanBuildGpuList(void*);
 extern int MLIP_CalcWithGpuList(void*, int, int, double*, double**, int*, double**,
                                 double&, double*, double*, int, double, bool);
@@ -170,7 +172,10 @@ void PairMLIP::compute(int eflag, int vflag)
     }
     if (!device) {
       MLIP_SetStep(mlip_wrapper_ptr, neighbor->ago, !eflag && !vflag);
-      MLIP_CalcCfgForLammps(mlip_wrapper_ptr, this, list->inum, atom->nghost,
+      // With neigh_modify include, omitted local atoms can still occur
+      // as neighbors. Size the arrays for every index that can be used.
+      MLIP_CalcCfgForLammps(mlip_wrapper_ptr, this, list->inum,
+                            atom->nlocal + atom->nghost - list->inum,
                             list->ilist, list->numneigh, list->firstneigh, lattice,
                             atom->x, atom->type, comm->nprocs > 1, atom->f,
                             en, virstr, p_site_en, p_site_virial);
@@ -277,6 +282,9 @@ void PairMLIP::init_style()
   if (inited) {
     ScopedCoutSilencer silence_nonroot(comm->me != 0);
     MLIP_finalize(mlip_wrapper_ptr);
+    // LAMMPS reinitializes the pair style at the start of another run.
+    // Keep samples already collected by this pair instance.
+    mlip_settings["extrapolation_control:append"] = "true";
   }
   
   // Every rank must construct MLIP, but only the LAMMPS partition root should
@@ -284,6 +292,11 @@ void PairMLIP::init_style()
   {
     ScopedCoutSilencer silence_nonroot(comm->me != 0);
     mlip_wrapper_ptr = MLIP_init(mlip_settings, cutoff, world, CallbackComm);
+    // Sampling has already reduced the grade and written any samples.
+    // Let LAMMPS unwind collectively, including when called as a library.
+    MLIP_SetGradeStop(mlip_wrapper_ptr, [this](const std::string &message) {
+      error->all(FLERR, message);
+    });
   }
 
   cutoffsq = cutoff*cutoff;

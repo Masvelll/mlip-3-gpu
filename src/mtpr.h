@@ -50,7 +50,8 @@ protected:
                                        std::vector<double>& out_grad_accumulator,
                                        const double se_weight,
                                        const Vector3* se_ders_weights);
-    bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
+    friend class ActiveGrade;
+    bool CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient = nullptr);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
 
     std::vector<double> grad_cache_;                                        //Per site: moments and their site energy derivatives, kept by CalcEFSForGrad for the next AccumulateEFSCombinationGrad
     std::vector<int> grad_cache_count_;                                     //Per site: neighbor count of the cached site, -1 if not cached

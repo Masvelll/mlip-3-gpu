@@ -537,7 +537,7 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
             settings["log"] = "";
         settings.Modify(opts);
 
-        CfgSampling sampler(&mtpr, mtp_filename, settings);
+        CfgSampling sampler(&mtpr, mtp_filename, settings, true);
 
         Message("Starting grades evaluation");
 
@@ -1070,7 +1070,7 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
         settings["save_extrapolative_to"] = output_filename;
         settings.Modify(opts);
 
-        CfgSampling sampler(&mtpr, mtp_filename, settings);
+        CfgSampling sampler(&mtpr, mtp_filename, settings, true);
 
         Message("Starting grades evaluation");
 

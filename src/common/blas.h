@@ -65,15 +65,17 @@ inline void BLAS_M_add_s_mult_v1_mult_v2(double* M, double s, double* v1, double
 }
 
 // M3[i][j] = M1[i][k] * M2[j][k]^T. M1 is row_count*lost_size, M2 is col_count*lost_size, M3 is row_count*col_count. All matrices are written by rows
+// Optional stride selects a column interval of wider input rows. Set add to accumulate a second interval.
 inline void BLAS_M3_equal_M1_mult_M2T(double* M1, double* M2, double* M3, 
-                                int row_count, int col_count, int lost_size)
-{   
+                                int row_count, int col_count, int lost_size, int stride = 0, bool add = false)
+{
+    if (!stride) stride = lost_size;
     for (int i=0; i<row_count; i++)
         for (int j=0; j<col_count; j++)
         {
-            M3[i*col_count+j] = 0.0;
+            if (!add) M3[i*col_count+j] = 0.0;
             for (int l=0; l<lost_size; l++)
-                M3[i*col_count+j] += M1[i*lost_size+l] * M2[j*lost_size+l];
+                M3[i*col_count+j] += M1[i*stride+l] * M2[j*stride+l];
         }
 }
 
@@ -122,12 +124,14 @@ inline void BLAS_M_add_s_mult_v1_mult_v2(double* M, double s, double* v1, double
 }
 
 // M3[i][j] = M1[i][k] * M2[j][k]^T. M1 is row_count*lost_size, M2 is col_count*lost_size, M3 is row_count*col_count. All matrices are written by rows
+// Optional stride selects a column interval of wider input rows. Set add to accumulate a second interval.
 inline void BLAS_M3_equal_M1_mult_M2T(double* M1, double* M2, double* M3, 
-                                        int row_count, int col_count, int lost_size)
+                                        int row_count, int col_count, int lost_size, int stride = 0, bool add = false)
 {
-    memset(M3, 0, row_count*col_count*sizeof(double));
+    if (!stride) stride = lost_size;
+    if (!add) memset(M3, 0, row_count*col_count*sizeof(double));
     cblas_dgemm(CBLAS_ORDER::CblasRowMajor, CBLAS_TRANSPOSE::CblasNoTrans, CBLAS_TRANSPOSE::CblasTrans,
-                row_count, col_count, lost_size, 1.0, M1, lost_size, M2, lost_size, 0.0, M3, col_count);
+                row_count, col_count, lost_size, 1.0, M1, stride, M2, stride, add ? 1.0 : 0.0, M3, col_count);
 }
 
 #endif

@@ -9,6 +9,8 @@
 #include "common/blas.h"
 #include <sstream>
 #include <numeric>
+#include <cmath>
+#include <limits>
 
 
 using namespace std;
@@ -255,6 +257,41 @@ int MaxVol::InitedRowsCount()
         init_treshold = -1; // It means that all rows inited
 
     return cntr;
+}
+
+double MaxVol::RowGrades(double* rows, int count, double* grades,
+                         int first, int length, int tail)
+{
+    // A subsequent selection must calculate its own candidate and product.
+    i0 = j0 = -1;
+    if (!count) return 0;
+    BinvA.resize(count, n);
+    double* workspace = BinvA.data();
+    if (length) {
+        // Only [first, first+length) and [tail,n) can be nonzero.
+        BLAS_M3_equal_M1_mult_M2T(rows+first, invA.data()+first, workspace, count, n, length, n);
+        BLAS_M3_equal_M1_mult_M2T(rows+tail, invA.data()+tail, workspace, count, n, n-tail, n, true);
+    } else {
+        BLAS_M3_equal_M1_mult_M2T(rows, invA.data(), workspace, count, n, n);
+    }
+    double maximum = 0;
+    for (int i = 0; i < count; ++i) {
+        const double* row = workspace + size_t(i)*n;
+        double grade = 0;
+        for (int k = 0; k < n; ++k) {
+            const double value = std::abs(row[k]);
+            // Carry invalid projections through MPI_MAX. Returning a NaN
+            // lets a finite value on another rank hide the failure.
+            if (!std::isfinite(value)) {
+                grade = std::numeric_limits<double>::infinity();
+                break;
+            }
+            grade = std::max(grade, value);
+        }
+        if (grades) grades[i] = grade;
+        maximum = std::max(maximum, grade);
+    }
+    return maximum;
 }
 
 double MaxVol::CalcSwapGrade(std::vector<int>* rows_ranges, std::vector<double>* out_grades)

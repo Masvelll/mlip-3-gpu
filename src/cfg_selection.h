@@ -170,6 +170,7 @@ public:
     void LoadSelected(const std::string& filename);
     void SaveSelected(std::string filename);                // writes MV_selected to a file
     void Save(const std::string& filename);                 // Saves the state of CfgSelection to specified file
-    void Load(const std::string& filename);                 // Loads the state of CfgSelection to specified file (MLIP will be changed to loaded)
+    // Skip the model only when the caller already loaded it from the very same file.
+    void Load(const std::string& filename, bool load_model = true);
 };
 #endif // MLIP_SELECTION_H

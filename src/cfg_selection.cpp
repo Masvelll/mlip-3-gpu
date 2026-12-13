@@ -139,7 +139,7 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
             int global_cfg_size=0;
             int local_cfg_size=(int)cfg.nbhs.size();
             MPI_Allreduce(&local_cfg_size, &global_cfg_size, 1, MPI_INT, MPI_SUM, mpi.comm);
-            double scale = pow(global_cfg_size, wgt_scale_power/2.0);
+            double scale = pow(std::max(1, global_cfg_size), wgt_scale_power/2.0);
             for (double& el : tmp)
                 el *= MV_ene_cmpnts_weight / scale;
             MPI_Allreduce(tmp.data(), &maxvol.B(row_count, 0), n, MPI_DOUBLE, MPI_SUM, mpi.comm);
@@ -157,32 +157,28 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
     else if (MV_ene_cmpnts_weight != 0.0 || // Selection by all equations
              MV_frc_cmpnts_weight != 0.0 || 
              MV_str_cmpnts_weight != 0.0)
-    {   // TODO: optimize it for different weights combinations
-        Array1D tmp4ene(n);
-        Array3D tmp4frc((int)cfg.nbhs.size(), 3, n);
-        Array3D tmp4str(3, 3, n);
+    {
+        Array1D tmp4ene;
+        Array3D tmp4frc, tmp4str;
 
-        if (cfg.nbhs.size() != 0)
-            p_mlip->CalcEFSGrads(cfg, tmp4ene, tmp4frc, tmp4str);
-        else
-        {
-            FillWithZero(tmp4ene);
-            tmp4str.set(0.0);
+        // Force rows need reverse communication on *every* LAMMPS rank,
+        // including ranks with only ghosts. Stress alone is a sum of local
+        // strain derivatives and needs no ghost force matrix or callback.
+        if (MV_frc_cmpnts_weight != 0.0) {
+            if (MV_str_cmpnts_weight == 0.0 && MV_ene_cmpnts_weight == 0.0)
+                p_mlip->CalcForcesGrad(cfg, tmp4frc);
+            else
+                p_mlip->CalcEFSGrads(cfg, tmp4ene, tmp4frc, tmp4str);
+        } else {
+            p_mlip->CalcStressesGrads(cfg, tmp4str);
+            if (MV_ene_cmpnts_weight != 0.0)
+                p_mlip->CalcEnergyGrad(cfg, tmp4ene);
         }
 
         if (MV_ene_cmpnts_weight != 0.0)
         {
-            double scale;
-            if (cfg.is_mpi_splited)
-            {
-                int global_cfg_size=0;
-                int local_cfg_size=(int)cfg.nbhs.size();
-                MPI_Allreduce(&local_cfg_size, &global_cfg_size, 1, MPI_INT, MPI_SUM, mpi.comm);
-                scale = pow(global_cfg_size, wgt_scale_power/2.0);
-            }
-            else
-                scale = pow(cfg.nbhs.size(), wgt_scale_power/2.0);
-
+            // Preserve the unscaled energy row used by existing active
+            // sets that also include force or stress equations.
             if (cfg.is_mpi_splited)
                 MPI_Allreduce(tmp4ene.data(), &maxvol.B(row_count, 0), n, MPI_DOUBLE, MPI_SUM, mpi.comm);
             else
@@ -209,7 +205,7 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
                 int global_cfg_size=0;
                 int local_cfg_size=(int)cfg.nbhs.size();
                 MPI_Allreduce(&local_cfg_size, &global_cfg_size, 1, MPI_INT, MPI_SUM, mpi.comm);
-                scale = pow(global_cfg_size, wgt_scale_power/2.0);
+                scale = pow(std::max(1, global_cfg_size), wgt_scale_power/2.0);
             }
             else
                 scale = pow(cfg.nbhs.size(), wgt_scale_power/2.0);
@@ -231,7 +227,7 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
     if (MV_nbh_cmpnts_weight != 0.0)        // Selection by neighborhoods
     {
         vector<double> tmp(n);
-        for (Neighborhood nbh : cfg.nbhs)
+        for (const Neighborhood& nbh : cfg.nbhs)
         {
             p_mlip->CalcSiteEnergyGrad(nbh, tmp);
             memcpy(&maxvol.B(row_count++, 0), &tmp[0], n*sizeof(double));
@@ -555,8 +551,11 @@ int CfgSelection::Select(int swap_limit)                        // Single select
     int global_cfg_added_count=0;
     int local_cfg_added_count=(int)cfgs_queue.size();
     MPI_Allreduce(&local_cfg_added_count, &global_cfg_added_count, 1, MPI_INT, MPI_SUM, mpi.comm);
-    if (global_cfg_added_count == 0)
+    if (global_cfg_added_count == 0) {
+        // An entire batch may consist of empty MPI padding frames.
+        cfg_added_count = 0;
         return 0;
+    }
 
 #ifdef MLIP_DEBUG
     int sum = accumulate(eqn_counts.begin(), eqn_counts.end(), 0);
@@ -790,14 +789,14 @@ void CfgSelection::Save(const std::string & filename)
     Message("Selection: state saved to \"" + filename + '\"');
 }
 
-void CfgSelection::Load(const std::string & filename)
+void CfgSelection::Load(const std::string & filename, bool load_model)
 {
     Message("Selection: loading state from \"" + filename + '\"');
 
     // 1. loading mlip from file
     if (p_mlip == nullptr)
         ERROR("MLIP must be initialized before loading selection state");
-    else
+    else if (load_model)
         p_mlip->Load(filename);
     ifstream ifs(filename, ios::binary);
     ifs.ignore(HUGE_INT, '#');

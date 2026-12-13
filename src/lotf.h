@@ -19,11 +19,14 @@ class LOTF : public AnyPotential, public InitBySettings
 private:
     std::vector<Configuration> new_cfgs;
     int global_sampled_count=0;
+    bool shared_samples = false;
+    std::vector<Configuration*> entered;
+    void ClearSamples();
 
 protected:
     static const char* tagname;                           // tag name of object
 
-    void WriteCfgToFile(Configuration& cfg, std::string filename);
+    void WriteCfgToFile(const Configuration& cfg);
     void Select();
     void CalcAbInitio();      // finds entered to the training set configuration among p_selector->last_updated, does abinition calculation, and copies EFS to argument cfg if it enetered to training set on this processor
     void Retrain();

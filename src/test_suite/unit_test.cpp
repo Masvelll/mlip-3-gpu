@@ -112,6 +112,9 @@ bool utest_mw5();
 bool utest_mw6();
 // "MLIP_wrapper test7 (LOTF with files)"
 bool utest_mw7();
+bool utest_active_updates();
+bool utest_site_grade();
+bool utest_grade_derivatives();
 //// "MLIP_wrapper test8 (Loading selection + LOTF in memory, track changes)"
 //bool utest_mw8();
 
@@ -291,6 +294,9 @@ bool RunAllTests(bool is_parallel)
           result &= run_test("MTPR fitting test",&utest_mtprp1);
           result &= run_test("MTPR loss gradient test",&utest_mtprp2);
           result &= run_test("EAMMult fitting test",&utest_eamm1);
+          result &= run_test("Active set updates on split frames", &utest_active_updates);
+          result &= run_test("Single site grade", &utest_site_grade);
+          result &= run_test("Active grade derivatives", &utest_grade_derivatives);
 
     }
     catch(const MlipException& e) { 

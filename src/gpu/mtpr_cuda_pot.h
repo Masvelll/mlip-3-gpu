@@ -22,7 +22,7 @@ class MLMTPR_cuda : public MLMTPR
 public:
     //! fp32: FP32 within the site on the device (mtpr_cuda_upload) and in the CPU evaluator that
     //! takes over after a device failure (MLMTPR::SetInferencePrecision); inference only.
-    explicit MLMTPR_cuda(const std::string& fnm, bool fp32 = false);
+    explicit MLMTPR_cuda(const std::string& fnm, bool fp32 = false, bool sampling = false);
     ~MLMTPR_cuda() override;
 
     void CalcEFS(Configuration& cfg) override;
@@ -54,7 +54,7 @@ public:
                     int* const* firstneigh, const double* lattice, double* const* x,
                     const int* types, double** f, double& en, double* stresses,
                     double* site_en, bool list_unchanged = false, double build_cutoff_sq = 0.0,
-                    bool forces_only = false);
+                    bool forces_only = false, const MtprCudaGrade* grade = nullptr);
 
 private:
     void DisableGpu(const std::string& why);
@@ -62,7 +62,8 @@ private:
     bool CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
                        int* const* firstneigh, const double* lattice, double* const* x,
                        const int* types, double** f, double& en, double* stresses,
-                       double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only);
+                       double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only,
+                       const MtprCudaGrade* grade);
     //! Positions-mode evaluation; returns false (with nothing changed in cfg) if some
     //! neighbor vector cannot be expressed as (pos[n] + lattice shift) - pos[c].
     bool CalcEFS_positions(Configuration& cfg);

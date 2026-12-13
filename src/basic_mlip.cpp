@@ -6,6 +6,7 @@
 
 
 #include "basic_mlip.h"
+#include "active_grade.h"
 
 
 using namespace std;
@@ -116,9 +117,9 @@ void AnyLocalMLIP::CalcForcesGrad(Configuration& cfg, Array3D& out_frc_grad)
     // now this limit is set to comm_reverse=3 (i.e. array size limit is 3*cfg.size())
     // However we need in communication of the array with comm_reverse=3*CoeffCount() (i.e. array size limit is 3*cfg.size()*CoeffCount())
     // It is nessessary to think and study how to _properly_ avoid such inefficient way
-    if (mpi.LammpsCallbackComm != nullptr)
+    if (cfg.p_void_pair && mpi.LammpsCallbackComm)
     {
-        Array2D tmp((int)cfg.nbhs.size(), 3);
+        Array2D tmp((int)cfg.size(), 3);
 
         for (int k=0; k<CoeffCount(); k++)
         {
@@ -146,24 +147,22 @@ void AnyLocalMLIP::CalcStressesGrads(Configuration & cfg, Array3D & out_str_grad
 
     InitMagMomBasis(cfg);
 
+    // A strain component weights all bond derivatives at once. There
+    // are nine directions per site irrespective of the neighbor count.
     vector<Vector3> dir;
-
-    for (Neighborhood& nbh : cfg.nbhs)
-    {
+    for (const Neighborhood& nbh : cfg.nbhs) {
+        if (!nbh.count) continue;
         dir.resize(nbh.count);
-
-        for (int j = 0; j < nbh.count; j++)
-            for (int a = 0; a < 3; a++)
-                for (int b = 0; b < 3; b++)
-                {
-                    FillWithZero(dir);
-                    dir[j][a] = 1;
-                    FillWithZero(tmp_grad_accumulator_);
-                    AccumulateCombinationGrad(nbh, tmp_grad_accumulator_, 0, &dir[0]);
-
-                    for (int k=0; k<CoeffCount(); k++)
-                        out_str_grad(a, b, k) -= tmp_grad_accumulator_[k] * nbh.vecs[j][b];
-                }
+        for (int a = 0; a < 3; ++a) {
+            FillWithZero(dir);
+            for (int b = 0; b < 3; ++b) {
+                for (int j = 0; j < nbh.count; ++j) dir[j][a] = -nbh.vecs[j][b];
+                FillWithZero(tmp_grad_accumulator_);
+                AccumulateCombinationGrad(nbh, tmp_grad_accumulator_, 0, dir.data());
+                for (int k = 0; k < CoeffCount(); ++k)
+                    out_str_grad(a, b, k) += tmp_grad_accumulator_[k];
+            }
+        }
     }
 }
 
@@ -217,7 +216,7 @@ void AnyLocalMLIP::CalcEFSGrads(Configuration & cfg,
     // now this limit is set to comm_reverse=3 (i.e. array size limit is 3*cfg.size())
     // However we need in communication of the array with comm_reverse=3*CoeffCount() (i.e. array size limit is 3*cfg.size()*CoeffCount())
     // It is nessessary to think and study how to _properly_ avoid such inefficient way
-    if (mpi.LammpsCallbackComm != nullptr)
+    if (cfg.p_void_pair && mpi.LammpsCallbackComm)
     {
         Array2D tmp((int)cfg.size(), 3);
 
@@ -283,7 +282,7 @@ void AnyLocalMLIP::CalcE(Configuration& cfg)
 }
 
 void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,
-                                        double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en)
+                                        double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en, ActiveGrade* grade)
 {
     const int NEIGHMASK = 0x3FFFFFFF;
     const double cutoff = CutOff();
@@ -342,7 +341,8 @@ void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, co
 
         buff_site_energy_ = 0;
         buff_site_energy_ders_.resize(nbh.count);
-        CalcSiteEnergyDers(nbh);
+        if (grade) grade->CalcSite(nbh, ii);
+        else CalcSiteEnergyDers(nbh);
 
         if (site_en != nullptr)
             site_en[i] = buff_site_energy_;
@@ -405,7 +405,7 @@ void AnyLocalMLIP::CalcEFS(Configuration& cfg)
     }
 
     // Transfer en_der_wrt_magmom from ghost to original atoms (LAMMPS may do it second time)
-    if (mpi.LammpsCallbackComm != nullptr && cfg.has_en_der_wrt_magmom())
+    if (cfg.p_void_pair && mpi.LammpsCallbackComm && cfg.has_en_der_wrt_magmom())
     {
         double* comm_arr = (cfg.has_en_der_wrt_magmom() ? &cfg.en_der_wrt_magmom(0, 0) : nullptr);
         mpi.LammpsCallbackComm(cfg.p_void_pair, comm_arr);

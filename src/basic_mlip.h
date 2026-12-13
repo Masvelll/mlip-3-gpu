@@ -15,9 +15,11 @@
 
 //! Defines a MLIP through sum of contribitions of each local patch of atoms
 //! This virtual class requires its child to implement site energy calculations
+class ActiveGrade;
 class AnyLocalMLIP : public AnyPotential
 {
 private:
+    friend class ActiveGrade;
     bool rb_owner = false;                          //!< true if RadialBasis is created by this object (not externally transfered). Requires for correct deletion of RadialBasis
     std::vector<Vector3> tmp_se_ders_weights_;      //!< Temporal array storing the last argument (se_ders_weights) for AccumulateCombinationGrad function
     Neighborhood lammps_nbh_;                       //!< Neighborhood reused for all the atoms by CalcEFSLammpsBySites()
@@ -27,7 +29,7 @@ protected:
     Array1D tmp_grad_accumulator_;                  //!< Temporal variable storing gradient of site energy w.r.t. coefficients
     void InitMagMomBasis(Configuration& cfg);       // Initialization of magnetic moments basis and its derivatives
     void CalcEFSLammpsBySites(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,   // Implementation of CalcEFSLammps() by calling CalcSiteEnergyDers() for each atom, for derived classes whose CalcEFS() is AnyLocalMLIP::CalcEFS()
-                              double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en);
+                              double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en, ActiveGrade* grade = nullptr);
 
 public:
     AnyBasis* p_RadialBasis = nullptr;              //!< pointer to RadialBasis
