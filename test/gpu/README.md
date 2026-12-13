@@ -1,5 +1,7 @@
 # One-GPU MD and fitting recommendations
 
+For FP64 MD with extrapolation control, see [active grades and MPI sampling](../active_grade/README.md).
+
 The comparison starts at `fcef831` and uses the MD code in `ab72c52`
 (`final9`) and fitting code in `b84a4e7` (`train10`) on `perf/mps-chain-layout`.
 The latter commit also contains the selected MD code. Rebuild the library,

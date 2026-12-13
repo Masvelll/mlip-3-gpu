@@ -84,6 +84,10 @@ pair_coeff * *
 Omit `gpu=true` for CPU evaluation, or append `precision=fp32` for
 mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
 
+For MD with an active set, add `extrapolation_control=true` in FP64.
+See [CPU and GPU grading](test/active_grade/README.md) for MPI output,
+trajectory replay and [full-step benchmarks](test/active_grade/RESULTS.md).
+
 Ready-to-run CPU, GPU FP64, and GPU FP32 input scripts using a bundled Cu
 potential are in [interface-lammps/example/](interface-lammps/example/README.md).
 
