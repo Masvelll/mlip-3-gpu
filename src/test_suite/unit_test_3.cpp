@@ -675,7 +675,8 @@ bool utest_cpu_site_batches()
                 cfg.pos(i) = Vector3(1.7*(i%3), 1.8*((i/3)%3), 2.1*(i/9));
             }
             if (n > 2) cfg.pos(1) = Vector3(model.p_RadialBasis->min_val, 0., 0.);
-            cfg.pos(n-1) = Vector3(14., 0., 0.);
+            // Both members of the two-site batch must contribute forces.
+            if (n != 2) cfg.pos(n-1) = Vector3(14., 0., 0.);
             cfg.InitNbhs(model.CutOff());
             std::reverse(cfg.nbhs.begin(), cfg.nbhs.end());
             model.regression_coeffs[0] *= 1.001;

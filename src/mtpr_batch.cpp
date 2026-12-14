@@ -4,6 +4,7 @@
 #include "common/double_vector.h"
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 #include <typeinfo>
 
 namespace {
@@ -12,7 +13,7 @@ namespace {
 // even if their neighborhoods differ in size, types or order.
 template<int B> struct SiteBlock
 {
-    using Word = MlipDoubleVector;
+    using Word = typename std::conditional<B == 2, MlipDoublePair, MlipDoubleVector>::type;
     static const int width = B;
     static Word load(const double* src)
     {
@@ -117,10 +118,13 @@ bool MLMTPR::CalcSiteBatch(const Neighborhood* sites, int count, int first, Acti
                             SiteResult* results)
 {
     MtprFlatPot P;
-    if (count < 3 || !CanBatch(P)) return false;
+    if (count < 2 || !CanBatch(P)) return false;
     if (flat_batch_.size() < size_t(count)) flat_batch_.resize(count);
     const BatchOutput out{results, grade, nullptr, nullptr};
-    if (count <= 4) CalcFlatBatch<4, true>(P, sites, count, first, out);
+    // Two remaining sites fit in a pair, including on wider SIMD targets.
+    // A single site uses the ordinary scalar chain.
+    if (count == 2) CalcFlatBatch<2, true>(P, sites, count, first, out);
+    else if (count <= 4) CalcFlatBatch<4, true>(P, sites, count, first, out);
     else CalcFlatBatch<max_site_batch, true>(P, sites, count, first, out);
     // Leave the public per-site buffers consistent with the final site.
     buff_se_ders_wrt_magmom_neigh_.assign(sites[count-1].count, 0.0);
@@ -139,7 +143,8 @@ bool MLMTPR::CalcGradeRows(const std::vector<Neighborhood>& sites, double* energ
     if (flat_batch_.size() < capacity) flat_batch_.resize(capacity);
     for (size_t first = 0; first < sites.size(); ) {
         const int count = int(std::min<size_t>(max_site_batch, sites.size()-first));
-        if (count <= 4) CalcFlatBatch<4, false>(P, &sites[first], count, int(first), out);
+        if (count <= 2) CalcFlatBatch<2, false>(P, &sites[first], count, int(first), out);
+        else if (count <= 4) CalcFlatBatch<4, false>(P, &sites[first], count, int(first), out);
         else CalcFlatBatch<max_site_batch, false>(P, &sites[first], count, int(first), out);
         first += count;
     }
