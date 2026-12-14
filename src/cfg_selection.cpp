@@ -102,7 +102,7 @@ int CfgSelection::PrepareMatrix(Configuration& cfg)
     return PrepareMatrix(cfg, nullptr);
 }
 
-int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad)
+int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad, bool sampling)
 {
     if (cfg.nbh_cutoff != p_mlip->CutOff())
         cfg.InitNbhs(p_mlip->CutOff());
@@ -121,18 +121,21 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
     int row_count = maxvol.B.size1;
     maxvol.B.resize(maxvol.B.size1 + max_rows_cnt, n);
  
-    if (MV_ene_cmpnts_weight != 0.0 &&      // Selection by energy equation
-        MV_frc_cmpnts_weight == 0.0 && 
-        MV_str_cmpnts_weight == 0.0)
-    {
-        std::vector<double> tmp(n);
+    // Sampling needs no position derivatives for energy and site rows.
+    // Write site rows in place and let the existing scaling and MPI code
+    // process the frame row, including empty ranks and local fallbacks.
+    const bool simple = MV_frc_cmpnts_weight == 0 && MV_str_cmpnts_weight == 0;
+    const bool energy = simple && MV_ene_cmpnts_weight != 0;
+    std::vector<double> energy_row(energy ? n : 0, 0.0);
+    const bool batched = sampling && simple && !energy_grad && !cfg.nbhs.empty() &&
+        p_mlip->CalcGradeRows(cfg.nbhs, energy ? energy_row.data() : nullptr,
+            MV_nbh_cmpnts_weight ? &maxvol.B(row_count + int(energy), 0) : nullptr);
 
+    if (energy) {
         if (energy_grad && energy_grad->size() == size_t(n) && !cfg.nbhs.empty())
-            tmp = *energy_grad;
-        else if (cfg.nbhs.size() != 0)
-            p_mlip->CalcEnergyGrad(cfg, tmp);
-        else
-            FillWithZero(tmp);
+            energy_row = *energy_grad;
+        else if (!batched && !cfg.nbhs.empty())
+            p_mlip->CalcEnergyGrad(cfg, energy_row);
         
         if (cfg.is_mpi_splited)
         {
@@ -140,16 +143,16 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
             int local_cfg_size=(int)cfg.nbhs.size();
             MPI_Allreduce(&local_cfg_size, &global_cfg_size, 1, MPI_INT, MPI_SUM, mpi.comm);
             double scale = pow(std::max(1, global_cfg_size), wgt_scale_power/2.0);
-            for (double& el : tmp)
+            for (double& el : energy_row)
                 el *= MV_ene_cmpnts_weight / scale;
-            MPI_Allreduce(tmp.data(), &maxvol.B(row_count, 0), n, MPI_DOUBLE, MPI_SUM, mpi.comm);
+            MPI_Allreduce(energy_row.data(), &maxvol.B(row_count, 0), n, MPI_DOUBLE, MPI_SUM, mpi.comm);
         }
         else
         {
             double scale = pow(cfg.nbhs.size(), wgt_scale_power/2.0);
-            for (double& el : tmp)
+            for (double& el : energy_row)
                 el *= MV_ene_cmpnts_weight / scale;
-            memcpy(&maxvol.B(row_count, 0), tmp.data(), n*sizeof(double));
+            memcpy(&maxvol.B(row_count, 0), energy_row.data(), n*sizeof(double));
         }
 
         row_count++;
@@ -224,7 +227,9 @@ int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* e
         }
     }
 
-    if (MV_nbh_cmpnts_weight != 0.0)        // Selection by neighborhoods
+    if (batched && MV_nbh_cmpnts_weight != 0.0)
+        row_count += int(cfg.nbhs.size());
+    else if (MV_nbh_cmpnts_weight != 0.0)        // Selection by neighborhoods
     {
         vector<double> tmp(n);
         for (const Neighborhood& nbh : cfg.nbhs)

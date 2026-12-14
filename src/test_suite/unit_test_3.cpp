@@ -1,6 +1,7 @@
 #include <fstream>
 #include <iostream>
 #include <algorithm>
+#include <cstdlib>
 
 
 #include <limits>
@@ -695,6 +696,29 @@ bool utest_cpu_site_batches()
             for (int a = 0; a < 3; ++a)
                 for (int b = 0; b < 3; ++b)
                     if (!equal(cfg.stresses[a][b], ref.stresses[a][b])) FAIL("Wrong batched stress");
+
+            const int width = model.CoeffCount();
+            vector<double> frame(width), rows(size_t(n)*width), total, site;
+            model.CalcEnergyGrad(cfg, total);
+            for (int mask : {1, 2, 3}) {
+                fill(frame.begin(), frame.end(), -5.0);
+                fill(rows.begin(), rows.end(), -5.0);
+                if (!model.CalcGradeRows(cfg.nbhs, mask&1 ? frame.data() : nullptr,
+                                         mask&2 ? rows.data() : nullptr)) {
+                    const char* mode = std::getenv("MLIP_FLAT_CHAIN");
+                    if (mode && string(mode) == "0") break;
+                    FAIL("Expected batched parameter derivatives");
+                }
+                if (mask&1)
+                    for (int k = 0; k < width; ++k)
+                        if (!equal(frame[k], total[k])) FAIL("Wrong frame derivative");
+                if (mask&2)
+                    for (int i = 0; i < n; ++i) {
+                        model.CalcSiteEnergyGrad(cfg.nbhs[i], site);
+                        for (int k = 0; k < width; ++k)
+                            if (!equal(rows[size_t(i)*width+k], site[k])) FAIL("Wrong site derivative");
+                    }
+            }
         }
     }
     // A custom evaluator must still receive every site.
@@ -715,6 +739,9 @@ bool utest_cpu_site_batches()
     }
     custom.CalcEFS(cfg);
     if (custom.calls != cfg.size()) FAIL("Skipped a custom site evaluator");
+    vector<double> frame(custom.CoeffCount(), -1);
+    if (custom.CalcGradeRows(cfg.nbhs, frame.data(), nullptr) || frame[0] != -1)
+        FAIL("Skipped a custom gradient evaluator");
     return true;
 }
 

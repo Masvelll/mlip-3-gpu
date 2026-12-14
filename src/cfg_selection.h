@@ -90,7 +90,7 @@ protected:
     std::vector<int> eqn_counts;                            // stores equation count for each cfg in multiple selection
 
     int PrepareMatrix(Configuration& cfg);                  // creates matrix B for MaxVol selection
-    int PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad);
+    int PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad, bool sampling = false);
     void PrepareLinks(Configuration & cfg);
     int UpateLinks(int swap_limit=HUGE_INT);                // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 
     void UpateSelected();                                   // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 

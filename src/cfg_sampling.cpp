@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 
@@ -142,7 +143,8 @@ CfgSampling::Score CfgSampling::Calculate(Configuration& cfg)
         ERROR("Inconsistent state detected");
 #endif
 
-    const int rows = PrepareMatrix(cfg);
+    const char* direct = std::getenv("MLIP_ACTIVE_DIRECT");
+    const int rows = PrepareMatrix(cfg, nullptr, !direct || std::atoi(direct) != 0);
     const int sites = int(cfg.nbhs.size());
     // Frame and force rows precede the per-site rows. Include all rows
     // in the maximum and only the trailing rows in the atom array.

@@ -276,8 +276,9 @@ inline void mtpr_flat_gather(const MtprFlatGather& G, double* D, const double* A
 
 //! Chebyshev recurrence from RB_Chebyshev[_repuls]::CalcDers, in L
 //! independent lanes. Storage is [basis function][lane]. The device and
-//! callers with arbitrary alignment use the single-lane version.
-template<int L>
+//! callers with arbitrary alignment use the single-lane version. Standalone
+//! grading needs the radial values but no derivatives with respect to r.
+template<int L, bool Forces = true>
 MLIP_HD inline void mtpr_flat_radials(const MtprFlatPot& P, const double* dists,
                                       double* __restrict__ vals, double* __restrict__ ders)
 {
@@ -290,19 +291,19 @@ MLIP_HD inline void mtpr_flat_radials(const MtprFlatPot& P, const double* dists,
         ksi[l] = (2.0*d - (P.rb_min + P.rb_max)) / (P.rb_max - P.rb_min);
         const double dm = d - P.rb_max;
         vals[l] = s * (dm * dm);
-        ders[l] = s * (2.0 * dm);
+        if (Forces) ders[l] = s * (2.0 * dm);
         if (P.R > 1) {
             vals[L+l] = s * (ksi[l] * dm * dm);
-            ders[L+l] = s * (mult * dm * dm + 2.0 * ksi[l] * dm);
+            if (Forces) ders[L+l] = s * (mult * dm * dm + 2.0 * ksi[l] * dm);
         }
     }
     for (int i = 2; i < P.R; ++i)
         for (int l = 0; l < L; ++l) {
             const int k = i*L+l;
             vals[k] = 2.0 * ksi[l] * vals[k-L] - vals[k-2*L];
-            ders[k] = 2.0 * (mult * vals[k-L] + ksi[l] * ders[k-L]) - ders[k-2*L];
+            if (Forces) ders[k] = 2.0 * (mult * vals[k-L] + ksi[l] * ders[k-L]) - ders[k-2*L];
         }
-    if (P.repuls)
+    if (Forces && P.repuls)
         for (int l = 0; l < L; ++l)
             if (dists[l] <= P.rb_min)
                 for (int i = 0; i < P.R; ++i) ders[i*L+l] = 0.0;
@@ -315,7 +316,7 @@ MLIP_HD inline void mtpr_flat_radial(const MtprFlatPot& P, double d, double* val
 
 //! Contract M radial functions at a time. Two independent dot products
 //! can share each load of the basis without reordering either sum.
-template<int L, int M>
+template<int L, int M, bool Forces>
 MLIP_HD inline void mtpr_flat_contract(const MtprFlatPot& P, int mu, const int* pair,
                                         const double* vals, const double* ders,
                                         double* __restrict__ rsum, size_t n)
@@ -326,18 +327,18 @@ MLIP_HD inline void mtpr_flat_contract(const MtprFlatPot& P, int mu, const int* 
             for (int l = 0; l < L; ++l) {
                 const double c = P.coeffs[pair[l]+(mu+m)*P.R+i];
                 v[m][l] += c * vals[i*L+l];
-                dv[m][l] += c * ders[i*L+l];
+                if (Forces) dv[m][l] += c * ders[i*L+l];
             }
     for (int m = 0; m < M; ++m)
         for (int l = 0; l < L; ++l) {
             rsum[(2*(mu+m))*n+l] = v[m][l];
-            rsum[(2*(mu+m)+1)*n+l] = dv[m][l];
+            if (Forces) rsum[(2*(mu+m)+1)*n+l] = dv[m][l];
         }
 }
 
 //! Combine the basis values and derivatives with each neighbor's own
 //! pair coefficients. No assumptions about the order of species.
-template<int L, bool GRADE>
+template<int L, bool GRADE, bool Forces>
 MLIP_HD inline void mtpr_flat_radial_block(const MtprFlatPot& P, const double* dists,
                                             const int* types, int center,
                                             double* __restrict__ vals, double* __restrict__ ders,
@@ -349,10 +350,10 @@ MLIP_HD inline void mtpr_flat_radial_block(const MtprFlatPot& P, const double* d
         ders = mtpr_flat_aligned(ders);
         if (L == 4) rsum = mtpr_flat_aligned(rsum);
     }
-    mtpr_flat_radials<L>(P, dists, vals, ders);
+    mtpr_flat_radials<L, Forces>(P, dists, vals, ders);
     for (int i = 0; i < L*R; ++i) {
         vals[i] *= P.scaling;
-        ders[i] *= P.scaling;
+        if (Forces) ders[i] *= P.scaling;
     }
     int pair[L];
     for (int l = 0; l < L; ++l) {
@@ -363,9 +364,9 @@ MLIP_HD inline void mtpr_flat_radial_block(const MtprFlatPot& P, const double* d
     int mu = 0;
     if (L > 1)
         for (; mu + 2 <= K; mu += 2)
-            mtpr_flat_contract<L, 2>(P, mu, pair, vals, ders, rsum, n);
+            mtpr_flat_contract<L, 2, Forces>(P, mu, pair, vals, ders, rsum, n);
     for (; mu < K; ++mu)
-        mtpr_flat_contract<L, 1>(P, mu, pair, vals, ders, rsum, n);
+        mtpr_flat_contract<L, 1, Forces>(P, mu, pair, vals, ders, rsum, n);
 }
 
 //! Non-owning arguments shared by the two passes. The host can keep
@@ -397,7 +398,7 @@ MLIP_HD inline int mtpr_flat_work_count(int count)
 //! Fill the per-neighbor tables and the basic moments, returning the
 //! repulsive part of the site energy. With a plan, host columns (including
 //! xyz, gradients, and the radial work arrays) are 32-byte aligned.
-template<bool GRADE, bool Aligned>
+template<bool GRADE, bool Aligned, bool Forces = true>
 MLIP_HD inline double mtpr_flat_prepare(const MtprFlatPot& P, const MtprFlatScratch& S,
                                          const MtprFlatSite& site, const MtprFlatPlan* plan)
 {
@@ -413,8 +414,11 @@ MLIP_HD inline double mtpr_flat_prepare(const MtprFlatPot& P, const MtprFlatScra
     const double* __restrict__ dists = mtpr_flat_aligned<Aligned>(site.dists);
 
     double site_energy = 0.0;
-    for (int j = 0; j < count; ++j) site.gx[j] = site.gy[j] = site.gz[j] = 0.0;
-    if (P.repuls)
+    if (Forces)
+        for (int j = 0; j < count; ++j) site.gx[j] = site.gy[j] = site.gz[j] = 0.0;
+    // The short-range repulsion is independent of the model coefficients.
+    // Its effect on the basis argument is still applied in mtpr_flat_radials.
+    if (Forces && P.repuls)
         for (int j = 0; j < site.count; ++j) {
             const double d = dists[j];
             if (d < P.rb_min) {
@@ -439,7 +443,7 @@ MLIP_HD inline double mtpr_flat_prepare(const MtprFlatPot& P, const MtprFlatScra
 
     const int L = Aligned ? mtpr_flat_radial_width : 1;
     for (int start = 0; start < count; start += L)
-        mtpr_flat_radial_block<L, GRADE>(P, dists+start, site.types+start, site.center,
+        mtpr_flat_radial_block<L, GRADE, Forces>(P, dists+start, site.types+start, site.center,
             S.rb_vals, S.rb_ders, rsum+start, n, GRADE ? basis+start*R : nullptr);
 
     // Per-degree distance powers are shared by all radial functions.
@@ -462,14 +466,16 @@ MLIP_HD inline double mtpr_flat_prepare(const MtprFlatPot& P, const MtprFlatScra
             if (k == 0) {
                 for (int j = 0; j < count; ++j) {
                     val[j] = v[j];
-                    dod[j] = dv[j] / dists[j];
+                    if (Forces) dod[j] = dv[j] / dists[j];
                 }
             } else {
                 for (int j = 0; j < count; ++j) {
                     const double vl = v[j] * ipk[j];
-                    const double der = dv[j] * ipk[j] - k * vl / dists[j];
                     val[j] = vl;
-                    dod[j] = der / dists[j];
+                    if (Forces) {
+                        const double der = dv[j] * ipk[j] - k * vl / dists[j];
+                        dod[j] = der / dists[j];
+                    }
                 }
             }
         }
@@ -483,13 +489,16 @@ MLIP_HD inline double mtpr_flat_prepare(const MtprFlatPot& P, const MtprFlatScra
     return site_energy;
 }
 
-//! Accumulate forces and, if requested, the radial coefficient gradient.
-//! The caller has already written the scalar moments to the linear tail.
-template<bool GRADE, bool Aligned>
+//! Accumulate forces and/or the radial coefficient gradient. The caller
+//! has already written the scalar moments to the linear tail. Standalone
+//! grading adds directly into pre-zeroed rows in neighbor order. A mixed
+//! state can request a site row and a frame sum in the same pass.
+template<bool GRADE, bool Aligned, bool Forces = true>
 MLIP_HD inline void mtpr_flat_finish(const MtprFlatPot& P, const MtprFlatScratch& S,
                                        const MtprFlatSite& site, const MtprFlatPlan* plan,
-                                       double* __restrict__ gradient)
+                                       double* __restrict__ gradient, double* __restrict__ frame = nullptr)
 {
+    static_assert(GRADE || Forces, "No requested derivatives");
     const int C = P.C, K = P.K, R = P.R, max_pow = P.max_aib_pow;
     const int count = mtpr_flat_work_count<Aligned>(site.count);
     const size_t n = mtpr_flat_stride(count);
@@ -499,8 +508,13 @@ MLIP_HD inline void mtpr_flat_finish(const MtprFlatPot& P, const MtprFlatScratch
     const double* const basis = GRADE ? rsum + (2*K+2)*n : nullptr;
     const double* const invpow = GRADE ? basis + R*n : nullptr;
     if (GRADE) {
-        for (int i = 0; i < P.Rsize + C; ++i) gradient[i] = 0.0;
-        gradient[P.Rsize + site.center] = 1.0;
+        if (Forces) {
+            for (int i = 0; i < P.Rsize + C; ++i) gradient[i] = 0.0;
+            gradient[P.Rsize + site.center] = 1.0;
+        } else {
+            gradient[P.Rsize + site.center] += 1.0;
+            if (frame) frame[P.Rsize + site.center] += 1.0;
+        }
         for (size_t j = 0; j < K*n; ++j) rsum[j] = 0.0;
     }
 
@@ -525,6 +539,11 @@ MLIP_HD inline void mtpr_flat_finish(const MtprFlatPot& P, const MtprFlatScratch
         // the same product of powers of the three position components.
         double* angular = GRADE ? rsum + mu*n : nullptr;
         const double* pk = GRADE ? invpow + (ax+ay+az)*n : nullptr;
+        if (!Forces) {
+            for (int j = 0; j < count; ++j)
+                angular[j] += sd * (pk[j] * (p0[j] * p1[j] * p2[j]));
+            continue;
+        }
         switch (4*(ax != 0) + 2*(ay != 0) + (az != 0)) {
 #define MLIP_FLAT_PASS2(X, Y, Z) mtpr_flat_pass2_loop<X, Y, Z, GRADE, Aligned>(count, sd, ax, ay, az, val, dod, p0, p1, p2, \
                                      qx, qy, qz, site.vx, site.vy, site.vz, site.gx, site.gy, site.gz, pk, angular); break
@@ -541,11 +560,15 @@ MLIP_HD inline void mtpr_flat_finish(const MtprFlatPot& P, const MtprFlatScratch
     }
     if (GRADE) {
         for (int j = 0; j < site.count; ++j) {
-            double* __restrict__ g = gradient + (site.center*C + site.types[j])*K*R;
+            const int offset = (site.center*C + site.types[j])*K*R;
+            double* __restrict__ g = gradient + offset;
             for (int mu = 0; mu < K; ++mu) {
                 const double a = rsum[mu*n+j];
-                for (int xi = 0; xi < R; ++xi)
-                    g[mu*R+xi] += a * basis[j*R+xi];
+                for (int xi = 0; xi < R; ++xi) {
+                    const double term = a * basis[j*R+xi];
+                    g[mu*R+xi] += term;
+                    if (!Forces && frame) frame[offset+mu*R+xi] += term;
+                }
             }
         }
     }
@@ -554,8 +577,7 @@ MLIP_HD inline void mtpr_flat_finish(const MtprFlatPot& P, const MtprFlatScratch
 //! Compute one neighborhood's site energy and its derivatives w.r.t. each neighbor.
 //! Keeps the order of the FP64 sums in the general loop of MLMTPR::CalcSiteEnergyDers
 //! (M=1). Compiler options such as FMA contraction can affect the last bits.
-//! All per-neighbor quantities
-//! are kept as columns over the neighbors, the basic moments are the outer loop and the
+//! Per-neighbor quantities are kept as columns. The basic moments are the outer loop and the
 //! neighbors the inner one, so the inner loops run over contiguous arrays and vectorize.
 //! The derivatives are accumulated in a second pass after the backpropagation through
 //! the chain, so the moment Jacobian is never stored.

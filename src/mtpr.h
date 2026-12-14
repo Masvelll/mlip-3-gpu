@@ -59,9 +59,16 @@ protected:
                               bool grade, FlatWork& work, MtprFlatScratch& scratch);
     std::vector<FlatWork> flat_batch_;
     std::vector<double> flat_batch_chain_;
-    template<int B>
+    bool CanBatch(MtprFlatPot& P);
+    struct BatchOutput {
+        SiteResult* results;   // MD and CalcEFS
+        ActiveGrade* grade;    // optional fused MD grading
+        double* energy_row;    // standalone grading
+        double* site_rows;
+    };
+    template<int B, bool Forces>
     void CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int count,
-                       int first, ActiveGrade* grade, SiteResult* results);
+                       int first, const BatchOutput& out);
     bool CalcSiteBatch(const Neighborhood* sites, int count, int first,
                        ActiveGrade* grade, SiteResult* results) override;
     std::vector<double> grad_scratch_;                                      //Work arrays of AccumulateCombinationGradFlat
@@ -125,6 +132,7 @@ public:
     void CalcEFSForGrad(Configuration& cfg) override;                       //CalcEFS keeping the moments of each site for the next AccumulateEFSCombinationGrad
     // Paired evaluation for the final training report and energy-only selection.
     void CalcEFSAndEnergyGrad(Configuration& cfg, std::vector<double>& gradient);
+    bool CalcGradeRows(const std::vector<Neighborhood>& sites, double* energy_row, double* site_rows) override;
     void AccumulateEFSCombinationGrad(Configuration& cfg,                   //Skips the site energies and their derivatives, and reuses the moments kept by CalcEFSForGrad
                                       double ene_weight,
                                       const std::vector<Vector3>& frc_weights,
