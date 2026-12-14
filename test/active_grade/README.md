@@ -5,6 +5,10 @@ Use an MTP that contains a saved active set. A fit from scratch defaults to
 you load a state. Check the weights printed during startup, especially for
 older potentials and files with a `.mtp` suffix.
 
+[CPU benchmarks](CPU_OPTIMIZATION.md) compare plain MD, graded MD and
+standalone grading on Xeon E5-2695 v2, EPYC 7713 and EPYC 9554. They
+include strong scaling through 24 ranks on all three and 64 on the 7713.
+
 ## Running MD
 
 Build both the library and the matching LAMMPS pair style as in
@@ -71,6 +75,14 @@ selection and never updates that matrix during fixed-state MD.
 * For neighborhood grading, project each site row against the inverse and
   take its maximum absolute coefficient. CPU batches rows for BLAS and skips
   known-zero radial blocks for sufficiently sparse multispecies models.
+  With MPI 3 or later and an inverse of at least 1 MiB, CPU ranks on a node
+  can read the same snapshot. Look for `MLIP: node-shared inverse` at startup.
+  This uses one extra inverse per node. The original matrices remain private
+  for updates. Ranks check for identical contents at setup. A reset, reload
+  or row swap invalidates the snapshot. No shared-memory synchronization is
+  needed during a timestep. Set `MLIP_SHARED_INVERSE=0` to opt out or
+  `MLIP_SHARED_INVERSE=1` to try it even for a small matrix. Both paths use
+  the same arithmetic. Single-rank runs and configuration-only states skip it.
   CUDA keeps the inverse resident and computes tiled row maxima on device.
   Only site maxima are returned. The derivative workspace is bounded to
   32 MiB of rows per stream for ordinary model sizes. A full MLIP
@@ -87,8 +99,11 @@ selection and never updates that matrix during fixed-state MD.
   atom order and preserve the ghost atoms of a fragment. Periodic wrapping
   of whole frames is allowed.
 * `MLIP_ACTIVE_DIRECT=0` selects the general grading path for debugging.
-  Combine it with `gpu=false` for the CPU reference. Optional
-  `MLIP_GPU_DEVICE_LIST=1` requests GPU-built neighbor lists under the usual
+  Combine it with `gpu=false` for the CPU reference. To exercise the
+  optimized CPU grade calculation separately from the MD force evaluation,
+  use `MLIP_LAMMPS_DIRECT=0 MLIP_ACTIVE_DIRECT=1`. The default GNU build
+  also supports [disabling runtime AVX dispatch](../../INSTALL.md).
+  Set `MLIP_GPU_DEVICE_LIST=1` to request GPU-built neighbor lists under the usual
   standalone atomic pair restrictions. The opt-in fast arithmetic of
   `MLIP_GPU_INFER_FAST` is disabled during extrapolation control.
 
@@ -98,6 +113,10 @@ Run the following commands from the repository root, substituting your
 MPI binaries. Multi-node runs need a shared writable `TMPDIR`. Set `MPIEXEC`
 to the launcher and its options if `mpiexec -n N` is unsuitable. Use one
 directory per simultaneous test.
+On a single node with Intel MPI 5, use
+`export MPIEXEC="mpiexec.hydra -bootstrap fork"` if `mpiexec` expects
+an MPD daemon. For a multi-node Slurm allocation use the Slurm bootstrap
+instead of `fork`.
 
 ```bash
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -117,8 +136,47 @@ CPU fallback. The ordinary `make test` suite
 also checks the full derivative vector, single-site grading, reference
 geometry and two successive active-set updates with a stand-in trainer.
 The stress-only test allows summation roundoff up to 1e-13 times
-\`1 + abs(reference)\` because strain directions combine bonds in a different
+`1 + abs(reference)` because strain directions combine bonds in a different
 order from the full force-derivative calculation.
+
+The [shared inverse test](shared_inverse.cpp) needs an MPI-3 CPU build
+and four or more ranks on a single node with shared memory available.
+This example uses the bundled BLAS and a fresh scratch directory.
+
+```bash
+work=$(mktemp -d)
+mpicxx -O2 -std=c++11 -DMLIP_MPI -DMLIP_EMBEDDED_BLAS -Isrc -Iblas/cblas \
+    test/active_grade/shared_inverse.cpp lib/lib_mlip_interface.a \
+    -lgfortran -ldl -o "$work/shared_inverse"
+cp test/self-test/MTP9fitted.mtp "$work/"
+read -r -a launcher <<< "${MPIEXEC:-mpiexec}"
+(cd "$work" && "${launcher[@]}" -n 7 ./shared_inverse)
+```
+
+It tests differently ordered MPI subgroups, conflicting rank settings,
+different active sets on the same node, matrix updates and repeated teardown.
+
+The [CUDA derivative test](device_rows.cpp) checks every coefficient of
+each site's energy derivative against the general CPU calculation. It also
+checks the summed derivative, site grades, forces, energies and virial for
+an uneven batch split across streams. It assigns synthetic coefficients
+in memory and leaves the input templates unchanged.
+
+This example uses one GPU and an MPI CUDA build with AVX and MKL. Use the
+same compilation and link flags as your library. Set `CUDA_HOME` and
+`MKLROOT` to the corresponding installations.
+
+```bash
+work=$(mktemp -d)
+mpicxx -O3 -std=c++11 -mavx -DMLIP_MPI -DMLIP_CUDA -DMLIP_INTEL_MKL \
+    -Isrc -I"$MKLROOT/include" -I"$CUDA_HOME/include" \
+    test/active_grade/device_rows.cpp lib/lib_mlip_interface.a \
+    -L"$MKLROOT/lib/intel64" -Wl,-rpath,"$MKLROOT/lib/intel64" -lmkl_rt \
+    -L"$CUDA_HOME/lib64" -L"$CUDA_HOME/lib" \
+    -Wl,-rpath,"$CUDA_HOME/lib64:$CUDA_HOME/lib" -lcudart -ldl -o "$work/device_rows"
+read -r -a launcher <<< "${MPIEXEC:-mpiexec}"
+"${launcher[@]}" -n 1 "$work/device_rows" MTP_templates/{06,10,14,18,22,26}.almtp
+```
 
 ### Checking an existing trajectory
 
@@ -160,8 +218,31 @@ appropriate before using a new system. The script uses a temporary directory
 and suppresses output samples and stops for timing. See [measurements and
 limitations](RESULTS.md) for all tested cases.
 
-For [CPU scaling from 1 to 24 ranks](CPU_SCALING.md), compare the same
-system at each rank count. The optional `--grade-probe` argument adds a
-separate measurement of the general CPU grade evaluator on one fixed
-frame. The added cost in MD is the difference between graded and plain
-loop times. The combined MD path shares work between grades and forces.
+For comparisons across machines or MPI sizes, generate the starting state
+once with `write_data start.data nocoeff` after creating velocities. Use
+the same file for each run. LAMMPS can generate slightly different velocities
+from the same seed across systems. With `--initial-data` the driver reads
+the supplied periodic atomic data, including masses and velocities, without
+displacing atoms or assigning velocities again.
+
+```bash
+python3 test/active_grade/benchmark.py /path/to/lmp --model state.almtp \
+    --initial-data start.data --ranks 24 --steps 40
+```
+
+For [CPU scaling](CPU_OPTIMIZATION.md), compare the same system at each
+rank count. The optional [grade probe](CPU_SCALING.md#timing-a-model)
+measures `CfgSampling::Grade` on a fixed frame. The added cost in MD is
+the difference between graded and plain loop times. The combined MD path
+shares work between grades and forces.
+
+```bash
+python3 test/active_grade/benchmark.py /path/to/lmp --old /path/to/old_lmp \
+    --grade-probe /path/to/probe --old-grade-probe /path/to/old_probe \
+    --ranks 24 --steps 40
+```
+
+`--old` compares both plain and graded runs. The two probes must use
+matching versions of the MLIP headers and libraries for their respective
+LAMMPS builds. The driver reports the difference between their initial grades.
+Use the replay check above for comparing entire trajectories.

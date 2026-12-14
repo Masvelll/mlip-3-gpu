@@ -1,5 +1,8 @@
 # CPU scaling of active grading in LAMMPS
 
+These are the earlier measurements for `f4352fe`. For the optimized
+CPU kernels, see [Xeon and EPYC comparisons](CPU_OPTIMIZATION.md).
+
 On one node with two 12-core Xeon E5-2695 v2 CPUs, going from 1 to 24
 MPI ranks sped up **graded MD by 19.15×** across the 21 cases in the
 [MD benchmark suite](RESULTS.md). The 12 cases using the default

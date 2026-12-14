@@ -1,5 +1,9 @@
 # MD with an extrapolation grade on every evaluation
 
+For newer CPU results on AMD and Intel systems, see
+[CPU optimization and strong scaling](CPU_OPTIMIZATION.md).
+The CPU and CUDA comparison below covers the original combined evaluator.
+
 The [complete table](RESULTS.csv) compares the original branch
 `perf/mps-chain-layout` at `bb426a8` with `perf/active-grade` at `f533b91`.
 The unit of work is a complete LAMMPS NVE timestep, including force evaluation,
