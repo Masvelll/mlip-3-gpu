@@ -5,6 +5,7 @@
 #include "common/blas.h"
 #include "common/double_vector.h"
 #include "common/multidimensional_arrays.h"
+#include <algorithm>
 #include <cstring>
 
 namespace grade_projection {
@@ -50,15 +51,46 @@ inline void Block(const double* rows, const double* inverse, double* output,
 
 template<class Word, int Words>
 inline void Panel(const double* rows, const double* inverse, double* output,
-                  int length, int stride, int columns, bool add)
+                  int length, int stride, int columns, bool add, int count)
 {
     // Two vectors per column leave registers for the factors.
+    const int height = Words * sizeof(Word) / sizeof(double);
     const int width = 6;
     int j = 0;
     for (; j+width <= columns; j += width)
-        Block<Word, Words, width>(rows, inverse+j*stride, output+j, length, stride, columns, add);
+        for (int i = 0; i < count; i += height)
+            Block<Word, Words, width>(rows+i*length, inverse+j*stride, output+i*columns+j,
+                                      length, stride, columns, add);
     for (; j < columns; ++j)
-        Block<Word, Words, 1>(rows, inverse+j*stride, output+j, length, stride, columns, add);
+        for (int i = 0; i < count; i += height)
+            Block<Word, Words, 1>(rows+i*length, inverse+j*stride, output+i*columns+j,
+                                  length, stride, columns, add);
+}
+
+// Keep a few columns of the inverse hot across several blocks of site
+// rows. This matters when all MPI ranks stream their own inverse. Never
+// split a dot product or include a padding row in the maximum.
+template<class Word, int Words>
+inline int Packed(const double* rows, const double* inverse, Array2D& out, Array2D& scratch,
+                  int stride, int length, bool add, int first)
+{
+    const int height = Words * sizeof(Word) / sizeof(double);
+    const int full = (out.size1-first)/height * height;
+    if (!full) return first;
+    const int capacity = std::min(full, 16*height);
+    if (scratch.size1*scratch.size2 < capacity*length)
+        scratch.resize(capacity, length);
+    double* packed = scratch.data();
+    const int end = first + full;
+    for (int base = first; base < end; base += capacity) {
+        const int count = std::min(capacity, end-base);
+        for (int i = 0; i < count; i += height)
+            for (int k = 0; k < length; ++k)
+                for (int r = 0; r < height; ++r)
+                    packed[i*length+k*height+r] = rows[(base+i+r)*stride+k];
+        Panel<Word, Words>(packed, inverse, out.data()+base*out.size2, length, stride, out.size2, add, count);
+    }
+    return end;
 }
 #endif
 
@@ -68,21 +100,13 @@ inline void Multiply(double* rows, double* inverse, Array2D& out, Array2D& scrat
                      int stride, int length, bool add = false)
 {
 #if defined(MLIP_EMBEDDED_BLAS) || defined(MLIP_NOBLAS) || defined(_WIN32)
-    const int height = 2 * sizeof(MlipDoubleVector) / sizeof(double);
     const int cols = out.size2;
-    int i = 0;
-    if (out.size1 >= height && (scratch.size1 < length || scratch.size2 != height))
-        scratch.resize(length, height);
-    for (; i+height <= out.size1; i += height) {
-        double* packed = scratch.data();
-        for (int k = 0; k < length; ++k)
-            for (int r = 0; r < height; ++r)
-                packed[k*height+r] = rows[(i+r)*stride+k];
-        Panel<MlipDoubleVector, 2>(packed, inverse, out.data()+i*cols, length, stride, cols, add);
-    }
-    // A single frame row and the tail of a site batch need no packing.
-    for (; i < out.size1; ++i)
-        Panel<double, 1>(rows+i*stride, inverse, out.data()+i*cols, length, stride, cols, add);
+    int i = Packed<MlipDoubleVector, 2>(rows, inverse, out, scratch, stride, length, add, 0);
+    if (sizeof(MlipDoublePair) > sizeof(double) && i+1 < out.size1)
+        i = Packed<MlipDoublePair, 1>(rows, inverse, out, scratch, stride, length, add, i);
+    // A single frame row or one remaining site needs no packing.
+    if (i < out.size1)
+        Panel<double, 1>(rows+i*stride, inverse, out.data()+i*cols, length, stride, cols, add, 1);
 #else
     BLAS_M3_equal_M1_mult_M2T(rows, inverse, out.data(), out.size1, out.size2, length, stride, add);
 #endif
