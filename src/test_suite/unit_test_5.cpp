@@ -556,6 +556,16 @@ bool utest_mtprp1()
 bool utest_mtprp2()
 {
     MLMTPR mtpr("learned.mtp");
+    // The objective and its derivative take separate paths during training.
+    // A caller asking only for the penalty supplies no gradient storage.
+    double loss_only = 0.5, loss_with_grad = 0.5;
+    Array1D gradient;
+    mtpr.AddPenaltyGrad(1.e-6, loss_only, nullptr);
+    mtpr.AddPenaltyGrad(1.e-6, loss_with_grad, &gradient);
+    if (gradient.size() != size_t(mtpr.CoeffCount()) ||
+        !(fabs(loss_only - loss_with_grad) <= 1.e-12 * (1 + fabs(loss_only))))
+        FAIL("Inconsistent penalties with and without a gradient");
+
 	map<string,string> mapp;
 	mapp["save_to"] = "temp/Trained.mtp_";
     MTPR_trainer nlr(&mtpr,mapp);//, 1, 1, 0);

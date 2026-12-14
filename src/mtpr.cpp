@@ -2292,8 +2292,14 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
     const int R = p_RadialBasis->size;
     const int M = mbasis_size;
 
-    if (out_penalty_grad_accumulator != nullptr)
+    // A loss-only call passes no vector. Resolve its storage once inside
+    // the guard. ICC 19 can hoist the vector's data load out of the
+    // guarded inner loops and dereference a null vector at -O3.
+    double* gradient = nullptr;
+    if (out_penalty_grad_accumulator != nullptr) {
         out_penalty_grad_accumulator->resize(CoeffCount());
+        gradient = out_penalty_grad_accumulator->data();
+    }
 
 	//this normalizes the sum of squares of coefficients in C*C*R dimensions to 1 for each K
     for (int k = 0; k < K; k++)
@@ -2311,14 +2317,14 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
 
         out_penalty_accumulator += coeff * (norm - 1) * (norm - 1);
 
-        if (out_penalty_grad_accumulator != nullptr)
+        if (gradient)
             for (int i = 0; i < C; i++)
                 for (int j = 0; j < C; j++)
                     for (int l = 0; l < R; l++)
                         for (int beta = 0; beta < M; beta++)
                             for (int gamma = 0; gamma < M; gamma++) {
                                 int idx = (i*C + j)*K*R*M*M + M*M*(k*R + l) + beta*M + gamma;
-                                (*out_penalty_grad_accumulator)[idx] += coeff * 4 * (norm - 1) * regression_coeffs[idx];
+                                gradient[idx] += coeff * 4 * (norm - 1) * regression_coeffs[idx];
                             }
     }
 
@@ -2340,7 +2346,7 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
 
             out_penalty_accumulator += coeff * scal*scal;
 
-            if (out_penalty_grad_accumulator != nullptr)
+            if (gradient)
                 for (int i = 0; i < C; i++)
                     for (int j = 0; j < C; j++)
                         for (int l = 0; l < R; l++)
@@ -2348,8 +2354,8 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
                                 for (int gamma = 0; gamma < M; gamma++) { 
                                     int idx1 = (i*C + j)*K*R*M*M + M*M*(k1*R + l) + beta*M + gamma;
                                     int idx2 = (i*C + j)*K*R*M*M + M*M*(k2*R + l) + beta*M + gamma;
-                                    (*out_penalty_grad_accumulator)[idx1] += coeff * 2 * scal*regression_coeffs[idx2];
-                                    (*out_penalty_grad_accumulator)[idx2] += coeff * 2 * scal*regression_coeffs[idx1];
+                                    gradient[idx1] += coeff * 2 * scal*regression_coeffs[idx2];
+                                    gradient[idx2] += coeff * 2 * scal*regression_coeffs[idx1];
                                 }
         }
 
@@ -2358,9 +2364,9 @@ void MLMTPR::AddPenaltyGrad(const double coeff,                             // M
 		out_penalty_accumulator+=linear_coeffs(i)*linear_coeffs(i)*reg_vector[i];
 
 	//contribution from regularization of SLAE matrix
-	if (out_penalty_grad_accumulator != nullptr)
-    	for (int i=0; i<LinSize();i++)
-    		(*out_penalty_grad_accumulator)[Rsize()+i]+=2*linear_coeffs(i)*reg_vector[i];
+    if (gradient)
+        for (int i = 0; i < LinSize(); ++i)
+            gradient[Rsize()+i] += 2*linear_coeffs(i)*reg_vector[i];
 		
 }
 
