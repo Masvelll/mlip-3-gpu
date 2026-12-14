@@ -39,9 +39,18 @@ __device__ void mtpr_grade_row(const MtprFlatPot& p, int tc, const int* type, in
         for (int k = tid; k < p.C*p.K*n; k += nt) {
             const int xi = k % n, pair = k/n, mu = pair % p.K, tn = pair / p.K;
             double sum = 0;
-            for (int j = 0; j < count; ++j)
-                if (p.C == 1 || type[j] == tn)
+            // Keep each dot product in neighbor order. Load independent
+            // operands together, and skip type lookups in a single species.
+            if (p.C == 1) {
+                #pragma unroll 4
+                for (int j = 0; j < count; ++j)
                     sum += angular[mu*cap+j]*basis[xi*cap+j];
+            } else {
+                #pragma unroll 4
+                for (int j = 0; j < count; ++j)
+                    if (type[j] == tn)
+                        sum += angular[mu*cap+j]*basis[xi*cap+j];
+            }
             gradient[first + pair*p.R + base+xi] = sum;
         }
         __syncthreads();

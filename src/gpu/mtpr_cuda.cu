@@ -344,35 +344,33 @@ static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt, bool wsg = false,
     return sizeof(double) * ((vsize * nval + 7) / 8 + 12) + sizeof(int) * 2 * (size_t)cnt;
 }
 
-//! Radial basis of the block kernel in its value type: FP64 is mtpr_flat_radial itself, FP32 the
-//! same operations in floats.
-__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, double d, double* vals, double* ders)
+//! Keep the two scalar recurrences separate on device. Interleaving values
+//! and derivatives as in the CPU SIMD loop extends register lifetimes in
+//! the fused grade kernel and can reduce the number of resident blocks.
+template<class T>
+__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, T d, T* vals, T* ders)
 {
-    mtpr_flat_radial(P, d, vals, ders);
-}
-__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, float d, float* vals, float* ders)
-{
-    const float rb_min = (float)P.rb_min, rb_max = (float)P.rb_max;
+    const T rb_min = T(P.rb_min), rb_max = T(P.rb_max);
     const bool frozen = P.repuls && d <= rb_min;
     if (frozen) d = rb_min;
 
-    const float mult = 2.0f / (rb_max - rb_min);
-    const float ksi  = (2.0f * d - (rb_min + rb_max)) / (rb_max - rb_min);
-    const float dm   = d - rb_max;
-    const float s    = (float)P.rb_scaling;
+    const T mult = T(2) / (rb_max - rb_min);
+    const T ksi  = (T(2) * d - (rb_min + rb_max)) / (rb_max - rb_min);
+    const T dm   = d - rb_max;
+    const T s    = T(P.rb_scaling);
 
     vals[0] = s * (dm * dm);
     if (P.R > 1) vals[1] = s * (ksi * dm * dm);
     for (int i = 2; i < P.R; i++)
-        vals[i] = 2.0f * ksi * vals[i - 1] - vals[i - 2];
+        vals[i] = T(2) * ksi * vals[i - 1] - vals[i - 2];
 
-    ders[0] = s * (2.0f * dm);
-    if (P.R > 1) ders[1] = s * (mult * dm * dm + 2.0f * ksi * dm);
+    ders[0] = s * (T(2) * dm);
+    if (P.R > 1) ders[1] = s * (mult * dm * dm + T(2) * ksi * dm);
     for (int i = 2; i < P.R; i++)
-        ders[i] = 2.0f * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
+        ders[i] = T(2) * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
 
     if (frozen)
-        for (int i = 0; i < P.R; i++) ders[i] = 0.0f;
+        for (int i = 0; i < P.R; i++) ders[i] = T(0);
 }
 
 //! With eight basis functions the two small arrays and the contraction
@@ -1396,8 +1394,6 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         c.max_shmem = optin - (int)fa.sharedSizeBytes;
         if (c.max_shmem > fa.maxDynamicSharedSizeBytes)
             CUDA_CHECK(cudaFuncSetAttribute(c.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, c.max_shmem));
-        c.regs = fa.numRegs;
-        c.local = (int)fa.localSizeBytes;
         max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
         if (sampling) {
             c.grade_fn = c.v->wsg ? (tiled ? mtpr_grade_global<TILED_ROWS> : mtpr_grade_global<ORDINARY_ROWS>)
@@ -1408,6 +1404,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
                 CUDA_CHECK(cudaFuncSetAttribute(c.grade_fn, cudaFuncAttributeMaxDynamicSharedMemorySize, c.max_shmem));
             max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
         }
+        // Report the same kernel that the occupancy calculation below uses.
+        c.regs = fa.numRegs;
+        c.local = (int)fa.localSizeBytes;
     }
     // registers cap the block size; a larger one would fail to launch
     if (P->tpb > max_tpb) {
