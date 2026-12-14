@@ -1,32 +1,9 @@
 /* MLIP is released under the BSD 2-Clause License, see the LICENSE file. */
 #include "mtpr.h"
 #include "active_grade.h"
-#include "common/double_vector.h"
+#include "mtpr_batch_kernels.h"
 #include <algorithm>
-#include <cstring>
-#include <type_traits>
 #include <typeinfo>
-
-namespace {
-// Rows are aligned and contiguous over B independent atoms. The CPU can
-// share each product instruction's indices and coefficient between atoms,
-// even if their neighborhoods differ in size, types or order.
-template<int B> struct SiteBlock
-{
-    using Word = typename std::conditional<B == 2, MlipDoublePair, MlipDoubleVector>::type;
-    static const int width = B;
-    static Word load(const double* src)
-    {
-        Word v;
-        std::memcpy(&v, mtpr_flat_aligned<true, sizeof(Word)>(src), sizeof(v));
-        return v;
-    }
-    static void store(double* dst, Word v)
-    {
-        std::memcpy(mtpr_flat_aligned<true, sizeof(Word)>(dst), &v, sizeof(v));
-    }
-};
-}
 
 // A batch shares just the product chain. Each site keeps its own radial
 // tables until the derivative pass. The single-site moment buffers are
@@ -37,6 +14,14 @@ void MLMTPR::CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int 
 {
     ActiveGrade* const grade = out.grade;
     const MtprFlatChain chain = FlatChain();
+#ifdef MLIP_DISPATCH_AVX
+    const auto& ops = mlip_use_avx() ? mtpr_avx_kernels : batch_kernels;
+#else
+    constexpr const auto& ops = batch_kernels;
+#endif
+    const auto prepare = !Forces ? ops.rows : grade ? ops.graded : ops.energy;
+    const auto finish = !Forces ? ops.gradients : grade ? ops.forces_graded : ops.forces;
+    const auto gather = B == 2 ? ops.pair : B == 4 ? ops.four : ops.eight;
     struct Prepared {
         MtprFlatSite site;
         MtprFlatScratch scratch;
@@ -55,17 +40,16 @@ void MLMTPR::CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int 
         auto& w = batch[s];
         const bool gradients = !Forces || grade;
         w.site = BindFlatSite(sites[s], P, plan, gradients, flat_batch_[s], w.scratch);
-        w.energy = gradients ? mtpr_flat_prepare<true, true, Forces>(P, w.scratch, w.site, &plan)
-                             : mtpr_flat_prepare<false, true>(P, w.scratch, w.site, &plan);
+        w.energy = prepare(P, w.scratch, w.site, &plan);
         for (int i = 0; i < P.aib_count; ++i) m[B*i+s] = w.scratch.moment_vals[i];
     }
 
-    mtpr_flat_gather<SiteBlock<B>>(chain.fw, m, m, m);
+    gather(chain.fw, m, m, m);
     const int linear = P.Rsize + P.C;
     for (int i = 0; i < P.alpha_scalar_moments; ++i)
         for (int s = 0; s < B; ++s)
             d[B*P.amm[i]+s] = P.coeffs[linear+i];
-    mtpr_flat_gather<SiteBlock<B>>(chain.bw, d, d, m);
+    gather(chain.bw, d, d, m);
 
     // Keep ownership, compensation and any grade row flushes in ilist order.
     for (int s = 0; s < count; ++s) {
@@ -83,7 +67,7 @@ void MLMTPR::CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int 
                 row[linear+i] += moment;
                 if (frame) frame[linear+i] += moment;
             }
-            mtpr_flat_finish<true, true, false>(P, w.scratch, w.site, &plan, row, frame);
+            finish(P, w.scratch, w.site, &plan, row, frame);
             continue;
         }
 
@@ -94,12 +78,8 @@ void MLMTPR::CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int 
             w.energy += P.coeffs[linear+i] * moment;
             if (grade) gradient[linear+i] = moment;
         }
-        if (grade) {
-            mtpr_flat_finish<true, true>(P, w.scratch, w.site, &plan, gradient);
-            grade->FinishSite(center, first+s);
-        } else {
-            mtpr_flat_finish<false, true>(P, w.scratch, w.site, &plan, nullptr);
-        }
+        finish(P, w.scratch, w.site, &plan, gradient, nullptr);
+        if (grade) grade->FinishSite(center, first+s);
         out.results[s] = {w.energy, w.site.gx, w.site.gy, w.site.gz};
     }
 }

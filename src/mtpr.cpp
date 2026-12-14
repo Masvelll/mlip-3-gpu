@@ -1083,7 +1083,8 @@ MtprFlatSite MLMTPR::BindFlatSite(const Neighborhood& nbh, const MtprFlatPot& P,
     // have a multiple of four doubles, even for an odd basis or list size.
     const int count = nbh.count;
     const size_t m = mtpr_flat_stride(count);
-    const size_t rb = (size_t(mtpr_flat_radial_width) * P.R + 3) & ~size_t(3);
+    // Provide room for four lanes even if the build selects AVX at runtime.
+    const size_t rb = size_t(4)*P.R;
     const size_t columns = 7 + mtpr_flat_nbr_scratch(P, &plan) + (grade ? P.R + P.max_aib_pow : 0);
     const size_t total = 8 + 2*rb + columns*m;
     if (work.storage.size() < total) work.storage.resize(total);
@@ -1108,7 +1109,7 @@ MtprFlatSite MLMTPR::BindFlatSite(const Neighborhood& nbh, const MtprFlatPot& P,
     }
     // Duplicate valid inputs only in the unused SIMD lanes. A site with
     // no neighbors has zero lanes, so the first entry is never accessed.
-    for (int j = count; j < mtpr_flat_work_count<true>(count); ++j) {
+    for (size_t j = count; j < m; ++j) {
         vx[j] = vx[0];
         vy[j] = vy[0];
         vz[j] = vz[0];

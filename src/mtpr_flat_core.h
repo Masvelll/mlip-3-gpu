@@ -135,6 +135,24 @@ MLIP_HD inline T* mtpr_flat_aligned(T* p)
     return p;
 }
 
+//! Non-owning arguments shared by the two passes. The host can keep
+//! several prepared sites alive while evaluating their product chains.
+struct MtprFlatSite
+{
+    int count, center;
+    const double *vx, *vy, *vz, *dists;
+    const int* types;
+    double *gx, *gy, *gz;
+};
+
+// Compile just the numeric functions in a separate namespace for the
+// optional AVX target. POD arguments and the scratch layout stay shared.
+#ifdef MLIP_BUILD_AVX_KERNELS
+#pragma GCC push_options
+#pragma GCC target("avx")
+namespace mlip_avx {
+#endif
+
 //! Sum B independent basic moments in neighbor order. Keep the sums in
 //! registers, without storing and rereading a column of terms per moment.
 template<int B, bool Aligned>
@@ -369,20 +387,10 @@ MLIP_HD inline void mtpr_flat_radial_block(const MtprFlatPot& P, const double* d
         mtpr_flat_contract<L, 1, Forces>(P, mu, pair, vals, ders, rsum, n);
 }
 
-//! Non-owning arguments shared by the two passes. The host can keep
-//! several prepared sites alive while evaluating their product chains.
-struct MtprFlatSite
-{
-    int count, center;
-    const double *vx, *vy, *vz, *dists;
-    const int* types;
-    double *gx, *gy, *gz;
-};
-
 // Compute independent columns in complete SIMD blocks. Reductions,
 // repulsion, force scatter and gradient contractions only visit real
 // neighbors. BindFlatSite fills the last block from a valid neighbor.
-#if defined(__AVX__)
+#if defined(__AVX__) || defined(MLIP_BUILD_AVX_KERNELS)
 const int mtpr_flat_radial_width = 4;
 #else
 const int mtpr_flat_radial_width = 2;
@@ -646,5 +654,10 @@ MLIP_HD inline void mtpr_flat_site(
             gradient[lin + C + i] = S.moment_vals[P.amm[i]];
     mtpr_flat_finish<GRADE, Aligned>(P, S, site, plan, gradient);
 }
+
+#ifdef MLIP_BUILD_AVX_KERNELS
+} // namespace mlip_avx
+#pragma GCC pop_options
+#endif
 
 #endif // MLIP_MTPR_FLAT_CORE_H
