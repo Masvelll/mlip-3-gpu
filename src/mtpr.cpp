@@ -15,57 +15,65 @@ using namespace std;
 
 void MLMTPR::Load(const string& filename)
 {
-    grad_cache_cfg_ = nullptr;
-    alpha_count = 0;
-
     ifstream ifs(filename);
     if (!ifs.is_open())
         ERROR((string)"Cannot open " + filename);
 
-    char tmpline[1000];
     string tmpstr;
-
-    ifs.getline(tmpline, 1000);
-    int len = (int)((string)tmpline).length();
-    if (tmpline[len - 1] == '\r')   // Ensures compatibility between Linux and Windows line endings
-        tmpline[len - 1] = '\0';
-
-    if ((string)tmpline != "MTP")
+    auto header = [&]() {
+        string line;
+        getline(ifs, line);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return line;
+    };
+    if (header() != "MTP")
         ERROR("Can read only MTP format potentials");
+    if (header() != "version = 1.1.0")
+        ERROR("MTP file must have version \"1.1.0\"");
 
-        // version reading block
-        ifs.getline(tmpline, 1000);
-        len = (int)((string)tmpline).length();
-        if (tmpline[len - 1] == '\r')   // Ensures compatibility between Linux and Windows line endings
-            tmpline[len - 1] = '\0';
-        if ((string)tmpline != "version = 1.1.0")
-            ERROR("MTP file must have version \"1.1.0\"");
+    // Loading a selection state may reuse an existing model. Optional
+    // fields must start from the same defaults as a fresh model.
+    ReleaseBasis();
+    grad_cache_cfg_ = nullptr;
+    alpha_count = 0;
+    scaling = 1.0;
+    mbasis_size = 1;
+    pot_desc.clear();
+    mbasis_type.clear();
+    atomic_numbers.clear();
+    reg_vector.clear();
+    cfg_magnetic_basis_val.resize(0, 0);
+    cfg_magnetic_basis_der.resize(0, 0);
+    // These arrays otherwise resize only when the neighbor count changes.
+    moment_ders.resize(0, 0, 0);
+    basis_ders.resize(0, 0, 0);
+    moment_jacobian_.resize(0, 0, 0);
 
-        // name/description reading block
+    // name/description reading block
+    ifs >> tmpstr;
+    if (tmpstr == "potential_name") // optional
+    {
+        ifs.ignore(2);
+        ifs >> pot_desc;
         ifs >> tmpstr;
-        if (tmpstr == "potential_name") // optional 
-        {
-            ifs.ignore(2);
-            ifs >> pot_desc;
-            ifs >> tmpstr;
-        }
+    }
 
-        if (tmpstr == "scaling") // optional 
-        {
-            ifs.ignore(2);
-            ifs >> scaling;
-            ifs >> tmpstr;
-        }
+    if (tmpstr == "scaling") // optional
+    {
+        ifs.ignore(2);
+        ifs >> scaling;
+        ifs >> tmpstr;
+    }
 
-        if (tmpstr == "species_count")
-        {
-            ifs.ignore(2);
-            ifs >> species_count;
-            ifs >> tmpstr;
+    if (tmpstr == "species_count")
+    {
+        ifs.ignore(2);
+        ifs >> species_count;
+        ifs >> tmpstr;
 
-        }
-        else
-            species_count=0;
+    }
+    else
+        species_count=0;
 
     if (tmpstr == "potential_tag")
     {
@@ -859,18 +867,23 @@ void MLMTPR::MemAlloc()
 	reg_vector.resize(alpha_scalar_moments+species_count); 			//resize the regularization vector
 }
 
+void MLMTPR::ReleaseBasis()
+{
+    delete[] alpha_moment_mapping;
+    delete[] alpha_index_times;
+    delete[] alpha_index_basic;
+    delete p_RadialBasis;
+    delete p_MagneticBasis;
+    alpha_moment_mapping = nullptr;
+    alpha_index_times = nullptr;
+    alpha_index_basic = nullptr;
+    p_RadialBasis = nullptr;
+    p_MagneticBasis = nullptr;
+}
+
 MLMTPR::~MLMTPR()
 {
-    if (alpha_moment_mapping != NULL) delete[] alpha_moment_mapping;
-    if (alpha_index_times != NULL) delete[] alpha_index_times;
-    if (alpha_index_basic != NULL) delete[] alpha_index_basic;
-
-    alpha_moment_mapping = NULL;
-    alpha_index_times = NULL;
-    alpha_index_basic = NULL;
-
-    if (p_RadialBasis!=NULL)
-    delete p_RadialBasis;
+    ReleaseBasis();
 }
 
 // Groups of mtpr_flat_gather from the terms of each destination, in order, and the destinations' dependency levels

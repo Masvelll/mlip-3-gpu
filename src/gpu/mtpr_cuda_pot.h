@@ -2,7 +2,7 @@
  *   Released under the BSD 2-Clause License, see the LICENSE file.
  *
  *   Production GPU-backed MLMTPR. Builds flat tables, uploads them to the
- *   device once at construction (with cudaSetDevice(rank % deviceCount)), and overrides
+ *   device once per model load (with cudaSetDevice(rank % deviceCount)), and overrides
  *   CalcEFS to evaluate all neighborhoods of a configuration on the GPU. Neighbor vectors
  *   are sent as (atom index, lattice shift) and rebuilt from positions on the device;
  *   forces/stresses are scattered on the device. If some neighbor vector is not a lattice
@@ -25,6 +25,7 @@ public:
     explicit MLMTPR_cuda(const std::string& fnm, bool fp32 = false, bool sampling = false);
     ~MLMTPR_cuda() override;
 
+    void Load(const std::string& filename) override;
     void CalcEFS(Configuration& cfg) override;
 
     //! After a device failure the ordinary CPU direct path remains available.
@@ -57,6 +58,7 @@ public:
                     bool forces_only = false, const MtprCudaGrade* grade = nullptr);
 
 private:
+    int UploadModel();
     void DisableGpu(const std::string& why);
     void SelectDevice();
     bool CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
@@ -71,6 +73,8 @@ private:
     void CalcEFS_explicit(Configuration& cfg);
 
     MtprCudaPot* dev_ = nullptr;
+    int local_rank_ = 0;
+    bool fp32_, sampling_;
     int device_ = 0;
     MtprFlatPot flat_{};
     std::vector<int> flat_aib_, flat_ait_, flat_amm_;

@@ -10,6 +10,9 @@
 #include "../../src/configuration.h"
 #include "../../src/drivers/basic_drivers.h"
 #include "../../src/mtpr_trainer.h"
+#ifdef MLIP_CUDA
+#include "../gpu/mtpr_cuda_pot.h"
+#endif
 
   
 using namespace std;
@@ -652,6 +655,51 @@ bool utest_grade_derivatives()
                 if (!(fabs(fused[k]-reference[k]) <= 1.e-10*(1+fabs(reference[k]))))
                     FAIL("Wrong graded site derivative");
         }
+    }
+    return true;
+}
+
+bool utest_mtpr_reload()
+{
+    MLMTPR reused("fe_mag.mtp");
+#ifdef MLIP_CUDA
+    MLMTPR_cuda device("MTP9fitted.mtp", false, true);
+    const bool active = device.GpuActive();
+#endif
+    // Alternate models with and without explicit scaling, coefficients
+    // and magnetic terms. Keep the same number of neighbors across loads.
+    for (const char* path : {"MTP9fitted.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp", "learned.mtp"}) {
+        MLMTPR fresh(path);
+        reused.Load(path);
+        if (reused.p_MagneticBasis || reused.mbasis_size != 1 || reused.scaling != fresh.scaling ||
+            reused.atomic_numbers != fresh.atomic_numbers || reused.regression_coeffs != fresh.regression_coeffs)
+            FAIL("Reload retained data from an earlier potential");
+
+        Configuration cfg;
+        cfg.resize(4);
+        for (int i = 0; i < cfg.size(); ++i) {
+            cfg.pos(i) = Vector3(2.4*(i%2), 2.5*(i/2), 0.);
+            cfg.type(i) = fresh.atomic_numbers[i%fresh.species_count];
+        }
+        fresh.CalcEFS(cfg);
+        Array1D reference, actual;
+        fresh.CalcEnergyGrad(cfg, reference);
+        reused.CalcEnergyGrad(cfg, actual);
+        if (actual != reference) FAIL("Reload changed the energy gradient");
+        const double energy = cfg.energy;
+        reused.CalcEFS(cfg);
+        if (cfg.energy != energy) FAIL("Reload changed the energy");
+#ifdef MLIP_CUDA
+        device.Load(path);
+        const MtprFlatPot& flat = device.flat_pot();
+        if (device.GpuActive() != active || flat.C != fresh.species_count ||
+            flat.K != fresh.radial_func_count || flat.scaling != fresh.scaling ||
+            flat.coeffs != device.Coeff())
+            FAIL("Reload retained an old CUDA model");
+        device.CalcEFS(cfg);
+        if (device.GpuActive() != active || !(fabs(cfg.energy-energy) <= 1.e-9*(1+fabs(energy))))
+            FAIL("Reload changed the CUDA energy");
+#endif
     }
     return true;
 }

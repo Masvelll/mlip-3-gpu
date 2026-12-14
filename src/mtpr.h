@@ -14,6 +14,7 @@ class MLMTPR : virtual public AnyLocalMLIP
 {
     // Only the nonlinear fitting loop knows how long the basis is fixed.
     friend class MTPR_trainer;
+    void ReleaseBasis();
     void SaveCheckpoint(const std::string& filename, std::string* indices);
     void WriteMomentIndices(std::ostream& out) const;
 
@@ -153,8 +154,7 @@ public:
     MLMTPR():
         AnyLocalMLIP() {
     }
-    MLMTPR(const std::string& mtpfnm) :
-        AnyLocalMLIP() {
+    MLMTPR(const std::string& mtpfnm) : MLMTPR() {
         Load(mtpfnm);
     }
 

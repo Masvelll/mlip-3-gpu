@@ -17,7 +17,7 @@
 #include <vector>
 
 MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32, bool sampling)
-    : MLMTPR(fnm)
+    : MLMTPR(fnm), fp32_(fp32), sampling_(sampling)
 {
     if (fp32) SetInferencePrecision("p32e");   // the CPU evaluator used after a device failure
 
@@ -36,23 +36,8 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32, bool sampling)
             if (const char* val = std::getenv(v)) { local_rank = std::atoi(val); break; }
     }
 
-    int ndev = 0;
-    std::string why;
-    try {
-        if (!GetFlatPot(flat_, flat_aib_, flat_ait_, flat_amm_))
-            throw MtprCudaError("potential needs the CPU evaluator (magnetic or unsupported radial basis)");
-        const cudaError_t e = cudaGetDeviceCount(&ndev);
-        if (e != cudaSuccess || ndev == 0)
-            throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
-        device_ = local_rank % ndev;
-        SelectDevice();
-        dev_ = mtpr_cuda_upload(flat_pot(), fp32, sampling);
-    } catch (const MtprCudaError& e) {
-        why = e.what();
-    } catch (const std::bad_alloc&) {
-        why = "not enough host memory for CUDA setup";
-    }
-    if (!why.empty()) DisableGpu(why);
+    local_rank_ = local_rank;
+    const int ndev = UploadModel();
 
     char host[64] = {0};
     gethostname(host, sizeof(host) - 1);
@@ -81,6 +66,40 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32, bool sampling)
 MLMTPR_cuda::~MLMTPR_cuda()
 {
     mtpr_cuda_free(dev_);
+}
+
+void MLMTPR_cuda::Load(const std::string& filename)
+{
+    // Loading a new selection state replaces the coefficients, basis and
+    // atom types. Drop the device copy and any cached neighbor lists first.
+    mtpr_cuda_free(dev_);
+    dev_ = nullptr;
+    flat_ = {};
+    ltype_map_.clear();
+    MLMTPR::Load(filename);
+    UploadModel();
+}
+
+int MLMTPR_cuda::UploadModel()
+{
+    // Rank placement was resolved at construction. Reloads need no MPI
+    // collectives and follow the same local fallback as initial setup.
+    int ndev = 0;
+    try {
+        if (!GetFlatPot(flat_, flat_aib_, flat_ait_, flat_amm_))
+            throw MtprCudaError("potential needs the CPU evaluator (magnetic or unsupported radial basis)");
+        const cudaError_t e = cudaGetDeviceCount(&ndev);
+        if (e != cudaSuccess || ndev == 0)
+            throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
+        device_ = local_rank_ % ndev;
+        SelectDevice();
+        dev_ = mtpr_cuda_upload(flat_pot(), fp32_, sampling_);
+    } catch (const MtprCudaError& e) {
+        DisableGpu(e.what());
+    } catch (const std::bad_alloc&) {
+        DisableGpu("not enough host memory for CUDA setup");
+    }
+    return ndev;
 }
 
 void MLMTPR_cuda::SelectDevice()

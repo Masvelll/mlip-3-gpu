@@ -116,6 +116,7 @@ bool utest_active_updates();
 bool utest_site_grade();
 bool utest_grade_derivatives();
 bool utest_cpu_site_batches();
+bool utest_mtpr_reload();
 bool utest_reference_geometry();
 //// "MLIP_wrapper test8 (Loading selection + LOTF in memory, track changes)"
 //bool utest_mw8();
@@ -300,6 +301,7 @@ bool RunAllTests(bool is_parallel)
           result &= run_test("Single site grade", &utest_site_grade);
           result &= run_test("Active grade derivatives", &utest_grade_derivatives);
           result &= run_test("Batched CPU site evaluation", &utest_cpu_site_batches);
+          result &= run_test("Reloading MTP bases and coefficient gradients", &utest_mtpr_reload);
           result &= run_test("Reference geometry on fragments and periodic frames", &utest_reference_geometry);
 
     }
