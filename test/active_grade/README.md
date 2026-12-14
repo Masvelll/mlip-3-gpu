@@ -64,7 +64,10 @@ selection and never updates that matrix during fixed-state MD.
   atom count across ranks, then apply the saved weight and size scaling.
   The CPU uses compensated summation. CUDA reduces partial sums on the
   device and transfers the resulting coefficient vector to the host.
-  The single configuration row is projected on CPU.
+  The single configuration row is projected on CPU. With a split frame
+  each rank computes a different block of the inverse matrix columns.
+  The existing MPI maximum reduction combines these partial results and
+  any local site grades. Each dot product uses every model coefficient.
 * For neighborhood grading, project each site row against the inverse and
   take its maximum absolute coefficient. CPU batches rows for BLAS and skips
   known-zero radial blocks for sufficiently sparse multispecies models.
@@ -74,8 +77,10 @@ selection and never updates that matrix during fixed-state MD.
   configuration is assembled only on a save.
 * Force or stress equations and unsupported models use the general
   derivative calculation. Stress-only equations use nine strain directions
-  per site. Force derivatives include reverse communication on ranks with
-  zero owned atoms. Mutable learn-on-the-fly updates use CPU to keep the
+  per site. When all rows are global energy or stress equations, the general
+  evaluator also partitions the projection by column. Force derivatives
+  include reverse communication on ranks with zero owned atoms.
+  Mutable learn-on-the-fly updates use CPU to keep the
   potential and active set consistent. The timings cover fixed-state
   extrapolation control, excluding reference calculations and retraining.
   Learn-on-the-fly reference programs must return coordinates in the same
@@ -106,8 +111,9 @@ global grades, saved site grades, sample sizes, potential energy, pressure,
 positions, forces and per-atom energies. It covers scaled and mixed rows,
 a three-species repulsive model in a triclinic box, an isolated atom,
 vacuum slabs with empty ranks, a completely empty root, successive runs,
-log files and a collective break caused by a site on a single rank. The
-GPU check fails on silent CPU fallback. The ordinary `make test` suite
+log files, a whole-frame stop at the default thresholds and a collective
+break caused by a site on a single rank. The GPU check fails on silent
+CPU fallback. The ordinary `make test` suite
 also checks the full derivative vector, single-site grading, reference
 geometry and two successive active-set updates with a stand-in trainer.
 The stress-only test allows summation roundoff up to 1e-13 times
@@ -153,3 +159,9 @@ Check that the 0.25 fs step, small random perturbation and temperature are
 appropriate before using a new system. The script uses a temporary directory
 and suppresses output samples and stops for timing. See [measurements and
 limitations](RESULTS.md) for all tested cases.
+
+For [CPU scaling from 1 to 24 ranks](CPU_SCALING.md), compare the same
+system at each rank count. The optional `--grade-probe` argument adds a
+separate measurement of the general CPU grade evaluator on one fixed
+frame. The added cost in MD is the difference between graded and plain
+loop times. The combined MD path shares work between grades and forces.

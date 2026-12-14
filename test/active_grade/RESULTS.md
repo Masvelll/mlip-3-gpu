@@ -4,10 +4,11 @@ The [complete table](RESULTS.csv) compares the original branch
 `perf/mps-chain-layout` at `bb426a8` with `perf/active-grade` at `f533b91`.
 The unit of work is a complete LAMMPS NVE timestep, including force evaluation,
 grading, MPI communication, integration and neighbor-list maintenance.
-All 84 comparisons ran faster with the combined calculation. Subsequent
-changes preserved ghost atoms in learn-on-the-fly training and validated
-reference geometries. The graded MD and CUDA object files in the delivered
-libraries were byte-identical to the timed versions.
+All 84 comparisons ran faster with the combined calculation. The subsequent
+ghost-atom and reference-geometry fixes at `5676adf` preserved the timed
+graded MD and CUDA objects. A later change split the projection of global
+rows across MPI ranks. See [CPU scaling](CPU_SCALING.md) for the updated
+implementation, including standalone grade calls and 24-rank MD.
 
 ## Performance
 
