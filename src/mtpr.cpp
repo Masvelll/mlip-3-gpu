@@ -3,6 +3,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <random>
 #include <sstream>
 #include "mtpr.h"
@@ -147,6 +148,8 @@ void MLMTPR::Load(const string& filename)
         ERROR("Error reading .mtp file");
     ifs.ignore(2);
     ifs >> radial_func_count;
+    if (ifs.fail() || radial_func_count < 1)
+        ERROR("Invalid radial function count in \""+filename+"\"");
 
     //Radial coeffs initialization
     int pairs_count = species_count*species_count;           //number of species pairs
@@ -231,13 +234,12 @@ void MLMTPR::Load(const string& filename)
                     }
                }
 
-                //TODO: implement shear on main diagonal
-                    for (int ii = 0; ii < mbasis_size; ii++) {
-                        for (int jj = 0; jj < mbasis_size; jj++) {
-                regression_coeffs[pairs_count*radial_func_count*(p_RadialBasis->size*mbasis_size2) +
-                    mbasis_size2*(i*(p_RadialBasis->size) + min(i, p_RadialBasis->size)) + ii*mbasis_size + jj] = 1e-3*(pairs_count+1)+ i*1e-4;
-                        }
-                    }
+                // Keep the seed in this function's coefficient row even
+                // when there are more radial functions than basis values.
+                const int idx = (pairs_count*radial_func_count + i) * p_RadialBasis->size
+                              + min(i, p_RadialBasis->size - 1);
+                for (int k = 0; k < mbasis_size2; ++k)
+                    regression_coeffs[idx*mbasis_size2 + k] = 1e-3*(pairs_count+1) + i*1e-4;
             }
     }
 
@@ -253,7 +255,7 @@ void MLMTPR::Load(const string& filename)
         ERROR("Error reading .mtp file");
     ifs.ignore(2);
     ifs >> alpha_index_basic_count;
-    if (ifs.fail())
+    if (ifs.fail() || alpha_index_basic_count < 0 || alpha_index_basic_count > alpha_moments_count)
         ERROR("Error reading .mtp file \""+filename+"\"");
 
     ifs >> tmpstr;
@@ -274,12 +276,17 @@ void MLMTPR::Load(const string& filename)
         if (ifs.fail())
             ERROR("Error reading .mtp file \""+filename+"\"");
 
+        const int* a = alpha_index_basic[i];
+        if (a[0] < 0 || a[0] >= radial_func_count || a[1] < 0 || a[2] < 0 || a[3] < 0 ||
+            1LL + a[1] + a[2] + a[3] > std::numeric_limits<int>::max() / 3)
+            ERROR("Invalid basic moment in \""+filename+"\"");
         if (alpha_index_basic[i][0]>radial_func_max)
             radial_func_max = alpha_index_basic[i][0];
     }
 
     if (radial_func_max!=radial_func_count-1)
         ERROR("Wrong number of radial functions specified in \""+filename+"\"");
+    BuildFlatPlan();
 
     ifs.ignore(1000, '\n');
 
@@ -288,7 +295,7 @@ void MLMTPR::Load(const string& filename)
         ERROR("Error reading .mtp file \""+filename+"\"");
     ifs.ignore(2);
     ifs >> alpha_index_times_count;
-    if (ifs.fail())
+    if (ifs.fail() || alpha_index_times_count < 0)
         ERROR("Error reading .mtp file \""+filename+"\"");
 
     ifs >> tmpstr;
@@ -307,6 +314,9 @@ void MLMTPR::Load(const string& filename)
         ifs >> alpha_index_times[i][0] >> tmpch >> alpha_index_times[i][1] >> tmpch >> alpha_index_times[i][2] >> tmpch >> alpha_index_times[i][3];
         if (ifs.fail())
             ERROR("Error reading .mtp file \""+filename+"\"");
+        for (int k : {0, 1, 3})
+            if (alpha_index_times[i][k] < 0 || alpha_index_times[i][k] >= alpha_moments_count)
+                ERROR("Invalid moment product in \""+filename+"\"");
     }
 
     // whether every moment is complete before it is used as a factor (generated bases are)
@@ -328,7 +338,7 @@ void MLMTPR::Load(const string& filename)
         ERROR("Error reading .mtp file \""+filename+"\"");
     ifs.ignore(2);
     ifs >> alpha_scalar_moments;
-    if (alpha_index_times_count < 0)
+    if (ifs.fail() || alpha_scalar_moments < 0)
         ERROR("Error reading .mtp file \""+filename+"\"");
 
     alpha_moment_mapping = new int[alpha_scalar_moments];
@@ -343,7 +353,7 @@ void MLMTPR::Load(const string& filename)
     {
         char tmpch = ' ';
         ifs >> alpha_moment_mapping[i] >> tmpch;
-        if (ifs.fail())
+        if (ifs.fail() || alpha_moment_mapping[i] < 0 || alpha_moment_mapping[i] >= alpha_moments_count)
             ERROR("Error reading .mtp file \""+filename+"\"");
     }
     ifs.ignore(1000, '\n');
@@ -983,31 +993,42 @@ void MLMTPR::SetInferencePrecision(const std::string& precision)
     grad_cache_cfg_ = nullptr;
 }
 
-// Site energy and its derivatives for a non-magnetic MTP with the RBChebyshev[_repuls] radial basis.
-// Runs the flat evaluator shared with the GPU code (mtpr_flat_core.h), which performs the same
-// operations as the general loop below, arranged so that the radial functions are evaluated once per
-// neighbor instead of once per basic moment and the inner loops run over the neighbors (vectorized),
-// and skips the magnetic part.
-bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient)
+// Distinct (degree, radial function) pairs, grouped by degree. Repeated
+// powers with different Cartesian exponents share the same two columns.
+void MLMTPR::BuildFlatPlan()
 {
-    if (mbasis_size != 1 || cfg_magnetic_basis_val.size2 > 1)
-        return false;
+    auto key = [&](int i) {
+        const int* a = alpha_index_basic[i];
+        return std::make_pair(a[1] + a[2] + a[3], a[0]);
+    };
+    std::vector<std::pair<int, int>> entries;
+    for (int i = 0; i < alpha_index_basic_count; ++i) entries.push_back(key(i));
+    std::sort(entries.begin(), entries.end());
+    entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
+
+    const int powers = entries.empty() ? 1 : entries.back().first + 1;
+    flat_offsets_.assign(powers + 1, 0);
+    flat_mus_.clear();
+    for (const auto& entry : entries) {
+        ++flat_offsets_[entry.first + 1];
+        flat_mus_.push_back(entry.second);
+    }
+    for (int k = 1; k <= powers; ++k) flat_offsets_[k] += flat_offsets_[k - 1];
+
+    flat_slots_.resize(alpha_index_basic_count);
+    for (int i = 0; i < alpha_index_basic_count; ++i)
+        flat_slots_[i] = int(std::lower_bound(entries.begin(), entries.end(), key(i)) - entries.begin());
+}
+
+bool MLMTPR::FlatView(MtprFlatPot& P)
+{
+    if (mbasis_size != 1) return false;
     const std::string rb_type = p_RadialBasis->GetRBTypeString();
-    if (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls")
-        return false;
+    if (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls") return false;
 
-    const int count = nbh.count;
-
-    int max_alpha_index_basic = 0;
-    for (int i = 0; i < alpha_index_basic_count; i++)
-        max_alpha_index_basic = max(max_alpha_index_basic,
-            alpha_index_basic[i][1] + alpha_index_basic[i][2] + alpha_index_basic[i][3]);
-    max_alpha_index_basic++;
-
-    MtprFlatPot P;
     P.coeffs = regression_coeffs.data();
-    P.aib = &alpha_index_basic[0][0];
-    P.ait = &alpha_index_times[0][0];
+    P.aib = alpha_index_basic_count ? alpha_index_basic[0] : nullptr;
+    P.ait = alpha_index_times_count ? alpha_index_times[0] : nullptr;
     P.amm = alpha_moment_mapping;
     P.Rsize = Rsize();
     P.C = species_count;
@@ -1017,78 +1038,102 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient)
     P.ait_count = alpha_index_times_count;
     P.alpha_scalar_moments = alpha_scalar_moments;
     P.alpha_moments_count = alpha_moments_count;
-    P.max_aib_pow = max_alpha_index_basic;
+    P.max_aib_pow = int(flat_offsets_.size()) - 1;
     P.scaling = scaling;
     P.rb_min = p_RadialBasis->min_val;
     P.rb_max = p_RadialBasis->max_val;
     P.rb_scaling = p_RadialBasis->scaling;
-    P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
+    P.repuls = rb_type == "RBChebyshev_repuls";
+    return true;
+}
 
-    // one buffer for all the work arrays: [rb_vals | rb_ders | vecs (SoA) | ders (SoA) | per-neighbor tables], from a
-    // 64-byte boundary, with columns of mtpr_flat_stride(count) doubles: every column is aligned for AVX, whatever the
-    // heap placement of the buffer (which changes when LAMMPS re-creates the potential at each run)
+MtprFlatChain MLMTPR::FlatChain() const
+{
+    if (flat_chain_ints_.empty()) return {};
+    const int* ci = flat_chain_ints_.data();
+    const int* n = flat_chain_n_;
+    const bool compact = flat_chain_terms_.empty();
+    const MtprChainTerm* t = compact ? nullptr : flat_chain_terms_.data();
+    const uint32_t* pq = compact ? flat_chain_pq_.data() : nullptr;
+    const uint8_t* cx = compact ? flat_chain_ci_.data() : nullptr;
+    const double* ct = flat_chain_ctab_.data();
+    const int* bw = ci + n[0] + n[1];
+    return {{ci, ci + n[0], t, pq, cx, ct, n[0]},
+            {bw, bw + n[3], compact ? nullptr : t + n[2],
+             compact ? pq + n[2] : nullptr, compact ? cx + n[2] : nullptr, ct, n[3]}};
+}
+
+MtprFlatSite MLMTPR::BindFlatSite(const Neighborhood& nbh, const MtprFlatPot& P, const MtprFlatPlan& plan,
+                                   bool grade, FlatWork& work, MtprFlatScratch& S)
+{
+    // Round the base to 64 bytes. All columns and both radial work arrays
+    // have a multiple of four doubles, even for an odd basis or list size.
+    const int count = nbh.count;
     const size_t m = mtpr_flat_stride(count);
-    const size_t n_fixed = (2 * (size_t)P.R + 7) & ~(size_t)7;
-    const size_t grade_columns = gradient ? P.R + P.max_aib_pow : 0;
-    const size_t n_total = 8 + n_fixed + (6 + mtpr_flat_nbr_scratch(P) + grade_columns) * m;
-    if (flat_scratch_.size() < n_total)
-        flat_scratch_.resize(n_total);
-    if ((int)flat_types_.size() < count)
-        flat_types_.resize(count);
-    double* const base = flat_scratch_.data() + (8 - ((uintptr_t)flat_scratch_.data() / sizeof(double)) % 8) % 8;
-
-    MtprFlatScratch S;
-    S.rb_vals = base;
-    S.rb_ders = S.rb_vals + P.R;
+    const size_t rb = (size_t(mtpr_flat_radial_width) * P.R + 3) & ~size_t(3);
+    const size_t columns = 7 + mtpr_flat_nbr_scratch(P, &plan) + (grade ? P.R + P.max_aib_pow : 0);
+    const size_t total = 8 + 2*rb + columns*m;
+    if (work.storage.size() < total) work.storage.resize(total);
+    if (work.types.size() < m) work.types.resize(m);
+    double* const ptr = work.storage.data();
+    S.rb_vals = ptr + (8 - (uintptr_t(ptr) / sizeof(double)) % 8) % 8;
+    S.rb_ders = S.rb_vals + rb;
     S.moment_vals = moment_vals.data();
     S.se_ders = site_energy_ders_wrt_moments_.data();
-    double* vx = base + n_fixed;
+    double* vx = S.rb_ders + rb;
     double* vy = vx + m;
     double* vz = vy + m;
-    double* derx = vz + m;
-    double* dery = derx + m;
-    double* derz = dery + m;
-    S.nbr = derz + m;
-
-    const int type_central = type_from_atomic_number(nbh.my_type);
-    for (int j = 0; j < count; j++) {
+    double* dists = vx + 6*m;
+    S.nbr = dists + m;
+    const int center = type_from_atomic_number(nbh.my_type);
+    for (int j = 0; j < count; ++j) {
         vx[j] = nbh.vecs[j][0];
         vy[j] = nbh.vecs[j][1];
         vz[j] = nbh.vecs[j][2];
-        flat_types_[j] = type_from_atomic_number(nbh.types[j]);
+        dists[j] = nbh.dists[j];
+        work.types[j] = type_from_atomic_number(nbh.types[j]);
     }
+    // Duplicate valid inputs only in the unused SIMD lanes. A site with
+    // no neighbors has zero lanes, so the first entry is never accessed.
+    for (int j = count; j < mtpr_flat_work_count<true>(count); ++j) {
+        vx[j] = vx[0];
+        vy[j] = vy[0];
+        vz[j] = vz[0];
+        dists[j] = dists[0];
+        work.types[j] = work.types[0];
+    }
+    return {count, center, vx, vy, vz, dists, work.types.data(), vx + 3*m, vx + 4*m, vx + 5*m};
+}
 
-    MtprFlatChain CH;
-    const int* ci = flat_chain_ints_.data();
-    const int* const n = flat_chain_n_;
-    const bool compact = flat_chain_terms_.empty();
-    const MtprChainTerm* t = compact ? nullptr : flat_chain_terms_.data();
-    const uint32_t* pq = flat_chain_pq_.data();
-    const uint8_t* cx = flat_chain_ci_.data();
-    const double* ct = flat_chain_ctab_.data();
-    CH.fw = MtprFlatGather{ ci, ci + n[0], t, pq, cx, ct, n[0] };
-    CH.bw = MtprFlatGather{ ci + n[0] + n[1], ci + n[0] + n[1] + n[3], compact ? nullptr : t + n[2],
-                            pq + (compact ? n[2] : 0), cx + (compact ? n[2] : 0), ct, n[3] };
-
+bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient)
+{
+    MtprFlatPot P;
+    if (cfg_magnetic_basis_val.size2 > 1 || !FlatView(P)) return false;
+    const MtprFlatPlan plan = FlatPlan();
+    MtprFlatScratch S;
+    const MtprFlatSite site = BindFlatSite(nbh, P, plan, gradient != nullptr, flat_work_, S);
+    const MtprFlatChain chain = FlatChain();
+    const MtprFlatChain* ch = flat_chain_ints_.empty() ? nullptr : &chain;
+    const int count = site.count;
     if (gradient)
-        mtpr_flat_site<true>(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
-                            &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH, gradient);
+        mtpr_flat_site<true, true>(P, S, count, site.center, site.vx, site.vy, site.vz, site.dists, site.types,
+                             &buff_site_energy_, site.gx, site.gy, site.gz, ch, gradient, &plan);
     else if (inference_precision_ == 1)
-        mtpr_flat_site_prec<MtprPrecP32e>(P, precision_p32e_, count, type_central,
-            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+        mtpr_flat_site_prec<MtprPrecP32e>(P, precision_p32e_, count, site.center,
+            site.vx, site.vy, site.vz, site.dists, site.types, &buff_site_energy_, site.gx, site.gy, site.gz);
     else if (inference_precision_ == 2)
-        mtpr_flat_site_prec<MtprPrecM2>(P, precision_m2_, count, type_central,
-            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+        mtpr_flat_site_prec<MtprPrecM2>(P, precision_m2_, count, site.center,
+            site.vx, site.vy, site.vz, site.dists, site.types, &buff_site_energy_, site.gx, site.gy, site.gz);
     else if (inference_precision_ == 3)
-        mtpr_flat_site_prec<MtprPrecP32>(P, precision_p32_, count, type_central,
-            vx, vy, vz, nbh.dists.data(), flat_types_.data(), &buff_site_energy_, derx, dery, derz);
+        mtpr_flat_site_prec<MtprPrecP32>(P, precision_p32_, count, site.center,
+            site.vx, site.vy, site.vz, site.dists, site.types, &buff_site_energy_, site.gx, site.gy, site.gz);
     else
-        mtpr_flat_site(P, S, count, type_central, vx, vy, vz, nbh.dists.data(), flat_types_.data(),
-                       &buff_site_energy_, derx, dery, derz, flat_chain_ints_.empty() ? nullptr : &CH);
+        mtpr_flat_site<false, true>(P, S, count, site.center, site.vx, site.vy, site.vz, site.dists, site.types,
+                       &buff_site_energy_, site.gx, site.gy, site.gz, ch, nullptr, &plan);
 
     buff_site_energy_ders_.resize(count);
     for (int j = 0; j < count; j++)
-        buff_site_energy_ders_[j] = Vector3(derx[j], dery[j], derz[j]);
+        buff_site_energy_ders_[j] = Vector3(site.gx[j], site.gy[j], site.gz[j]);
 
     buff_se_ders_wrt_magmom_neigh_.assign(count, 0.0);
     buff_se_ders_wrt_magmom_central_ = 0;
@@ -1109,9 +1154,7 @@ bool MLMTPR::CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient)
 
 bool MLMTPR::GetFlatPot(MtprFlatPot& P, std::vector<int>& aib, std::vector<int>& ait, std::vector<int>& amm)
 {
-    const std::string rb_type = p_RadialBasis->GetRBTypeString();
-    if (mbasis_size != 1 || (rb_type != "RBChebyshev" && rb_type != "RBChebyshev_repuls"))
-        return false;
+    if (!FlatView(P)) return false;
 
     aib.resize(4 * alpha_index_basic_count);
     for (int i = 0; i < alpha_index_basic_count; i++)
@@ -1121,28 +1164,9 @@ bool MLMTPR::GetFlatPot(MtprFlatPot& P, std::vector<int>& aib, std::vector<int>&
         for (int k = 0; k < 4; k++) ait[i*4 + k] = alpha_index_times[i][k];
     amm.assign(alpha_moment_mapping, alpha_moment_mapping + alpha_scalar_moments);
 
-    int max_pow = 0;
-    for (int i = 0; i < alpha_index_basic_count; i++)
-        max_pow = max(max_pow, alpha_index_basic[i][1] + alpha_index_basic[i][2] + alpha_index_basic[i][3]);
-
-    P.coeffs = regression_coeffs.data();
     P.aib = aib.data();
     P.ait = ait.data();
     P.amm = amm.data();
-    P.Rsize = Rsize();
-    P.C = species_count;
-    P.K = radial_func_count;
-    P.R = p_RadialBasis->size;
-    P.aib_count = alpha_index_basic_count;
-    P.ait_count = alpha_index_times_count;
-    P.alpha_scalar_moments = alpha_scalar_moments;
-    P.alpha_moments_count = alpha_moments_count;
-    P.max_aib_pow = max_pow + 1;
-    P.scaling = scaling;
-    P.rb_min = p_RadialBasis->min_val;
-    P.rb_max = p_RadialBasis->max_val;
-    P.rb_scaling = p_RadialBasis->scaling;
-    P.repuls = (rb_type == "RBChebyshev_repuls") ? 1 : 0;
     return true;
 }
 
@@ -1597,8 +1621,8 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
                         + 4 * (size_t)K             // per (mu): the contracted sums of pass 2
                         + 16;                       // vecs, weights, ders, 1/dist, (w, v), temporaries
     grad_scratch_.resize(n_cols * n + 2 * (size_t)amc);
-    if ((int)flat_types_.size() < count)
-        flat_types_.resize(count);
+    if ((int)flat_work_.types.size() < count)
+        flat_work_.types.resize(count);
 
     double* const rv   = grad_scratch_.data();
     double* const rd   = rv + (size_t)R * n;
@@ -1660,7 +1684,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
             c0 *= v0; c1 *= v1; c2 *= v2;
         }
 
-        const int type_outer = flat_types_[j] = type_from_atomic_number(nbh.types[j]);
+        const int type_outer = flat_work_.types[j] = type_from_atomic_number(nbh.types[j]);
         const double* cf = &regression_coeffs[(type_central*C + type_outer)*K*R];
         for (int mu = 0; mu < K; mu++) {
             double f = 0.0, g = 0.0;
@@ -1933,7 +1957,7 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
 
     // ---- pass 3: gradient w.r.t. the radial coefficients ----
     for (int j = 0; j < count; j++) {
-        double* grad = &out_grad_accumulator[(C*type_central + flat_types_[j])*R*K];
+        double* grad = &out_grad_accumulator[(C*type_central + flat_work_.types[j])*R*K];
         const double* rvj = rv + (size_t)j*R;
         const double* rdj = rd + (size_t)j*R;
         const double wvd = wts ? wv[j] * invd[j] : 0.0;

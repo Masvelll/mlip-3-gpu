@@ -56,12 +56,25 @@ void ActiveGrade::FlushSites(int group)
 
 void ActiveGrade::CalcSite(const Neighborhood& nbh, int index)
 {
-    const int group = groups > 1 ? model.type_from_atomic_number(nbh.my_type) : 0;
-    const int row = by_site ? group*tile + counts[group] : 0;
-    double* g = rows.data() + size_t(row)*width;
-    if (!model.CalcSiteEnergyDersFlat(nbh, g))
+    const int center = model.type_from_atomic_number(nbh.my_type);
+    if (!model.CalcSiteEnergyDersFlat(nbh, SiteRow(center)))
         ERROR("Unsupported model in active grade calculation");
+    FinishSite(center, index);
+}
+
+double* ActiveGrade::SiteRow(int center)
+{
+    const int group = groups > 1 ? center : 0;
+    const int row = by_site ? group*tile + counts[group] : 0;
+    return rows.data() + size_t(row)*width;
+}
+
+void ActiveGrade::FinishSite(int center, int index)
+{
+    const double* g = SiteRow(center);
     if (by_site) {
+        const int group = groups > 1 ? center : 0;
+        const int row = group*tile + counts[group];
         owners[row] = index;
         if (++counts[group] == tile) FlushSites(group);
     }
@@ -119,7 +132,8 @@ bool ActiveGrade::Calculate(const LammpsFrame& frame, const int* numneigh, int* 
         if (by_energy) compensation.assign(width, 0.0);
         rows.resize(size_t(groups)*tile*width);
         model.CalcEFSLammpsBySites(inum, frame.nall, frame.ilist, numneigh, firstneigh,
-                                    frame.x, frame.types, f, en, stresses, site_en, this);
+                                    frame.x, frame.types, f, en, forces_only && !site_en ? nullptr : stresses,
+                                    site_en, this);
         if (by_site)
             for (int group = 0; group < groups; ++group) FlushSites(group);
     }

@@ -35,7 +35,10 @@ class ActiveGrade
 
     void FlushSites(int group);
     void CalcSite(const Neighborhood& nbh, int index);
+    double* SiteRow(int center);
+    void FinishSite(int center, int index);
     friend class AnyLocalMLIP;
+    friend class MLMTPR;
 
 public:
     static bool Supported(MLMTPR& model, const CfgSampling& sampler);

@@ -13,21 +13,34 @@
 #include "common/multidimensional_arrays.h"
 
 
-//! Defines a MLIP through sum of contribitions of each local patch of atoms
-//! This virtual class requires its child to implement site energy calculations
 class ActiveGrade;
+
+//! Defines an MLIP as the sum of contributions from local patches of atoms
+//! This virtual class requires its child to implement site energy calculations
 class AnyLocalMLIP : public AnyPotential
 {
 private:
     friend class ActiveGrade;
     bool rb_owner = false;                          //!< true if RadialBasis is created by this object (not externally transfered). Requires for correct deletion of RadialBasis
     std::vector<Vector3> tmp_se_ders_weights_;      //!< Temporal array storing the last argument (se_ders_weights) for AccumulateCombinationGrad function
-    Neighborhood lammps_nbh_;                       //!< Neighborhood reused for all the atoms by CalcEFSLammpsBySites()
+    std::vector<Neighborhood> lammps_nbhs_;         //!< Reused for one batch at a time
     std::vector<Vector3> lammps_forces_;            //!< Forces accumulated by CalcEFSLammpsBySites()
 
 protected:
     Array1D tmp_grad_accumulator_;                  //!< Temporal variable storing gradient of site energy w.r.t. coefficients
     void InitMagMomBasis(Configuration& cfg);       // Initialization of magnetic moments basis and its derivatives
+    // Optional multi-site evaluation. Results stay valid until the next
+    // batch. Returning false uses the usual virtual single-site method.
+    enum { max_site_batch = 8 };
+    struct SiteResult {
+        double energy;
+        const double *gx, *gy, *gz;
+    };
+    virtual bool CalcSiteBatch(const Neighborhood*, int, int, ActiveGrade*, SiteResult*)
+    {
+        return false;
+    }
+    void EvaluateSite(const Neighborhood& nbh, const SiteResult* prepared, ActiveGrade* grade, int index);
     void CalcEFSLammpsBySites(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,   // Implementation of CalcEFSLammps() by calling CalcSiteEnergyDers() for each atom, for derived classes whose CalcEFS() is AnyLocalMLIP::CalcEFS()
                               double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en, ActiveGrade* grade = nullptr);
 
@@ -94,7 +107,7 @@ public:
     //! Calculates EFS straight from a LAMMPS full neighbor list, without constructing a Configuration.
     //! The arguments are those of MLIP_CalcCfgForLammps (nall = number of local + ghost atoms) and the
     //! outputs are the same as CalcEFS() gives on the equivalent configuration: forces are added to f,
-    //! site energies are written only if site_en != nullptr.
+    //! site energies and stresses are only requested if the corresponding pointer is non-null.
     //! Returns false without touching the outputs if the potential does not provide this
     //! (the default); the caller then constructs the configuration and calls CalcEFS().
     virtual bool CalcEFSLammps(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,

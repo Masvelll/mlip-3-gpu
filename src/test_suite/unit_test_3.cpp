@@ -617,15 +617,19 @@ bool utest_grade_derivatives()
         using MLMTPR::MLMTPR;
         using MLMTPR::CalcSiteEnergyDersFlat;
     };
-    for (const char* path : {"MTP9fitted.mtp", "learned.mtp", "PdAg_20g_str.mtp"}) {
+    for (const char* path : {"MTP9fitted.mtp", "learned.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp"}) {
         Probe model(path);
         Configuration cfg;
-        cfg.resize(5);
+        cfg.resize(9);
         cfg.pos(0) = Vector3(0., 0., 0.);
         cfg.pos(1) = Vector3(1.7, 0.1, 0.2);
         cfg.pos(2) = Vector3(0.5, 2.4, -0.3);
         cfg.pos(3) = Vector3(-0.3, -0.7, 2.3);
-        cfg.pos(4) = Vector3(12., 0., 0.);
+        cfg.pos(4) = Vector3(1.9, 2.2, 1.4);
+        cfg.pos(5) = Vector3(-2.2, 1.9, 0.3);
+        cfg.pos(6) = Vector3(3.1, -0.3, 2.2);
+        cfg.pos(7) = Vector3(0.7, -2.0, -0.8);
+        cfg.pos(8) = Vector3(12., 0., 0.);
         for (int i = 0; i < cfg.size(); ++i)
             cfg.type(i) = model.atomic_numbers[i % model.species_count];
 
@@ -648,6 +652,69 @@ bool utest_grade_derivatives()
                     FAIL("Wrong graded site derivative");
         }
     }
+    return true;
+}
+
+bool utest_cpu_site_batches()
+{
+    // Cover short and partial blocks, a separate atom with no neighbors,
+    // mixed types, distances below and at the repulsive minimum, and
+    // changes to the potential between calls using the same workspace.
+    auto equal = [](double a, double b) {
+        return fabs(a-b) <= 1.e-12 * (1 + std::max(fabs(a), fabs(b)));
+    };
+    for (const char* path : {"MTP9fitted.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp"}) {
+        MLMTPR model(path);
+        for (int n : {17, 3, 4, 15, 1, 8, 13, 14, 2, 11, 10}) {
+            Configuration cfg;
+            cfg.resize(n);
+            cfg.has_site_energies(true);
+            for (int i = 0; i < n; ++i) {
+                cfg.type(i) = model.atomic_numbers[(i*5 + n) % model.species_count];
+                cfg.pos(i) = Vector3(1.7*(i%3), 1.8*((i/3)%3), 2.1*(i/9));
+            }
+            if (n > 2) cfg.pos(1) = Vector3(model.p_RadialBasis->min_val, 0., 0.);
+            cfg.pos(n-1) = Vector3(14., 0., 0.);
+            cfg.InitNbhs(model.CutOff());
+            std::reverse(cfg.nbhs.begin(), cfg.nbhs.end());
+            model.regression_coeffs[0] *= 1.001;
+            model.scaling *= 0.999;
+            Configuration ref = cfg;
+            model.fast_site_energy = false;
+            model.CalcEFS(ref);
+            model.fast_site_energy = true;
+            model.CalcEFS(cfg);
+            if (!equal(cfg.energy, ref.energy)) FAIL("Wrong batched energy");
+            if (model.buff_se_ders_wrt_magmom_neigh_.size() != size_t(cfg.nbhs.back().count))
+                FAIL("Stale final neighborhood");
+            for (int i = 0; i < n; ++i) {
+                if (!equal(cfg.site_energy(i), ref.site_energy(i))) FAIL("Wrong batched site energy");
+                for (int a = 0; a < 3; ++a)
+                    if (!equal(cfg.force(i,a), ref.force(i,a))) FAIL("Wrong batched force");
+            }
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (!equal(cfg.stresses[a][b], ref.stresses[a][b])) FAIL("Wrong batched stress");
+        }
+    }
+    // A custom evaluator must still receive every site.
+    struct Custom : MLMTPR {
+        using MLMTPR::MLMTPR;
+        int calls = 0;
+        void CalcSiteEnergyDers(const Neighborhood& nbh) override
+        {
+            ++calls;
+            MLMTPR::CalcSiteEnergyDers(nbh);
+        }
+    } custom("sparse_single.mtp");
+    Configuration cfg;
+    cfg.resize(11);
+    for (int i = 0; i < cfg.size(); ++i) {
+        cfg.type(i) = custom.atomic_numbers[i%custom.species_count];
+        cfg.pos(i) = Vector3(2.5*i, 0., 0.);
+    }
+    custom.CalcEFS(cfg);
+    if (custom.calls != cfg.size()) FAIL("Skipped a custom site evaluator");
     return true;
 }
 

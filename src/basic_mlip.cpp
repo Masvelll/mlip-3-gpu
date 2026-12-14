@@ -281,6 +281,21 @@ void AnyLocalMLIP::CalcE(Configuration& cfg)
     cfg.has_energy(true);
 }
 
+void AnyLocalMLIP::EvaluateSite(const Neighborhood& nbh, const SiteResult* prepared,
+                                 ActiveGrade* grade, int index)
+{
+    buff_site_energy_ders_.resize(nbh.count);
+    if (prepared) {
+        buff_site_energy_ = prepared->energy;
+        for (int j = 0; j < nbh.count; ++j)
+            buff_site_energy_ders_[j] = Vector3(prepared->gx[j], prepared->gy[j], prepared->gz[j]);
+    } else {
+        buff_site_energy_ = 0;
+        if (grade) grade->CalcSite(nbh, index);
+        else CalcSiteEnergyDers(nbh);
+    }
+}
+
 void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, const int* numneigh, int* const* firstneigh,
                                         double* const* x, const int* types, double** f, double& en, double* stresses, double* site_en, ActiveGrade* grade)
 {
@@ -302,71 +317,78 @@ void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, co
     Matrix3 strs;
     memset(&strs[0][0], 0, sizeof(Matrix3));
 
-    Neighborhood& nbh = lammps_nbh_;
-    for (int ii = 0; ii < inum; ii++)
-    {
-        const int i = ilist[ii];
-        const double xtmp = x[i][0];
-        const double ytmp = x[i][1];
-        const double ztmp = x[i][2];
-        const int* jlist = firstneigh[i];
-        const int jnum = numneigh[i];
+    if (lammps_nbhs_.empty()) lammps_nbhs_.resize(max_site_batch);
+    SiteResult results[max_site_batch];
+    for (int first = 0; first < inum; ) {
+        const int count = std::min<int>(max_site_batch, inum-first);
+        for (int s = 0; s < count; ++s) {
+            Neighborhood& nbh = lammps_nbhs_[s];
+            const int i = ilist[first+s];
+            const double xtmp = x[i][0];
+            const double ytmp = x[i][1];
+            const double ztmp = x[i][2];
+            const int* jlist = firstneigh[i];
+            const int jnum = numneigh[i];
 
-        // the arrays keep their capacity, so there are no allocations after the first steps
-        nbh.inds.clear();
-        nbh.vecs.clear();
-        nbh.dists.clear();
-        nbh.types.clear();
-        nbh.my_type = types[i] - 1;
-        nbh.my_ind = i;
+            // the arrays keep their capacity, so there are no allocations after the first steps
+            nbh.inds.clear();
+            nbh.vecs.clear();
+            nbh.dists.clear();
+            nbh.types.clear();
+            nbh.my_type = types[i] - 1;
+            nbh.my_ind = i;
 
-        for (int jj = 0; jj < jnum; jj++)
-        {
-            const int j = jlist[jj] & NEIGHMASK;
-
-            const double delx = x[j][0] - xtmp;
-            const double dely = x[j][1] - ytmp;
-            const double delz = x[j][2] - ztmp;
-            const double r = sqrt(delx*delx + dely*dely + delz*delz);
-
-            if (r < cutoff)
+            for (int jj = 0; jj < jnum; jj++)
             {
-                nbh.inds.push_back(j);
-                nbh.vecs.emplace_back(delx, dely, delz);
-                nbh.dists.push_back(r);
-                nbh.types.push_back(types[j] - 1);
+                const int j = jlist[jj] & NEIGHMASK;
+
+                const double delx = x[j][0] - xtmp;
+                const double dely = x[j][1] - ytmp;
+                const double delz = x[j][2] - ztmp;
+                const double r = sqrt(delx*delx + dely*dely + delz*delz);
+
+                if (r < cutoff)
+                {
+                    nbh.inds.push_back(j);
+                    nbh.vecs.emplace_back(delx, dely, delz);
+                    nbh.dists.push_back(r);
+                    nbh.types.push_back(types[j] - 1);
+                }
             }
-        }
-        nbh.count = (int)nbh.inds.size();
-
-        buff_site_energy_ = 0;
-        buff_site_energy_ders_.resize(nbh.count);
-        if (grade) grade->CalcSite(nbh, ii);
-        else CalcSiteEnergyDers(nbh);
-
-        if (site_en != nullptr)
-            site_en[i] = buff_site_energy_;
-        energy += buff_site_energy_;
-
-        for (int j = 0; j < nbh.count; j++) {
-            lammps_forces_[i] += buff_site_energy_ders_[j];
-            lammps_forces_[nbh.inds[j]] -= buff_site_energy_ders_[j];
+            nbh.count = (int)nbh.inds.size();
         }
 
-        for (int j = 0; j < nbh.count; j++)
-            for (int a = 0; a < 3; a++)
-                for (int b = 0; b < 3; b++)
-                    strs[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
+        const bool prepared = CalcSiteBatch(lammps_nbhs_.data(), count, first, grade, results);
+        for (int s = 0; s < count; ++s) {
+            const Neighborhood& nbh = lammps_nbhs_[s];
+            const int i = nbh.my_ind;
+            EvaluateSite(nbh, prepared ? results+s : nullptr, grade, first+s);
+            if (site_en != nullptr)
+                site_en[i] = buff_site_energy_;
+            energy += buff_site_energy_;
+
+            for (int j = 0; j < nbh.count; j++) {
+                lammps_forces_[i] += buff_site_energy_ders_[j];
+                lammps_forces_[nbh.inds[j]] -= buff_site_energy_ders_[j];
+            }
+
+            if (stresses)
+                for (int j = 0; j < nbh.count; j++)
+                    for (int a = 0; a < 3; a++)
+                        for (int b = 0; b < 3; b++)
+                            strs[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
+        }
+        first += count;
     }
 
     en = energy;
     for (int i = 0; i < nall; i++)
         for (int a = 0; a < 3; a++)
             f[i][a] += lammps_forces_[i][a];
-    int foo = 0;
-    for (int a = 0; a < 3; a++)
-        for (int b = 0; b < 3; b++)
-            stresses[foo++] = strs[a][b];
+    if (stresses)
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++)
+                stresses[3*a+b] = strs[a][b];
 }
 
 void AnyLocalMLIP::CalcEFS(Configuration& cfg)
@@ -378,30 +400,34 @@ void AnyLocalMLIP::CalcEFS(Configuration& cfg)
 
     InitMagMomBasis(cfg);
 
-    // calculating EFS components
-    for (Neighborhood& nbh : cfg.nbhs)
-    {
-        buff_site_energy_ = 0;
-        buff_site_energy_ders_.resize(nbh.count);
-        CalcSiteEnergyDers(nbh);
+    SiteResult results[max_site_batch];
+    for (size_t first = 0; first < cfg.nbhs.size(); ) {
+        const int count = int(std::min<size_t>(max_site_batch, cfg.nbhs.size()-first));
+        const bool prepared = !cfg.has_en_der_wrt_magmom() &&
+            CalcSiteBatch(&cfg.nbhs[first], count, int(first), nullptr, results);
+        for (int s = 0; s < count; ++s) {
+            const Neighborhood& nbh = cfg.nbhs[first+s];
+            EvaluateSite(nbh, prepared ? results+s : nullptr, nullptr, int(first)+s);
 
-        if (cfg.has_site_energies())
-            cfg.site_energy(nbh.my_ind) = buff_site_energy_;
-        cfg.energy += buff_site_energy_;
+            if (cfg.has_site_energies())
+                cfg.site_energy(nbh.my_ind) = buff_site_energy_;
+            cfg.energy += buff_site_energy_;
 
-        for (int j = 0; j < nbh.count; j++) {
-            cfg.force(nbh.my_ind) += buff_site_energy_ders_[j];
-            cfg.force(nbh.inds[j]) -= buff_site_energy_ders_[j];
-            if (cfg.has_en_der_wrt_magmom()) 
-                cfg.en_der_wrt_magmom(nbh.inds[j])[0] += buff_se_ders_wrt_magmom_neigh_[j];
+            for (int j = 0; j < nbh.count; j++) {
+                cfg.force(nbh.my_ind) += buff_site_energy_ders_[j];
+                cfg.force(nbh.inds[j]) -= buff_site_energy_ders_[j];
+                if (cfg.has_en_der_wrt_magmom())
+                    cfg.en_der_wrt_magmom(nbh.inds[j])[0] += buff_se_ders_wrt_magmom_neigh_[j];
+            }
+            if (cfg.has_en_der_wrt_magmom())
+                cfg.en_der_wrt_magmom(nbh.my_ind)[0] += buff_se_ders_wrt_magmom_central_;
+
+            for (int j = 0; j < nbh.count; j++)
+                for (int a = 0; a < 3; a++)
+                    for (int b = 0; b < 3; b++)
+                        cfg.stresses[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
         }
-        if (cfg.has_en_der_wrt_magmom()) 
-            cfg.en_der_wrt_magmom(nbh.my_ind)[0] += buff_se_ders_wrt_magmom_central_;
-
-        for (int j = 0; j < nbh.count; j++)
-            for (int a = 0; a < 3; a++)
-                for (int b = 0; b < 3; b++)
-                    cfg.stresses[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
+        first += count;
     }
 
     // Transfer en_der_wrt_magmom from ghost to original atoms (LAMMPS may do it second time)
