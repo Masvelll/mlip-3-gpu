@@ -725,6 +725,7 @@ bool utest_cpu_site_batches()
             if (n > 2) cfg.pos(1) = Vector3(model.p_RadialBasis->min_val, 0., 0.);
             // Both members of the two-site batch must contribute forces.
             if (n != 2) cfg.pos(n-1) = Vector3(14., 0., 0.);
+            if (n == 13) cfg.pos(n-1) = Vector3(model.CutOff(), 0., 0.);
             cfg.InitNbhs(model.CutOff());
             std::reverse(cfg.nbhs.begin(), cfg.nbhs.end());
             model.regression_coeffs[0] *= 1.001;
@@ -745,6 +746,39 @@ bool utest_cpu_site_batches()
             for (int a = 0; a < 3; ++a)
                 for (int b = 0; b < 3; ++b)
                     if (!equal(cfg.stresses[a][b], ref.stresses[a][b])) FAIL("Wrong batched stress");
+
+            // Give the direct LAMMPS path every pair, including the skin,
+            // a pair at the cutoff, and a special-bond bit on every index.
+            vector<int> ilist(n), types(n), nn(n,n-1);
+            vector<vector<int>> edges(n);
+            vector<int*> first(n);
+            vector<double*> x(n), forces(n);
+            vector<Vector3> buf(n, Vector3(1., 1., 1.));
+            vector<double> per_site(n);
+            double e, str[9];
+            for (int i = 0; i < n; ++i) {
+                ilist[i] = cfg.nbhs[i].my_ind;
+                x[i] = &cfg.pos(i,0);
+                types[i] = cfg.type(i)+1;
+                forces[i] = &buf[i][0];
+                for (int j = 0; j < n; ++j)
+                    if (i != j) edges[i].push_back(j | 0x40000000);
+                first[i] = edges[i].data();
+            }
+            if (!model.CalcEFSLammps(n, n, ilist.data(), nn.data(), first.data(), x.data(),
+                                     types.data(), forces.data(), e, str, per_site.data()))
+                FAIL("Direct LAMMPS evaluation unavailable");
+            if (!equal(e, ref.energy)) FAIL("Wrong direct energy");
+            if (model.buff_site_energy_ders_.size() != size_t(cfg.nbhs.back().count))
+                FAIL("Stale final LAMMPS neighborhood");
+            for (int i = 0; i < n; ++i) {
+                if (!equal(per_site[i], ref.site_energy(i))) FAIL("Wrong direct site energy");
+                for (int a = 0; a < 3; ++a)
+                    if (!equal(buf[i][a], 1.+ref.force(i,a))) FAIL("Wrong direct force");
+            }
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (!equal(str[3*a+b], ref.stresses[a][b])) FAIL("Wrong direct stress");
 
             const int width = model.CoeffCount();
             vector<double> frame(width), rows(size_t(n)*width), total, site;

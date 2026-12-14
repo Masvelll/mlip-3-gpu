@@ -30,11 +30,14 @@ protected:
     Array1D tmp_grad_accumulator_;                  //!< Temporal variable storing gradient of site energy w.r.t. coefficients
     void InitMagMomBasis(Configuration& cfg);       // Initialization of magnetic moments basis and its derivatives
     // Optional multi-site evaluation. Results stay valid until the next
-    // batch. Returning false uses the usual virtual single-site method.
+    // batch. Only the first nbh.count entries of a neighborhood are
+    // valid here. LAMMPS may reuse larger arrays between batches.
+    // Returning false uses the usual virtual single-site method.
     enum { max_site_batch = 8 };
     struct SiteResult {
         double energy;
         const double *gx, *gy, *gz;
+        Vector3 derivative(int j) const { return Vector3(gx[j], gy[j], gz[j]); }
     };
     virtual bool CalcSiteBatch(const Neighborhood*, int, int, ActiveGrade*, SiteResult*)
     {

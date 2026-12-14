@@ -288,7 +288,7 @@ void AnyLocalMLIP::EvaluateSite(const Neighborhood& nbh, const SiteResult* prepa
     if (prepared) {
         buff_site_energy_ = prepared->energy;
         for (int j = 0; j < nbh.count; ++j)
-            buff_site_energy_ders_[j] = Vector3(prepared->gx[j], prepared->gy[j], prepared->gz[j]);
+            buff_site_energy_ders_[j] = prepared->derivative(j);
     } else {
         buff_site_energy_ = 0;
         if (grade) grade->CalcSite(nbh, index);
@@ -317,6 +317,12 @@ void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, co
     Matrix3 strs;
     memset(&strs[0][0], 0, sizeof(Matrix3));
 
+    auto resize_neighbors = [](Neighborhood& nbh, int n) {
+        nbh.inds.resize(n);
+        nbh.vecs.resize(n);
+        nbh.dists.resize(n);
+        nbh.types.resize(n);
+    };
     if (lammps_nbhs_.empty()) lammps_nbhs_.resize(max_site_batch);
     SiteResult results[max_site_batch];
     for (int first = 0; first < inum; ) {
@@ -330,11 +336,8 @@ void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, co
             const int* jlist = firstneigh[i];
             const int jnum = numneigh[i];
 
-            // the arrays keep their capacity, so there are no allocations after the first steps
-            nbh.inds.clear();
-            nbh.vecs.clear();
-            nbh.dists.clear();
-            nbh.types.clear();
+            if (nbh.types.size() < size_t(jnum)) resize_neighbors(nbh, jnum);
+            int valid = 0;
             nbh.my_type = types[i] - 1;
             nbh.my_ind = i;
 
@@ -347,36 +350,49 @@ void AnyLocalMLIP::CalcEFSLammpsBySites(int inum, int nall, const int* ilist, co
                 const double delz = x[j][2] - ztmp;
                 const double r = sqrt(delx*delx + dely*dely + delz*delz);
 
-                if (r < cutoff)
-                {
-                    nbh.inds.push_back(j);
-                    nbh.vecs.emplace_back(delx, dely, delz);
-                    nbh.dists.push_back(r);
-                    nbh.types.push_back(types[j] - 1);
-                }
+                // Compact the full list in order. A neighbor in the skin
+                // leaves this slot free for the next one (valid <= jj).
+                nbh.inds[valid] = j;
+                nbh.vecs[valid] = Vector3(delx, dely, delz);
+                nbh.dists[valid] = r;
+                nbh.types[valid] = types[j] - 1;
+                valid += r < cutoff;
             }
-            nbh.count = (int)nbh.inds.size();
+            nbh.count = valid;
         }
 
         const bool prepared = CalcSiteBatch(lammps_nbhs_.data(), count, first, grade, results);
         for (int s = 0; s < count; ++s) {
-            const Neighborhood& nbh = lammps_nbhs_[s];
+            Neighborhood& nbh = lammps_nbhs_[s];
             const int i = nbh.my_ind;
-            EvaluateSite(nbh, prepared ? results+s : nullptr, grade, first+s);
+            // Preserve exact vector sizes for single-site implementations.
+            if (!prepared) resize_neighbors(nbh, nbh.count);
+            // Scatter directly from the batch. Only the last site's
+            // derivatives need to survive in the public buffers.
+            if (prepared && first+s+1 < inum)
+                buff_site_energy_ = results[s].energy;
+            else
+                EvaluateSite(nbh, prepared ? results+s : nullptr, grade, first+s);
             if (site_en != nullptr)
                 site_en[i] = buff_site_energy_;
             energy += buff_site_energy_;
 
+            auto derivative = [&](int j) {
+                return prepared ? results[s].derivative(j) : buff_site_energy_ders_[j];
+            };
             for (int j = 0; j < nbh.count; j++) {
-                lammps_forces_[i] += buff_site_energy_ders_[j];
-                lammps_forces_[nbh.inds[j]] -= buff_site_energy_ders_[j];
+                const Vector3 force = derivative(j);
+                lammps_forces_[i] += force;
+                lammps_forces_[nbh.inds[j]] -= force;
             }
 
             if (stresses)
-                for (int j = 0; j < nbh.count; j++)
+                for (int j = 0; j < nbh.count; j++) {
+                    const Vector3 force = derivative(j);
                     for (int a = 0; a < 3; a++)
                         for (int b = 0; b < 3; b++)
-                            strs[a][b] -= buff_site_energy_ders_[j][a] * nbh.vecs[j][b];
+                            strs[a][b] -= force[a] * nbh.vecs[j][b];
+                }
         }
         first += count;
     }
