@@ -559,6 +559,22 @@ bool utest_active_updates()
 
 bool utest_site_grade()
 {
+    // An identity inverse gives one owner for each nonzero column, even
+    // when some ranks have no columns or the split has a remainder.
+    for (int width : {2, 7}) {
+        MaxVol identity(width, 1.0);
+        vector<double> rows(2*width, 0.0);
+        for (int k = 0; k < width; ++k) {
+            rows[k] = 1.0;
+            rows[width+k] = -2.0;
+            double local = identity.SharedRowsLocalMax(rows.data(), 2);
+            double sum = 0;
+            MPI_Allreduce(&local, &sum, 1, MPI_DOUBLE, MPI_SUM, mpi.comm);
+            if (sum != 2.0) FAIL("Expected one owner of a shared projection column");
+            rows[k] = rows[width+k] = 0.0;
+        }
+    }
+
     MLMTPR model("MTP9fitted.mtp");
     CfgSampling sampler(&model, "", Settings());
     sampler.MV_ene_cmpnts_weight = 0;

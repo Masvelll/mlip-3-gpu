@@ -62,6 +62,7 @@ public:
     double log_n_det;           // stores logarithm of |det(A)| (of base n)
 
 private:
+    double ProjectionMax(double* grades);
     void UpdateInvA();
     void UpdateBinvA();
     void SwapRows();
@@ -85,6 +86,9 @@ public:
     const double* InverseTranspose() { return invA.data(); }
     double RowGrades(double* rows, int count, double* grades = nullptr,
                      int first = 0, int length = 0, int tail = 0);
+    // Identical rows on every rank. The caller must take MPI_MAX of
+    // the partial results before using the grade.
+    double SharedRowsLocalMax(double* rows, int count);
 
     double CalcSwapGrade(   std::vector<int>* rows_ranges=nullptr,
                             std::vector<double>* out_grades=nullptr); //!< Calculates BinvA and finds array 'out_grades' of maximal-in-modulus elements in each submatrix of it (submatrices are defined by rows_ranges array). BinvA is sotored and can be used in MaximizeVol until MaximizeVol is called.

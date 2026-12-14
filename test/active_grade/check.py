@@ -170,6 +170,9 @@ for mode in ("cfg", "scaled", "nbh", "mixed", "repuls", "force", "stress", "all"
     ref = simulate(mode, 1, False)
     compare(ref, simulate(mode, 1))
     compare(ref, simulate(mode, args.ranks))
+    if mode in ("cfg", "scaled", "mixed"):
+        # Also exercise distributed sampling without the combined MD path.
+        compare(ref, simulate(mode, args.ranks, False))
     print(mode, "PASS, first grade", ref[0][0], flush=True)
 
 for mode in ("cfg", "nbh", "mixed", "force", "stress"):
@@ -188,6 +191,17 @@ for n in (1, args.ranks):
     grades, frames = simulate("cfg", n, steps="run 1\nrun 1", log="grades.log")
     assert len(grades) == len(frames) == 4, (grades, len(frames))
     close(grades[1], grades[2], 2e-9)
+# The energy projection is split across ranks. All must participate in
+# saving the complete frame before stopping at the default thresholds.
+for n in (1, args.ranks):
+    grades, frames = simulate("cfg", n, threshold=2, stop=11, steps="run 0")
+    assert len(grades) == len(frames) == 1 and grades[0] > 11
+    assert int(frames[0].split("Size")[1].split()[0]) == 128
+    if n == 1:
+        expected = grades[0]
+    close(grades[0], expected, 2e-9)
+print("Configuration save and collective break PASS")
+
 # Only one of the two domains crosses this threshold. All ranks must
 # agree to break, after that fragment has been saved.
 grades, frames = simulate("nbh", args.ranks, threshold=2.98, stop=3.0, steps="run 0")

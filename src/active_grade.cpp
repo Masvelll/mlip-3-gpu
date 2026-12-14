@@ -140,7 +140,10 @@ bool ActiveGrade::Calculate(const LammpsFrame& frame, const int* numneigh, int* 
             const double scale = sampler.MV_ene_cmpnts_weight /
                                  std::pow(energy[width], sampler.wgt_scale_power/2.0);
             for (int k = 0; k < width; ++k) energy[k] *= scale;
-            grade = std::max(grade, sampler.maxvol.RowGrades(energy, 1));
+            // Report already reduces the maximum over sites and projections.
+            const double projected = frame.split ? sampler.maxvol.SharedRowsLocalMax(energy, 1)
+                                                 : sampler.maxvol.RowGrades(energy, 1);
+            grade = std::max(grade, projected);
         }
     }
     const auto score = sampler.Report(grade, frame.split);

@@ -148,7 +148,11 @@ CfgSampling::Score CfgSampling::Calculate(Configuration& cfg)
     // in the maximum and only the trailing rows in the atom array.
     vector<double> grades;
     if (MV_nbh_cmpnts_weight != 0 && add_grade_to_cfg) grades.resize(rows);
-    const double local = maxvol.RowGrades(maxvol.B.data(), rows, grades.empty() ? nullptr : grades.data());
+    // PrepareMatrix reduces energy and stress rows across the whole frame.
+    // Force and site rows belong to individual ranks and need every column.
+    const bool shared = cfg.is_mpi_splited && MV_frc_cmpnts_weight == 0 && MV_nbh_cmpnts_weight == 0;
+    const double local = shared ? maxvol.SharedRowsLocalMax(maxvol.B.data(), rows)
+                                : maxvol.RowGrades(maxvol.B.data(), rows, grades.empty() ? nullptr : grades.data());
     maxvol.B.resize(0, p_mlip->CoeffCount());
     const Score score = Report(local, cfg.is_mpi_splited);
     AttachGrades(cfg, score, grades.empty() ? nullptr : grades.data() + rows - sites, sites);

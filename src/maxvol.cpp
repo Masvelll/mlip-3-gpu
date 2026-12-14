@@ -274,11 +274,30 @@ double MaxVol::RowGrades(double* rows, int count, double* grades,
     } else {
         BLAS_M3_equal_M1_mult_M2T(rows, invA.data(), workspace, count, n, n);
     }
+    return ProjectionMax(grades);
+}
+
+double MaxVol::SharedRowsLocalMax(double* rows, int count)
+{
+    // Each column of the inverse is contiguous. Divide the output columns
+    // so every dot product retains its full length and is evaluated once.
+    i0 = j0 = -1;
+    const int first = size_t(n)*mpi.rank/mpi.size;
+    const int end = size_t(n)*(mpi.rank+1)/mpi.size;
+    if (!count || first == end) return 0;
+    BinvA.resize(count, end-first);
+    BLAS_M3_equal_M1_mult_M2T(rows, invA.data()+size_t(first)*n, BinvA.data(),
+                              count, end-first, n);
+    return ProjectionMax(nullptr);
+}
+
+double MaxVol::ProjectionMax(double* grades)
+{
     double maximum = 0;
-    for (int i = 0; i < count; ++i) {
-        const double* row = workspace + size_t(i)*n;
+    for (int i = 0; i < BinvA.size1; ++i) {
+        const double* row = BinvA.data() + size_t(i)*BinvA.size2;
         double grade = 0;
-        for (int k = 0; k < n; ++k) {
+        for (int k = 0; k < BinvA.size2; ++k) {
             const double value = std::abs(row[k]);
             // Carry invalid projections through MPI_MAX. Returning a NaN
             // lets a finite value on another rank hide the failure.
