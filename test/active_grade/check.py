@@ -25,9 +25,10 @@ temp = tempfile.TemporaryDirectory(prefix="mlip-grade-check-")
 work = Path(temp.name)
 
 
-def run(n, exe, argv, direct=True, stop=False):
+def run(n, exe, argv, direct=True, stop=False, standalone=False):
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", MLIP_GPU_TIMING="1",
-               MLIP_ACTIVE_DIRECT=str(int(direct)), MLIP_GPU_DIRECT="1", MLIP_LAMMPS_DIRECT="1")
+               MLIP_ACTIVE_DIRECT=str(int(direct or standalone)), MLIP_GPU_DIRECT="1",
+               MLIP_LAMMPS_DIRECT=str(int(not standalone)))
     proc = subprocess.run(launch + ["-n", str(n), str(exe.resolve())] + argv, cwd=str(work),
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           universal_newlines=True, timeout=args.timeout)
@@ -58,7 +59,8 @@ run(1, args.mlp, ["select", str(example.parents[1] / "self-test/PdAg_20g_str.mtp
                   "--energy_weight=1", "--site_en_weight=1"])
 
 
-def simulate(mode, ranks, direct=True, slab=False, steps="run 2", threshold=0, stop=0, log="stdout"):
+def simulate(mode, ranks, direct=True, slab=False, steps="run 2", threshold=0, stop=0,
+             log="stdout", standalone=False):
     for path in work.glob("sample.cfg*"):
         path.unlink()
     create = "create_atoms 1 box"
@@ -99,7 +101,7 @@ fix integrate all nve
 timestep 0.0001
 {steps}
 """)
-    out = run(ranks, args.lmp, ["-in", "in.test", "-log", "none"], direct, bool(stop))
+    out = run(ranks, args.lmp, ["-in", "in.test", "-log", "none"], direct, bool(stop), standalone)
     fused = direct and mode in ("cfg", "scaled", "nbh", "mixed", "repuls")
     assert ("fused EFS and active grade" in out) == fused, out[-2500:]
     if gpu:
@@ -173,6 +175,9 @@ for mode in ("cfg", "scaled", "nbh", "mixed", "repuls", "force", "stress", "all"
     if mode in ("cfg", "scaled", "mixed"):
         # Also exercise distributed sampling without the combined MD path.
         compare(ref, simulate(mode, args.ranks, False))
+    if not args.gpu and mode in ("cfg", "scaled", "nbh", "mixed", "repuls"):
+        # Allow batched coefficient gradients, with EFS in a separate call.
+        compare(ref, simulate(mode, args.ranks, False, standalone=True))
     print(mode, "PASS, first grade", ref[0][0], flush=True)
 
 for mode in ("cfg", "nbh", "mixed", "force", "stress"):
@@ -180,7 +185,10 @@ for mode in ("cfg", "nbh", "mixed", "force", "stress"):
     print(mode, "empty rank PASS", flush=True)
 
 for mode in ("cfg", "mixed", "all"):
-    compare(simulate(mode, 1, False, slab="upper"), simulate(mode, args.ranks, slab="upper"))
+    ref = simulate(mode, 1, False, slab="upper")
+    compare(ref, simulate(mode, args.ranks, slab="upper"))
+    if not args.gpu and mode in ("cfg", "mixed"):
+        compare(ref, simulate(mode, args.ranks, False, slab="upper", standalone=True))
     print(mode, "empty root PASS", flush=True)
 
 # The last site was previously omitted in mixed grading. The global

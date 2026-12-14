@@ -14,6 +14,10 @@ CPPFLAGS += -MMD
 # configuration makefile
 -include make/config.mk
 
+ifeq (1, $(USE_EMBEDDED_BLAS))
+  CPPFLAGS += -DMLIP_EMBEDDED_BLAS
+endif
+
 PREFIX  ?= .
 BIN_DIR ?= $(PREFIX)/bin
 OBJ_DIR ?= $(PREFIX)/obj

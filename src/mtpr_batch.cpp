@@ -1,6 +1,7 @@
 /* MLIP is released under the BSD 2-Clause License, see the LICENSE file. */
 #include "mtpr.h"
 #include "active_grade.h"
+#include "common/double_vector.h"
 #include <algorithm>
 #include <cstring>
 #include <typeinfo>
@@ -11,13 +12,7 @@ namespace {
 // even if their neighborhoods differ in size, types or order.
 template<int B> struct SiteBlock
 {
-#if defined(__GNUC__) && defined(__AVX__)
-    using Word = double __attribute__((vector_size(32)));
-#elif defined(__GNUC__) && (defined(__SSE2__) || defined(__ARM_NEON))
-    using Word = double __attribute__((vector_size(16)));
-#else
-    using Word = double;
-#endif
+    using Word = MlipDoubleVector;
     static const int width = B;
     static Word load(const double* src)
     {

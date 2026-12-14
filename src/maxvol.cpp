@@ -5,6 +5,7 @@
  */
 
 #include "maxvol.h"
+#include "maxvol_projection.h"
 #include "common/utils.h"
 #include "common/blas.h"
 #include <sstream>
@@ -266,13 +267,12 @@ double MaxVol::RowGrades(double* rows, int count, double* grades,
     i0 = j0 = -1;
     if (!count) return 0;
     BinvA.resize(count, n);
-    double* workspace = BinvA.data();
     if (length) {
         // Only [first, first+length) and [tail,n) can be nonzero.
-        BLAS_M3_equal_M1_mult_M2T(rows+first, invA.data()+first, workspace, count, n, length, n);
-        BLAS_M3_equal_M1_mult_M2T(rows+tail, invA.data()+tail, workspace, count, n, n-tail, n, true);
+        grade_projection::Multiply(rows+first, invA.data()+first, BinvA, bufMtrx, n, length);
+        grade_projection::Multiply(rows+tail, invA.data()+tail, BinvA, bufMtrx, n, n-tail, true);
     } else {
-        BLAS_M3_equal_M1_mult_M2T(rows, invA.data(), workspace, count, n, n);
+        grade_projection::Multiply(rows, invA.data(), BinvA, bufMtrx, n, n);
     }
     return ProjectionMax(grades);
 }
@@ -286,8 +286,7 @@ double MaxVol::SharedRowsLocalMax(double* rows, int count)
     const int end = size_t(n)*(mpi.rank+1)/mpi.size;
     if (!count || first == end) return 0;
     BinvA.resize(count, end-first);
-    BLAS_M3_equal_M1_mult_M2T(rows, invA.data()+size_t(first)*n, BinvA.data(),
-                              count, end-first, n);
+    grade_projection::Multiply(rows, invA.data()+size_t(first)*n, BinvA, bufMtrx, n, n);
     return ProjectionMax(nullptr);
 }
 
