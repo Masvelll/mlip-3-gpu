@@ -248,6 +248,8 @@ Wrapper::Wrapper(const Settings& settings)
             MPI_Allreduce(&local, &use_direct, 1, MPI_INT, MPI_MIN, mpi.comm);
         if (use_direct) {
             active_grade.reset(new ActiveGrade(*mtp, *p_sampler));
+            if (mpi.size > 1 && mpi.LammpsCallbackComm && active_grade->ShareInverse(!enable_gpu))
+                Message("MLIP: node-shared inverse for CPU neighborhood grades");
             Message("MLIP: fused EFS and active grade");
         }
     }

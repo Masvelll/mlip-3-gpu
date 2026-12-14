@@ -10,12 +10,17 @@
 #include "common/stdafx.h"
 #include "common/comm.h"
 #include "common/multidimensional_arrays.h"
+#include <memory>
 
 
 // Object for maximization of |det(A)| (volume) by swaping its rows with the rows of matrix B. Can maximize volume multiple times for a number of different B
 class MaxVol  //: public LogWriting
 {
 private:
+    // Optional read-only snapshot for site grades. The evaluator owns the
+    // MPI window. Mutating invA or destroying the evaluator ends this view.
+    friend class ActiveGrade;
+    std::weak_ptr<double> shared_inverse;
     Array2D invA;               // column-ordered (or A^(-T))
     Array2D BinvA;              // row-ordered 
 

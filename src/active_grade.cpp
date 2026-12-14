@@ -6,7 +6,11 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#if defined(MLIP_MPI) && MPI_VERSION >= 3 && defined(__linux__)
+#include <sys/statvfs.h>
+#endif
 
 void LammpsFrame::Fill(Configuration& cfg) const
 {
@@ -39,6 +43,81 @@ ActiveGrade::ActiveGrade(MLMTPR& model, CfgSampling& sampler)
 {
     if (width <= 0 || sampler.maxvol.A.size1 != width)
         ERROR("Incompatible active set and potential");
+}
+
+#if defined(MLIP_MPI) && MPI_VERSION >= 3
+static std::shared_ptr<double> NodeSnapshot(MPI_Comm node, const double* local, size_t bytes)
+{
+    int rank, size;
+    MPI_Comm_rank(node, &rank);
+    MPI_Comm_size(node, &size);
+    if (size == 1) return {};
+    MPI_Comm_set_errhandler(node, MPI_ERRORS_RETURN);
+    double* ptr = nullptr;
+    MPI_Win win;
+    if (MPI_Win_allocate_shared(rank == 0 ? bytes : 0, sizeof(double), MPI_INFO_NULL,
+                                node, &ptr, &win) != MPI_SUCCESS) return {};
+    MPI_Win_set_errhandler(win, MPI_ERRORS_RETURN);
+    MPI_Aint length;
+    int unit, flag, *memory_model;
+    int valid = MPI_Win_shared_query(win, 0, &length, &unit, &ptr) == MPI_SUCCESS &&
+                ptr && length == MPI_Aint(bytes) && unit == sizeof(double) &&
+                MPI_Win_get_attr(win, MPI_WIN_MODEL, &memory_model, &flag) == MPI_SUCCESS &&
+                flag && *memory_model == MPI_WIN_UNIFIED;
+    int agreed;
+    MPI_Allreduce(&valid, &agreed, 1, MPI_INT, MPI_MIN, node);
+    if (agreed) {
+        // Publish the root's stores before any rank reads the window.
+        MPI_Win_lock_all(0, win);
+        if (rank == 0) std::memcpy(ptr, local, bytes);
+        MPI_Win_sync(win);
+        MPI_Barrier(node);
+        MPI_Win_sync(win);
+        valid = std::memcmp(ptr, local, bytes) == 0;
+        MPI_Win_unlock_all(win);
+        MPI_Allreduce(&valid, &agreed, 1, MPI_INT, MPI_MIN, node);
+    }
+    if (!agreed) {
+        MPI_Win_free(&win);
+        return {};
+    }
+    return std::shared_ptr<double>(ptr, [win](double*) mutable {
+        int finalized;
+        MPI_Finalized(&finalized);
+        if (!finalized) MPI_Win_free(&win);
+    });
+}
+#endif
+
+bool ActiveGrade::ShareInverse(bool cpu)
+{
+#if defined(MLIP_MPI) && MPI_VERSION >= 3
+    // Every rank projects its own site rows against the same inverse.
+    // Share a read-only copy so ranks on one node reuse the same cache
+    // lines. Frame-only grading already partitions the inverse by column.
+    const size_t bytes = size_t(width)*width*sizeof(double);
+    const char* setting = std::getenv("MLIP_SHARED_INVERSE");
+    const bool enabled = setting ? std::atoi(setting) != 0 : bytes >= (1u << 20);
+    int eligible = cpu && by_site && enabled && !shared_inverse;
+#ifdef __linux__
+    // Leave room for MPI transport and other windows on small tmpfs mounts.
+    struct statvfs space;
+    if (eligible && (statvfs("/dev/shm", &space) != 0 ||
+                     space.f_bavail * double(space.f_frsize) < 2.0*bytes))
+        eligible = 0;
+#endif
+    // A rank-local override or device fallback must not split a collective.
+    int agreed = 0;
+    MPI_Allreduce(&eligible, &agreed, 1, MPI_INT, MPI_MIN, mpi.comm);
+    if (!agreed) return false;
+    MPI_Comm node;
+    if (MPI_Comm_split_type(mpi.comm, MPI_COMM_TYPE_SHARED, mpi.rank, MPI_INFO_NULL, &node) != MPI_SUCCESS)
+        return false;
+    shared_inverse = NodeSnapshot(node, sampler.maxvol.InverseTranspose(), bytes);
+    MPI_Comm_free(&node);
+    if (shared_inverse) sampler.maxvol.shared_inverse = shared_inverse;
+#endif
+    return shared_inverse != nullptr;
 }
 
 void ActiveGrade::FlushSites(int group)

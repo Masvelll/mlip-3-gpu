@@ -3,6 +3,7 @@
 #define MLIP_ACTIVE_GRADE_H
 
 #include "cfg_sampling.h"
+#include <memory>
 
 class MLMTPR;
 
@@ -32,6 +33,8 @@ class ActiveGrade
     std::vector<int> counts, owners;
     std::vector<double> maxima;
     std::vector<double> rows, compensation, result;
+    // The window lives exactly as long as the collective LAMMPS evaluator.
+    std::shared_ptr<double> shared_inverse;
 
     void FlushSites(int group);
     void CalcSite(const Neighborhood& nbh, int index);
@@ -43,6 +46,10 @@ class ActiveGrade
 public:
     static bool Supported(MLMTPR& model, const CfgSampling& sampler);
     ActiveGrade(MLMTPR& model, CfgSampling& sampler);
+    ActiveGrade(const ActiveGrade&) = delete;
+    ActiveGrade& operator=(const ActiveGrade&) = delete;
+    // Called collectively when setting up a fixed-state LAMMPS run.
+    bool ShareInverse(bool cpu);
     // False only when a requested device-built list is unavailable. The
     // caller must retry with the ordinary list before this step can finish.
     bool Calculate(const LammpsFrame& frame, const int* numneigh, int* const* firstneigh,
