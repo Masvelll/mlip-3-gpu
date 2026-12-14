@@ -395,7 +395,7 @@ bool utest_blas()
     // Narrow, partial and full projections on strided rows. Compare each
     // entry after both intervals, including nonzero output on the first.
     Array2D packed;
-    for (int m : {1, 2, 3, 4, 7, 8, 13, 16, 29, 65, 139}) {
+    for (int m : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 29, 65, 128, 129, 139}) {
         for (int cols : {1, 5, 6, 11, 12, 19}) {
             const int stride = 3*cols + 7;
             vector<double> x(m*stride), y(cols*stride);

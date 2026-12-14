@@ -10,10 +10,10 @@ const MtprBatchKernels mtpr_avx_kernels = mlip_avx::batch_kernels;
 #include "maxvol_projection.h"
 
 __attribute__((target("avx")))
-int grade_projection::PackedAvx(const double* rows, const double* inverse, Array2D& out, Array2D& scratch,
-                                 int stride, int length, bool add)
+void grade_projection::PackedAvx(const double* rows, const double* inverse, Array2D& out, Array2D& scratch,
+                                  int stride, int length, bool add)
 {
-    return Packed<mlip_avx::BatchVector, 2>(rows, inverse, out, scratch, stride, length, add, 0);
+    Packed<mlip_avx::BatchVector>(rows, inverse, out, scratch, stride, length, add);
 }
 #endif
 #endif
