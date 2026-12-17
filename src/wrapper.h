@@ -70,6 +70,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     };
     void SetUpMLIP(const Settings&);    // Initialize object state according to settings
     bool efs_only = false;                  // true if Process() only calculates EFS with MLIP (no ab initio, fitting, sampling, selection, error checking, LOTF or cfg writing)
+    bool pair_forces_only = false;
     int neigh_ago = -1;                     // see SetNeighAge
 #ifdef MLIP_CUDA
     MLMTPR_cuda* p_gpu_direct = nullptr;    // set if LAMMPS calls may bypass Process() (see GpuDirect)
@@ -90,12 +91,25 @@ class Wrapper : protected InitBySettings //, public LogWriting
     void CountDirect();
     //! Steps since LAMMPS built its neighbor lists, told by the pair style before a call
     //! (MLIP_SetNeighAge); -1: unknown. TakeListUnchanged() is true once if it was > 0.
-    void SetNeighAge(int ago) { neigh_ago = ago; }
-    bool TakeListUnchanged() { const bool u = neigh_ago > 0; neigh_ago = -1; return u; }
+    void SetNeighAge(int ago, bool forces_only = false)
+    {
+        neigh_ago = ago;
+        pair_forces_only = forces_only;
+    }
+    bool TakeListUnchanged(bool* forces_only = nullptr)
+    {
+        const bool unchanged = neigh_ago > 0;
+        if (forces_only) *forces_only = pair_forces_only;
+        neigh_ago = -1;
+        pair_forces_only = false;
+        return unchanged;
+    }
 #ifdef MLIP_CUDA
     //! Non-null if, in addition, MLIP is the GPU MTP: the LAMMPS interface may then call
     //! MLMTPR_cuda::CalcLammps directly.
     MLMTPR_cuda* GpuDirect() const { return p_gpu_direct; }
+    // Keep the list provider fixed until LAMMPS exchanges atoms again.
+    bool gpu_list_active = false;
 #endif
     LOTF* p_lotf = nullptr;                    // pointer to LOTF object
     std::vector<Configuration> training_set;// training set (for pure training regime)

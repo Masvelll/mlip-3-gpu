@@ -12,6 +12,7 @@
  *   Both systems are also solved (with the trainer's regularization, 1e-10 of the diagonal) and the
  *   regularized weighted sums of squared residuals of the two solutions, on the CPU system, are compared.
  *   MLIP_SLAE_TEST_NOCPU=1 skips the CPU reference and timing (GPU timing only).
+ *   MLIP_SLAE_TEST_DUMP=<file> writes the matrix followed by the RHS in FP64.
  */
 #include "mtpr_flat.h"
 #include "mtpr_cuda_train.h"
@@ -22,6 +23,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -67,6 +70,7 @@ int main(int argc, char** argv)
 {
     if (argc < 3) { std::printf("usage: %s <potential> <configs> [reps] [fp32 [tol]]\n", argv[0]); return 2; }
     const int reps = argc > 3 ? std::atoi(argv[3]) : 3;
+    if (reps <= 0) { std::fprintf(stderr, "expected a positive repeat count\n"); return 2; }
     const bool fp32 = argc > 4 && std::string(argv[4]) == "fp32";
     if (argc > 4 && !fp32) { std::printf("unknown precision \"%s\": fp32\n", argv[4]); return 2; }
     const double tol = fp32 ? (argc > 5 ? std::atof(argv[5]) : 1e-4) : 1e-11;
@@ -216,16 +220,34 @@ int main(int argc, char** argv)
     std::vector<double> M2((size_t)n * n), v2(n);
     double ph_f[16], ph_g[16], ph_j[16];
     mtpr_train_timing(ph_f, ph_g, 1, ph_j);
-    t = now();
-    for (int q = 0; q < reps; q++) mtpr_train_slae(T, w.data(), y.data(), M2.data(), v2.data());
-    const double t_gpu = (now() - t) / reps;
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(v[i])) pass = false;
+        for (int j = i; j < n; ++j)
+            if (!std::isfinite(M[size_t(i)*n+j])) pass = false;
+    }
+    double t_gpu = 0.0;
     bool same = true;
-    for (int i = 0; i < n && same; i++)
-        for (int j = i; j < n; j++) same = same && M2[(size_t)i * n + j] == M[(size_t)i * n + j];
-    std::printf("repeated assembly bit-identical: %s\n", same && v2 == v ? "yes" : "NO");
+    for (int q = 0; q < reps; ++q) {
+        t = now();
+        mtpr_train_slae(T, w.data(), y.data(), M2.data(), v2.data());
+        t_gpu += now() - t;
+        // Only the upper triangle is part of the assembly interface.
+        same = same && std::memcmp(v.data(), v2.data(), sizeof(double)*v.size()) == 0;
+        for (int i = 0; i < n && same; ++i) {
+            const size_t k = size_t(i)*n + i;
+            same = std::memcmp(M.data()+k, M2.data()+k, sizeof(double)*(n-i)) == 0;
+        }
+    }
+    t_gpu /= reps;
+    std::printf("repeated assembly bit-identical: %s\n", same ? "yes" : "NO");
     if (const char* dump = std::getenv("MLIP_SLAE_TEST_DUMP")) {     // for comparing runs bit for bit
         FILE* f = std::fopen(dump, "wb");
-        if (f) { std::fwrite(M.data(), sizeof(double), M.size(), f); std::fwrite(v.data(), sizeof(double), v.size(), f); std::fclose(f); }
+        if (!f) pass = false;
+        else {
+            if (std::fwrite(M.data(), sizeof(double), M.size(), f) != M.size()) pass = false;
+            if (std::fwrite(v.data(), sizeof(double), v.size(), f) != v.size()) pass = false;
+            if (std::fclose(f)) pass = false;
+        }
     }
     if (cpu)
         std::printf("CPU (1 core): AddToSLAE %.2f s = %.0f us/atom (reference sums %.2f s); ", t_cpu,
@@ -238,10 +260,13 @@ int main(int argc, char** argv)
         const char* names[] = {"moments", "neighbor values", "basic derivatives", "chain", "output"};
         double tot = 0.0;
         for (int q = 0; q < 5; q++) tot += ph_j[q];
-        std::printf("derivative kernel phases (%% of block cycles):");
-        for (int q = 0; q < 5; q++) std::printf(" %s %.1f,", names[q], 100.0 * ph_j[q] / tot);
-        std::printf("\n");
+        // Only the original derivative kernel records these five counters.
+        if (tot > 0) {
+            std::printf("derivative kernel phases (%% of block cycles):");
+            for (int q = 0; q < 5; q++) std::printf(" %s %.1f,", names[q], 100.0 * ph_j[q] / tot);
+            std::printf("\n");
+        }
     }
     mtpr_train_free(T);
-    return pass ? 0 : 1;
+    return pass && same ? 0 : 1;
 }

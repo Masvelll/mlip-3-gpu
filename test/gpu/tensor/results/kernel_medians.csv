@@ -1,0 +1,579 @@
+job,gpu,dataset,model,precision,mode,derivative,angular,repeats,forward_ms,gradient_ms,linear_ms
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.46,0.53,11.0
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,default,regular,direct,1,0.46,0.52,11.0
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,direct,1,0.41,0.44,1.0
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,default,regular,direct,1,0.38,0.32,9.0
+188504,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,direct,1,0.34,0.3,1.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp64,default,regular,direct,1,1.72,2.58,50.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,1.22,1.59,11.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp32,default,regular,direct,1,1.28,1.56,39.0
+188504,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.9,1.2,11.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.24,11.55,170.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,3,7.24,11.54,170.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,3,5.83,9.52,26.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.9,5.95,150.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,3,4.87,5.94,150.0
+188504,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,3,3.84,5.42,20.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.28,59.13,1051.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,3,35.29,59.12,1051.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,23.12,36.43,237.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.39,34.58,827.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,3,24.41,34.59,826.0
+188504,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,15.54,26.72,199.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.38,0.33,9.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,default,regular,direct,1,0.38,0.33,9.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,direct,1,0.34,0.3,2.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.74,54.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,default,regular,direct,1,1.38,1.67,54.0
+188505,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,direct,1,0.93,1.28,20.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,6.04,6.83,159.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,3,6.02,6.83,159.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,3,5.06,6.22,43.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.18,39.58,1130.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,3,30.34,39.56,1129.0
+188505,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,3,19.3,29.38,421.0
+188516,NVIDIA A100 80GB PCIe,sub4,quartz24,fp64,base,regular,direct,1,0.32,0.32,7.0
+188516,NVIDIA A100 80GB PCIe,sub4,quartz24,fp64,fast,mma,direct,1,0.23,0.22,3.0
+188516,NVIDIA A100 80GB PCIe,sub4,quartz24,fp32,base,regular,direct,1,0.31,0.35,6.0
+188516,NVIDIA A100 80GB PCIe,sub4,quartz24,fp32,fast,mma,direct,1,0.23,0.19,3.0
+188516,NVIDIA A100 80GB PCIe,sub96,quartz24,fp64,base,regular,direct,3,29.23,51.03,695.0
+188516,NVIDIA A100 80GB PCIe,sub96,quartz24,fp64,fast,mma,direct,3,19.47,33.32,188.0
+188516,NVIDIA A100 80GB PCIe,sub96,quartz24,fp32,base,regular,direct,3,20.15,29.66,544.0
+188516,NVIDIA A100 80GB PCIe,sub96,quartz24,fp32,fast,mma,direct,3,13.21,25.5,157.0
+188519,NVIDIA RTX 4500 Ada Generation,sub4,quartz24,fp32,base,regular,direct,1,0.22,0.25,6.0
+188519,NVIDIA RTX 4500 Ada Generation,sub4,quartz24,fp32,fast,mma,direct,1,0.18,0.21,3.0
+188519,NVIDIA RTX 4500 Ada Generation,sub96,quartz24,fp32,base,regular,direct,3,26.07,34.36,755.0
+188519,NVIDIA RTX 4500 Ada Generation,sub96,quartz24,fp32,fast,mma,direct,3,16.57,27.36,322.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.7,2.58,48.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,direct,1,1.21,1.59,29.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,1.21,1.58,11.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.27,1.55,37.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,direct,1,0.88,1.21,15.0
+188536,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.88,1.21,9.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.16,59.17,1052.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,direct,3,23.05,36.67,669.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,23.02,36.68,235.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.34,34.67,826.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,direct,3,15.46,27.23,337.0
+188536,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,15.46,27.24,197.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.46,0.53,11.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,control,control,direct,1,0.37,0.37,3.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,direct,1,0.37,0.37,1.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,control,control,direct,1,0.32,0.25,2.0
+188552,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,direct,1,0.31,0.25,1.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,direct,1,1.0,1.25,31.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,1.0,1.25,12.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.55,39.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,direct,1,0.76,0.88,17.0
+188552,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.76,0.88,11.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.23,11.54,170.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,control,control,direct,3,4.83,7.91,61.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,3,4.83,7.91,25.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.85,5.94,150.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,control,control,direct,3,3.27,4.54,30.0
+188552,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,3,3.28,4.53,20.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.3,59.12,1052.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,direct,3,17.7,28.52,669.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,17.74,28.54,235.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.39,34.58,826.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,direct,3,12.22,19.18,339.0
+188552,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,12.28,19.2,199.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.37,0.32,9.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,control,control,direct,1,0.3,0.27,2.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,direct,1,0.3,0.27,2.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.43,1.74,55.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,control,control,direct,1,0.75,1.04,27.0
+188553,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,direct,1,0.75,1.04,20.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,6.06,6.83,159.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,control,control,direct,3,4.31,5.56,52.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,3,4.3,5.57,43.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.38,39.57,1129.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,control,control,direct,3,14.89,23.79,569.0
+188553,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,3,14.91,23.83,421.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp64,base,regular,direct,1,0.32,0.32,7.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp64,control,control,direct,1,0.18,0.19,4.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp64,fast,mma,direct,1,0.19,0.19,3.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp32,base,regular,direct,1,0.31,0.35,6.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp32,control,control,direct,1,0.19,0.15,3.0
+188577,NVIDIA A100 80GB PCIe,sub4,quartz24,fp32,fast,mma,direct,1,0.19,0.15,3.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp64,base,regular,direct,3,29.27,51.07,695.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp64,control,control,direct,3,15.14,26.43,511.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp64,fast,mma,direct,3,15.14,26.44,189.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp32,base,regular,direct,3,20.14,29.67,545.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp32,control,control,direct,3,10.65,18.21,283.0
+188577,NVIDIA A100 80GB PCIe,sub96,quartz24,fp32,fast,mma,direct,3,10.65,18.21,159.0
+188578,NVIDIA RTX 4500 Ada Generation,sub4,quartz24,fp32,base,regular,direct,1,0.23,0.25,6.0
+188578,NVIDIA RTX 4500 Ada Generation,sub4,quartz24,fp32,control,control,direct,1,0.15,0.17,3.0
+188578,NVIDIA RTX 4500 Ada Generation,sub4,quartz24,fp32,fast,mma,direct,1,0.15,0.17,3.0
+188578,NVIDIA RTX 4500 Ada Generation,sub96,quartz24,fp32,base,regular,direct,3,26.32,34.66,756.0
+188578,NVIDIA RTX 4500 Ada Generation,sub96,quartz24,fp32,control,control,direct,3,13.19,22.12,433.0
+188578,NVIDIA RTX 4500 Ada Generation,sub96,quartz24,fp32,fast,mma,direct,3,13.19,22.05,322.0
+188584,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,1,7.41,11.48,182.0
+188584,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,1,5.12,8.01,25.0
+188584,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,1,5.33,6.91,151.0
+188584,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,1,3.9,5.89,20.0
+188584,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,1,36.55,58.95,1061.0
+188584,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,1,18.18,29.52,237.0
+188584,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,1,25.3,36.24,829.0
+188584,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,1,12.73,20.18,200.0
+188585,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,1,6.5,7.59,160.0
+188585,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,1,4.72,8.41,42.0
+188585,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,1,30.68,40.3,1128.0
+188585,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,1,15.6,24.16,419.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.47,0.53,11.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,default,regular,direct,1,0.47,0.52,11.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,ordered,regular,direct,1,0.4,0.42,11.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,control,control,direct,1,0.37,0.37,3.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,direct,1,0.36,0.36,1.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,default,regular,direct,1,0.38,0.32,9.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,ordered,regular,direct,1,0.33,0.29,9.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,control,control,direct,1,0.31,0.25,2.0
+188653,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,direct,1,0.31,0.25,1.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp64,default,regular,direct,1,1.72,2.58,50.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp64,ordered,regular,direct,1,1.38,1.94,50.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,direct,1,1.01,1.26,31.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,1.0,1.26,11.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp32,default,regular,direct,1,1.28,1.55,39.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp32,ordered,regular,direct,1,1.05,1.33,39.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,direct,1,0.75,0.88,16.0
+188653,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.76,0.88,11.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.25,11.52,170.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,3,7.26,11.52,170.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,ordered,regular,direct,3,5.65,9.04,170.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,control,control,direct,3,4.84,7.88,61.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,3,4.97,7.95,25.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.85,5.93,150.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,3,4.88,5.93,150.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,ordered,regular,direct,3,3.95,5.26,150.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,control,control,direct,3,3.27,4.52,30.0
+188653,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,3,3.27,4.52,20.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.44,59.18,1052.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,3,35.4,59.21,1052.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp64,ordered,regular,direct,3,26.84,44.19,1052.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,direct,3,17.73,28.73,670.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,17.75,28.75,237.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.42,34.62,828.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,3,24.5,34.67,829.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp32,ordered,regular,direct,3,20.49,29.82,829.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,direct,3,12.28,19.3,340.0
+188653,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,12.31,19.31,200.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.39,0.33,9.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,default,regular,direct,1,0.39,0.33,9.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,ordered,regular,direct,1,0.34,0.29,9.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,control,control,direct,1,0.3,0.28,2.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,direct,1,0.3,0.27,2.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.75,55.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,default,regular,direct,1,1.38,1.67,56.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,1.07,1.34,56.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,control,control,direct,1,0.75,1.04,30.0
+188654,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,direct,1,0.75,1.04,20.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,6.07,6.86,159.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,3,6.1,6.88,160.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,ordered,regular,direct,3,5.01,5.82,159.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,control,control,direct,3,4.35,5.63,53.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,3,4.49,5.68,43.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.49,39.8,1131.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,3,30.57,39.95,1131.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,24.04,32.32,1131.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,control,control,direct,3,14.99,24.07,570.0
+188654,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,3,15.02,24.07,421.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,base,regular,direct,1,0.38,0.34,23.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,control,control,direct,1,0.3,0.28,5.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,fast,mma,direct,1,0.3,0.28,5.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,base,regular,direct,1,1.44,1.74,244.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,control,control,direct,1,0.75,1.05,58.0
+188662,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,fast,mma,direct,1,0.76,1.05,60.0
+188662,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,base,regular,direct,2,6.545,6.975,472.0
+188662,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,control,control,direct,2,4.475,5.675,109.0
+188662,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,fast,mma,direct,2,4.445,5.655,110.0
+188662,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,base,regular,direct,2,30.44,39.62,5567.0
+188662,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,control,control,direct,2,15.35,24.015,1280.5
+188662,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,fast,mma,direct,2,15.045,24.035,1331.0
+188666,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,base,regular,direct,1,12.84,17.22,240.0
+188666,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,control,control,direct,1,6.38,9.26,58.0
+188666,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,fast,mma,direct,1,6.37,9.26,60.0
+188666,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,base,regular,direct,2,277.075,376.975,5459.0
+188666,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,control,control,direct,2,142.24,211.74,1258.5
+188666,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,fast,mma,direct,2,142.5,212.15,1309.5
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.47,0.53,11.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,control,control,direct,1,0.37,0.37,3.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,sparse,sparse,direct,1,0.37,0.37,2.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,direct,1,0.37,0.37,1.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,control,control,direct,1,0.31,0.26,2.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,sparse,sparse,direct,1,0.32,0.25,1.0
+188686,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,direct,1,0.31,0.25,1.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,direct,1,1.0,1.25,31.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp64,sparse,sparse,direct,1,1.0,1.25,21.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,1.0,1.25,12.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.55,39.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,direct,1,0.76,0.88,16.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp32,sparse,sparse,direct,1,0.76,0.88,17.0
+188686,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.76,0.88,11.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.23,11.54,170.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,control,control,direct,3,4.82,7.91,61.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,sparse,sparse,direct,3,4.81,7.92,34.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,3,4.81,7.89,24.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.84,5.93,150.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,control,control,direct,3,3.26,4.54,30.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,sparse,sparse,direct,3,3.26,4.54,27.0
+188686,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,3,3.26,4.53,20.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.29,59.13,1051.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,direct,3,17.67,28.47,670.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp64,sparse,sparse,direct,3,17.71,28.52,432.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,17.71,28.57,236.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.4,34.58,828.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,direct,3,12.22,19.2,336.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp32,sparse,sparse,direct,3,12.21,19.19,342.0
+188686,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,12.22,19.17,196.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.39,0.33,9.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,control,control,direct,1,0.3,0.27,2.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,sparse,sparse,direct,1,0.3,0.28,2.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,direct,1,0.33,0.27,2.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.74,55.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,control,control,direct,1,0.76,1.04,27.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,sparse,sparse,direct,1,0.75,1.04,25.0
+188687,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,direct,1,0.75,1.04,21.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,6.04,6.81,159.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,control,control,direct,3,4.29,5.57,53.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,sparse,sparse,direct,3,4.33,5.59,47.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,3,4.37,5.59,43.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.51,39.77,1129.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,control,control,direct,3,15.1,24.1,571.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,sparse,sparse,direct,3,15.12,24.29,534.0
+188687,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,3,15.09,24.02,423.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,base,regular,direct,1,0.38,0.33,23.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,control,control,direct,1,0.3,0.28,5.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,mma,mma,direct,1,0.3,0.27,5.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,fast,sparse,direct,1,0.3,0.27,4.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,base,regular,direct,1,2.66,3.28,23.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,control,control,direct,1,1.66,2.11,5.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,mma,mma,direct,1,1.67,2.09,5.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,fast,sparse,direct,1,1.67,2.09,4.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,base,regular,direct,1,1.46,1.76,239.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,control,control,direct,1,0.74,1.02,57.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,mma,mma,direct,1,0.74,1.02,60.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,fast,sparse,direct,1,0.74,1.02,42.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,base,regular,direct,1,12.21,16.42,239.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,control,control,direct,1,6.35,9.22,59.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,mma,mma,direct,1,6.34,9.21,61.0
+188688,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,fast,sparse,direct,1,6.34,9.21,43.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,base,regular,direct,3,5.94,6.69,464.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,control,control,direct,3,4.24,5.48,107.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,mma,mma,direct,3,4.27,5.49,108.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,fast,sparse,direct,3,4.28,5.49,80.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,base,regular,direct,3,54.93,69.61,462.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,control,control,direct,3,33.66,44.04,107.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,mma,mma,direct,3,33.6,43.99,108.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,fast,sparse,direct,3,33.61,44.01,80.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,base,regular,direct,3,30.79,40.07,5455.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,control,control,direct,3,14.95,23.85,1260.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,mma,mma,direct,3,14.98,23.87,1307.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,fast,sparse,direct,3,14.93,23.82,916.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,base,regular,direct,3,278.2,378.56,5468.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,control,control,direct,3,142.49,212.13,1260.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,mma,mma,direct,3,142.74,212.43,1312.0
+188688,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,fast,sparse,direct,3,142.75,212.47,921.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.46,0.52,11.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,default,regular,direct,1,0.47,0.53,11.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,ordered,regular,direct,1,0.4,0.42,11.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,control,control,direct,1,0.33,0.33,3.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,sparse,sparse,direct,1,0.33,0.33,2.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,direct,1,0.33,0.33,1.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,default,regular,direct,1,0.38,0.32,9.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,ordered,regular,direct,1,0.34,0.29,9.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,control,control,direct,1,0.29,0.25,2.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,sparse,sparse,direct,1,0.29,0.25,1.0
+188793,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,direct,1,0.29,0.26,1.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,default,regular,direct,1,1.73,2.59,50.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,ordered,regular,direct,1,1.37,1.93,50.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,direct,1,0.83,1.12,31.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,sparse,sparse,direct,1,0.82,1.11,21.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,direct,1,0.83,1.12,12.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,default,regular,direct,1,1.28,1.56,39.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,ordered,regular,direct,1,1.06,1.35,39.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,direct,1,0.64,0.74,16.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,sparse,sparse,direct,1,0.64,0.74,17.0
+188793,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,direct,1,0.64,0.74,11.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.24,11.54,170.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,3,7.26,11.55,170.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,ordered,regular,direct,3,5.59,9.01,170.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,control,control,direct,3,3.75,6.84,60.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,sparse,sparse,direct,3,3.75,6.84,34.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,direct,3,3.75,6.84,24.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.84,5.93,150.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,3,4.84,5.93,150.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,ordered,regular,direct,3,3.89,5.27,150.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,control,control,direct,3,2.63,4.28,30.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,sparse,sparse,direct,3,2.63,4.28,27.0
+188793,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,direct,3,2.63,4.27,20.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.29,59.09,1051.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,3,35.46,59.19,1051.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,ordered,regular,direct,3,26.62,44.11,1051.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,direct,3,13.35,25.39,670.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,sparse,sparse,direct,3,13.35,25.39,432.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,direct,3,13.36,25.4,236.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.4,34.58,828.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,3,24.41,34.58,826.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,ordered,regular,direct,3,20.38,29.65,828.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,direct,3,9.25,15.61,336.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,sparse,sparse,direct,3,9.25,15.61,343.0
+188793,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,direct,3,9.25,15.61,196.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.38,0.33,9.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,default,regular,direct,1,0.38,0.33,9.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,ordered,regular,direct,1,0.33,0.29,9.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,control,control,direct,1,0.27,0.23,2.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,sparse,sparse,direct,1,0.27,0.23,2.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,direct,1,0.27,0.23,2.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.75,54.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,default,regular,direct,1,1.36,1.66,54.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,1.06,1.34,54.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,control,control,direct,1,0.62,0.81,26.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,sparse,sparse,direct,1,0.65,0.86,25.0
+188794,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,direct,1,0.62,0.82,20.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,5.99,6.77,158.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,3,6.04,6.74,158.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,ordered,regular,direct,3,4.98,5.79,158.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,control,control,direct,3,3.71,4.77,52.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,sparse,sparse,direct,3,3.68,4.75,46.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,direct,3,3.77,4.78,43.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.43,39.77,1124.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,3,30.2,39.36,1124.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,23.82,32.35,1123.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,control,control,direct,3,11.84,18.31,566.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,sparse,sparse,direct,3,11.87,18.38,529.0
+188794,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,direct,3,11.89,18.36,417.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,base,regular,direct,1,0.38,0.32,23.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,control,control,direct,1,0.27,0.23,5.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,mma,mma,direct,1,0.27,0.23,5.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,fast,sparse,direct,1,0.28,0.24,4.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,base,regular,direct,1,2.65,3.28,23.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,control,control,direct,1,0.98,1.21,5.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,mma,mma,direct,1,1.05,1.28,5.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,fast,sparse,direct,1,1.05,1.28,4.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,base,regular,direct,1,1.45,1.75,239.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,control,control,direct,1,0.62,0.81,57.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,mma,mma,direct,1,0.62,0.8,60.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,fast,sparse,direct,1,0.62,0.8,41.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,base,regular,direct,1,12.23,16.44,239.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,control,control,direct,1,3.54,5.67,57.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,mma,mma,direct,1,3.54,5.67,60.0
+188814,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,fast,sparse,direct,1,3.53,5.66,42.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,base,regular,direct,3,5.93,6.71,463.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,control,control,direct,3,3.63,4.71,108.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,mma,mma,direct,3,3.73,4.75,108.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,fast,sparse,direct,3,3.63,4.71,80.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,base,regular,direct,3,55.09,69.9,465.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,control,control,direct,3,20.56,27.03,108.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,mma,mma,direct,3,20.63,27.09,108.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,fast,sparse,direct,3,20.59,27.05,80.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,base,regular,direct,3,30.57,39.91,5463.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,control,control,direct,3,11.87,18.36,1261.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,mma,mma,direct,3,12.0,18.37,1311.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,fast,sparse,direct,3,11.88,18.35,917.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,base,regular,direct,3,278.94,379.48,5484.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,control,control,direct,3,77.4,129.8,1263.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,mma,mma,direct,3,77.42,129.84,1312.0
+188814,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,fast,sparse,direct,3,77.43,129.8,920.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.47,0.53,11.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,default,regular,direct,1,0.47,0.53,11.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,ordered,regular,direct,1,0.4,0.42,11.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,control,control,fp64_mma,1,0.3,0.31,3.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,sparse,sparse,trace,1,0.31,0.34,2.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,fp64_mma,1,0.3,0.31,1.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,default,regular,direct,1,0.38,0.32,9.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,ordered,regular,direct,1,0.34,0.29,9.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,control,control,trace,1,0.27,0.25,2.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,sparse,sparse,trace,1,0.28,0.25,1.0
+188899,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,trace,1,0.28,0.25,1.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,default,regular,direct,1,1.73,2.59,50.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,ordered,regular,direct,1,1.37,1.93,50.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,control,control,fp64_mma,1,0.75,0.99,31.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,sparse,sparse,trace,1,0.79,1.07,20.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,fp64_mma,1,0.76,0.99,12.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,default,regular,direct,1,1.29,1.56,39.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,ordered,regular,direct,1,1.05,1.33,39.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,control,control,trace,1,0.62,0.71,17.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,sparse,sparse,trace,1,0.62,0.71,17.0
+188899,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,trace,1,0.62,0.71,11.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.24,11.54,170.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,3,7.35,11.59,171.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,ordered,regular,direct,3,5.59,9.02,171.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,control,control,fp64_mma,3,2.65,6.15,61.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,sparse,sparse,trace,3,2.84,6.81,34.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,fp64_mma,3,2.68,6.16,24.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.85,5.94,150.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,3,4.89,5.94,150.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,ordered,regular,direct,3,3.89,5.28,150.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,control,control,trace,3,2.33,4.25,30.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,sparse,sparse,trace,3,2.33,4.24,27.0
+188899,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,trace,3,2.32,4.25,20.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.3,59.13,1052.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,3,35.48,59.22,1052.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,ordered,regular,direct,3,26.74,44.24,1052.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,control,control,fp64_mma,3,11.58,22.28,670.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,sparse,sparse,trace,3,12.3,24.07,432.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,fp64_mma,3,11.61,22.28,238.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.43,34.66,827.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,3,24.71,34.8,826.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,ordered,regular,direct,3,20.42,29.78,828.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,control,control,trace,3,8.6,14.86,337.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,sparse,sparse,trace,3,8.58,14.87,344.0
+188899,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,trace,3,8.59,14.87,197.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.38,0.33,9.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,default,regular,direct,1,0.37,0.33,9.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,ordered,regular,direct,1,0.34,0.29,9.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,control,control,trace,1,0.22,0.24,2.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,sparse,sparse,trace,1,0.22,0.24,2.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,trace,1,0.22,0.24,2.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.45,1.75,54.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,default,regular,direct,1,1.34,1.64,54.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,1.06,1.34,54.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,control,control,trace,1,0.59,0.75,26.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,sparse,sparse,trace,1,0.59,0.74,24.0
+188900,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,trace,1,0.59,0.75,20.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,5.95,6.71,156.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,3,5.94,6.66,156.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,ordered,regular,direct,3,4.9,5.72,156.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,control,control,trace,3,2.45,4.54,54.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,sparse,sparse,trace,3,2.44,4.53,47.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,trace,3,2.46,4.58,44.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.74,40.11,1121.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,3,30.6,39.78,1118.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,23.93,32.37,1116.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,control,control,trace,3,11.04,17.04,565.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,sparse,sparse,trace,3,11.08,17.07,526.0
+188900,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,trace,3,11.08,17.06,416.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,base,regular,direct,1,0.38,0.33,23.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,control,control,trace,1,0.21,0.23,5.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,mma,mma,trace,1,0.21,0.23,5.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,mixed,fast,sparse,trace,1,0.22,0.23,4.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,base,regular,direct,1,2.65,3.28,23.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,control,control,trace,1,0.86,1.11,5.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,mma,mma,trace,1,0.9,1.16,5.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp64,fast,sparse,trace,1,0.9,1.16,4.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,base,regular,direct,1,1.44,1.75,243.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,control,control,trace,1,0.6,0.77,57.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,mma,mma,trace,1,0.6,0.77,60.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,mixed,fast,sparse,trace,1,0.6,0.77,41.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,base,regular,direct,1,12.46,16.75,243.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,control,control,trace,1,3.28,4.92,57.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,mma,mma,trace,1,3.28,4.92,60.0
+188901,NVIDIA RTX 4500 Ada Generation,sub4,init,fp64,fast,sparse,trace,1,3.27,4.92,42.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,base,regular,direct,3,6.07,6.84,469.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,control,control,trace,3,2.5,4.64,109.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,mma,mma,trace,3,2.49,4.62,110.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,mixed,fast,sparse,trace,3,2.49,4.63,81.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,base,regular,direct,3,56.17,71.27,472.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,control,control,trace,3,17.47,24.75,109.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,mma,mma,trace,3,17.44,24.75,110.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp64,fast,sparse,trace,3,17.41,24.71,81.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,base,regular,direct,3,30.6,40.0,5556.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,control,control,trace,3,11.06,16.98,1279.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,mma,mma,trace,3,11.09,16.99,1331.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,mixed,fast,sparse,trace,3,11.19,17.04,920.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,base,regular,direct,3,283.56,385.84,5564.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,control,control,trace,3,71.31,112.33,1281.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,mma,mma,trace,3,71.39,112.47,1330.0
+188901,NVIDIA RTX 4500 Ada Generation,sub96,init,fp64,fast,sparse,trace,3,71.33,112.34,922.0
+188916,NVIDIA A100 80GB PCIe,sub4,quartz26,fp64,base,regular,direct,1,0.49,0.57,12.0
+188916,NVIDIA A100 80GB PCIe,sub4,quartz26,fp64,sparse,sparse,trace,1,0.21,0.27,4.0
+188916,NVIDIA A100 80GB PCIe,sub4,quartz26,fp64,fast,mma,fp64_mma,1,0.2,0.26,4.0
+188916,NVIDIA A100 80GB PCIe,sub96,quartz26,fp64,base,regular,direct,3,85.21,128.54,2196.0
+188916,NVIDIA A100 80GB PCIe,sub96,quartz26,fp64,sparse,sparse,trace,3,26.06,62.26,742.0
+188916,NVIDIA A100 80GB PCIe,sub96,quartz26,fp64,fast,mma,fp64_mma,3,23.93,59.85,412.0
+188917,NVIDIA RTX 4500 Ada Generation,sub4,quartz26,mixed,base,regular,direct,1,0.54,0.64,53.0
+188917,NVIDIA RTX 4500 Ada Generation,sub4,quartz26,mixed,mma,mma,trace,1,0.22,0.27,11.0
+188917,NVIDIA RTX 4500 Ada Generation,sub4,quartz26,mixed,fast,sparse,trace,1,0.21,0.27,10.0
+188917,NVIDIA RTX 4500 Ada Generation,sub96,quartz26,mixed,base,regular,direct,3,76.2,101.22,8360.0
+188917,NVIDIA RTX 4500 Ada Generation,sub96,quartz26,mixed,mma,mma,trace,3,23.23,38.85,1878.0
+188917,NVIDIA RTX 4500 Ada Generation,sub96,quartz26,mixed,fast,sparse,trace,3,23.17,38.87,1786.0
+189001,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.75,54.0
+189001,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,1.07,1.35,54.0
+189001,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,sparse,sparse,trace,1,0.6,0.77,25.0
+189001,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,trace,1,0.6,0.77,20.0
+189001,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.31,39.67,1128.0
+189001,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,23.87,32.21,1129.0
+189001,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,sparse,sparse,trace,3,10.98,16.89,530.0
+189001,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,trace,3,10.98,16.9,419.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.73,2.59,50.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp64,ordered,regular,direct,1,1.37,1.66,50.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,fp64_mma,1,0.75,0.99,12.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp32,ordered,regular,direct,1,1.05,1.32,39.0
+189028,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,trace,1,0.62,0.7,11.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.41,59.16,1052.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp64,ordered,regular,direct,3,26.77,38.28,1051.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,fp64_mma,3,11.61,22.33,238.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.42,34.59,829.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp32,ordered,regular,direct,3,19.65,28.72,828.0
+189028,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,trace,3,8.58,14.86,197.0
+189030,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.74,54.0
+189030,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,1.05,1.34,54.0
+189030,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,trace,1,0.59,0.75,20.0
+189030,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.01,39.05,1115.0
+189030,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,23.02,31.42,1113.0
+189030,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,trace,3,10.83,16.63,415.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,base,regular,direct,1,0.38,0.33,9.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,default,regular,direct,1,0.38,0.34,9.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,ordered,regular,direct,1,0.32,0.28,9.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,cn16,fp32,fast,mma,trace,1,0.22,0.23,2.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,base,regular,direct,1,1.44,1.74,54.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,default,regular,direct,1,1.37,1.67,53.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,ordered,regular,direct,1,0.98,1.27,48.0
+189204,NVIDIA RTX 4500 Ada Generation,sub4,init,fp32,fast,mma,trace,1,0.6,0.76,19.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,base,regular,direct,3,6.05,6.83,159.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,default,regular,direct,3,6.06,6.78,159.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,ordered,regular,direct,3,4.86,5.73,146.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,cn16,fp32,fast,mma,trace,3,2.45,4.6,44.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,base,regular,direct,3,30.42,39.76,1131.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,default,regular,direct,3,30.44,39.57,1121.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,ordered,regular,direct,3,21.25,29.91,999.0
+189204,NVIDIA RTX 4500 Ada Generation,sub96,init,fp32,fast,mma,trace,3,11.0,16.96,419.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,base,regular,direct,1,0.47,0.53,11.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,default,regular,direct,1,0.46,0.52,11.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,ordered,regular,direct,1,0.39,0.41,10.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp64,fast,mma,fp64_mma,1,0.3,0.31,1.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,base,regular,direct,1,0.38,0.32,9.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,default,regular,direct,1,0.36,0.32,9.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,ordered,regular,direct,1,0.33,0.29,8.0
+189205,NVIDIA A100 80GB PCIe,sub4,cn16,fp32,fast,mma,trace,1,0.28,0.25,1.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp64,base,regular,direct,1,1.72,2.58,50.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp64,default,regular,direct,1,1.72,2.58,50.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp64,ordered,regular,direct,1,1.29,1.57,45.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp64,fast,mma,fp64_mma,1,0.76,0.99,11.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp32,base,regular,direct,1,1.28,1.56,39.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp32,default,regular,direct,1,1.29,1.55,38.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp32,ordered,regular,direct,1,0.98,1.24,33.0
+189205,NVIDIA A100 80GB PCIe,sub4,init,fp32,fast,mma,trace,1,0.62,0.7,11.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,base,regular,direct,3,7.24,11.52,170.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,default,regular,direct,3,7.3,11.54,170.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,ordered,regular,direct,3,5.54,8.86,156.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp64,fast,mma,fp64_mma,3,2.65,6.17,24.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,base,regular,direct,3,4.87,5.93,150.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,default,regular,direct,3,4.91,5.94,150.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,ordered,regular,direct,3,3.83,5.2,130.0
+189205,NVIDIA A100 80GB PCIe,sub96,cn16,fp32,fast,mma,trace,3,2.33,4.25,20.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp64,base,regular,direct,3,35.41,59.12,1052.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp64,default,regular,direct,3,35.5,59.24,1033.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp64,ordered,regular,direct,3,24.75,36.28,945.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp64,fast,mma,fp64_mma,3,11.6,22.32,239.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp32,base,regular,direct,3,24.68,34.94,829.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp32,default,regular,direct,3,24.77,34.89,815.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp32,ordered,regular,direct,3,17.98,26.97,682.0
+189205,NVIDIA A100 80GB PCIe,sub96,init,fp32,fast,mma,trace,3,8.59,14.88,197.0

@@ -1,0 +1,22 @@
+# Short two-hundred-step smoke test with the bundled FCC Cu potential.
+variable potential getenv MLIP_MPS_CU
+units metal
+boundary p p p
+atom_style atomic
+lattice fcc 3.65
+region box block 0 5 0 5 0 5
+create_box 1 box
+create_atoms 1 box
+mass 1 63.546
+pair_style mlip load_from=${potential} gpu=true precision=fp32
+pair_coeff * *
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+velocity all create 300 ${seed} mom yes rot yes dist gaussian
+fix integrator all nvt temp 300 300 0.1
+timestep 0.001
+thermo 20
+thermo_style custom step temp pe ke etotal press
+thermo_modify lost error
+run 200
+print "MD_COMPLETE"

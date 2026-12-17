@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <random>
+#include <sstream>
 #include "mtpr.h"
 #include "mtpr_flat_core.h"
 
@@ -384,6 +385,11 @@ void MLMTPR::Load(const string& filename)
 
 void MLMTPR::Save(const string& filename)
 {
+    SaveCheckpoint(filename, nullptr);
+}
+
+void MLMTPR::SaveCheckpoint(const string& filename, string* indices)
+{
     ofstream ofs(filename);
     ofs.setf(ios::scientific);
     ofs.precision(15);
@@ -436,6 +442,43 @@ void MLMTPR::Save(const string& filename)
         }
     }
 
+    if (!indices) {
+        WriteMomentIndices(ofs);
+    } else {
+        if (indices->empty()) {
+            ostringstream text;
+            text.imbue(ofs.getloc());
+            WriteMomentIndices(text);
+            *indices = text.str();
+        }
+        ofs << *indices;
+    }
+
+    if (inited)
+    {
+        ofs << "species_coeffs = {";
+        for (int i = 0; i < species_count; i++)
+        {
+            if (i != 0)
+                ofs << ", ";
+            ofs << linear_coeffs(i);
+        }
+        ofs << '}' << endl;
+
+        ofs << "moment_coeffs = {";
+        for (int i = 0; i < alpha_count - 1; i++)
+        {
+            if (i != 0)
+                ofs << ", ";
+            ofs << linear_coeffs(i + species_count);
+        }
+        ofs << '}';
+    }
+    ofs.close();
+}
+
+void MLMTPR::WriteMomentIndices(ostream& ofs) const
+{
     ofs << "alpha_moments_count = " << alpha_moments_count << '\n';
     ofs << "alpha_index_basic_count = " << alpha_index_basic_count << '\n';
     ofs << "alpha_index_basic = {";
@@ -468,28 +511,6 @@ void MLMTPR::Save(const string& filename)
     for (int i = 0; i < alpha_scalar_moments - 1; i++)
         ofs << alpha_moment_mapping[i] << ", ";
     ofs << alpha_moment_mapping[alpha_scalar_moments - 1] << "}\n";
-
-    if (inited)
-    {
-        ofs << "species_coeffs = {";
-        for (int i = 0; i < species_count; i++)
-        {
-            if (i != 0)
-                ofs << ", ";
-            ofs << linear_coeffs(i);
-        }
-        ofs << '}' << endl;
-
-        ofs << "moment_coeffs = {";
-        for (int i = 0; i < alpha_count - 1; i++)
-        {
-            if (i != 0)
-                ofs << ", ";
-            ofs << linear_coeffs(i + species_count);
-        }
-        ofs << '}';
-    }
-    ofs.close();
 }
 
 void MLMTPR::CalcEFSComponents(Configuration& cfg)
@@ -1186,6 +1207,37 @@ void MLMTPR::CalcEFSForGrad(Configuration& cfg)
     grad_cache_fill_ = false;
 }
 
+void MLMTPR::CalcEFSAndEnergyGrad(Configuration& cfg, std::vector<double>& gradient)
+{
+    // Limit the extra per-site snapshots on large configurations. Use the
+    // normal two passes if either the moments or the neighbor copy is large.
+    if (cfg.nbh_cutoff != CutOff()) cfg.InitNbhs(CutOff());
+    size_t pairs = 0;
+    for (const auto& nbh : cfg.nbhs) pairs += nbh.count;
+    if (!fast_site_energy || mbasis_size != 1 || MixedPrecisionInference() ||
+        alpha_moments_count <= 0 || cfg.nbhs.size() > (size_t(8) << 20) / alpha_moments_count ||
+        pairs > (size_t(1) << 20)) {
+        CalcEFS(cfg);
+        CalcEnergyGrad(cfg, gradient);
+        return;
+    }
+
+    // The configuration and model stay local to this pair of calls. As
+    // usual, the site loop still verifies each neighborhood before reuse.
+    CalcEFSForGrad(cfg);
+    grad_training_ = true;
+    grad_cache_use_ = grad_cache_cfg_ == &cfg;
+    try {
+        AnyLocalMLIP::CalcEnergyGrad(cfg, gradient);
+    } catch (...) {
+        grad_training_ = grad_cache_use_ = false;
+        grad_cache_cfg_ = nullptr;
+        throw;
+    }
+    grad_training_ = grad_cache_use_ = false;
+    grad_cache_cfg_ = nullptr;
+}
+
 void MLMTPR::AccumulateEFSCombinationGrad(Configuration& cfg,
                                           double ene_weight,
                                           const std::vector<Vector3>& frc_weights,
@@ -1820,6 +1872,13 @@ bool MLMTPR::AccumulateCombinationGradFlat(const Neighborhood& nbh,
         double* __restrict__ a2 = acc + (mu*4 + 2)*n;
         double* __restrict__ a3 = acc + (mu*4 + 3)*n;
 
+        if (training && !wts) {
+            // Only the energy gradient is requested. Preserve the order
+            // of multiplications in the general accumulator below.
+            for (int j = 0; j < count; ++j)
+                a0[j] += dm * (ip[j] * (p0[j] * p1[j] * p2[j]));
+            continue;
+        }
         if (training && wts) {
             const double* qx = (ax != 0) ? cpow + (0*max_pow + ax - 1)*n : p0;
             const double* qy = (ay != 0) ? cpow + (1*max_pow + ay - 1)*n : p0;

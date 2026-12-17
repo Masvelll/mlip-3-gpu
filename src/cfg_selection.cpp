@@ -99,6 +99,11 @@ void CfgSelection::Reset()
 
 int CfgSelection::PrepareMatrix(Configuration& cfg)
 {
+    return PrepareMatrix(cfg, nullptr);
+}
+
+int CfgSelection::PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad)
+{
     if (cfg.nbh_cutoff != p_mlip->CutOff())
         cfg.InitNbhs(p_mlip->CutOff());
 
@@ -122,7 +127,9 @@ int CfgSelection::PrepareMatrix(Configuration& cfg)
     {
         std::vector<double> tmp(n);
 
-        if (cfg.nbhs.size() != 0)
+        if (energy_grad && energy_grad->size() == size_t(n) && !cfg.nbhs.empty())
+            tmp = *energy_grad;
+        else if (cfg.nbhs.size() != 0)
             p_mlip->CalcEnergyGrad(cfg, tmp);
         else
             FillWithZero(tmp);
@@ -273,6 +280,11 @@ void CfgSelection::PrepareLinks(Configuration& cfg)
 
 void CfgSelection::AddForSelection(Configuration& cfg)
 {
+    AddForSelection(cfg, nullptr);
+}
+
+void CfgSelection::AddForSelection(Configuration& cfg, const std::vector<double>* energy_grad)
+{
     if (cfg.nbh_cutoff != p_mlip->CutOff())
         cfg.InitNbhs(p_mlip->CutOff());
 
@@ -283,7 +295,7 @@ void CfgSelection::AddForSelection(Configuration& cfg)
 
     // adding rows to selection matrix corresponding to a new cfg
     int prev_rows_count = maxvol.B.size1;
-    int rows_count = PrepareMatrix(cfg);
+    int rows_count = PrepareMatrix(cfg, energy_grad);
 
     // updating 'eqn_counts'. Required to setting the grades
     eqn_counts.push_back(rows_count - prev_rows_count);

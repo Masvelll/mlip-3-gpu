@@ -1,0 +1,4724 @@
+{
+  "188413": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "gram",
+    "stdout_sha256": "3610dddcafd33c41265c1f9b9d5968688d6dac9cd62b40f02c3c258e044988e6"
+  },
+  "188501": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "b44db8ff7edc305730cd541ec439e14051e36e7010662d628c3768b756aab555",
+      "bin/grad": "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947",
+      "bin/mlp": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "bin/regression": "44548e2bb494ff5ae3f5c0032466a4bf6b6c48671daa2928736fd7a906ee476a",
+      "bin/slae": "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9",
+      "lib/lib_mlip_interface.a": "82d2a2a58a68b7f883c45907d3e8c1ebef994ed0d98a5b04e0a6ea6696ffe692",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "ad4211b662267b1f5483ebc9187a854221c8af17f378b9171e63a480726c0b5a",
+      "src/gpu/mtpr_cuda_train.cu": "579459d00fe9f576d31752cb0e4aef4bd67eabda20971a911868bd11441339db"
+    },
+    "stdout_sha256": "e73f162b1407852b35f1a31bcc03855c9cba2f153299876fcffe50f3d3c2ed12"
+  },
+  "188503": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "ca7443614c3497090cc243bd00180fc1ccbc3dc49389c750f051a0e5fa42785e",
+      "bin/grad": "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319",
+      "bin/mlp": "99110ff1fe54a1bc1731c19f8433016be9e3c4c3520319e35048851b505cf727",
+      "bin/regression": "58a9ad2d4df6d4ab6123e0db9c5214d328feb638fddee9e750ae20b1e4b49b62",
+      "bin/slae": "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e",
+      "lib/lib_mlip_interface.a": "185e476c3dfa011b77e58da6a831d90d085480c3ebe841d446a455e4681ef2f0",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "75215aaa334a9142e63617231c8f31f6976265ff3d6dc47581f9f87f06523987",
+      "src/gpu/mtpr_cuda_jac.cuh": "372a65a6cf29ee416582757f5382df27448e317f28efd590948c30e02e9d38b3",
+      "src/gpu/mtpr_cuda_train.cu": "f679d1129e829fc2f559a042831e078491c9ada3efc99a999670faed9b1b217e",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd"
+    },
+    "stdout_sha256": "0be12a34c4f175bd72ddfde5b56ec0748d499e472424896cd90790d6f0a27b06"
+  },
+  "188504": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e"
+      ],
+      [
+        "grad",
+        "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "5b98d839126030f73664e4b17b5ad9bd77c1a9d860c43ab61261d49b2a38acc8"
+  },
+  "188505": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e"
+      ],
+      [
+        "grad",
+        "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "7106012b831775998b38a935a6b22f531e4d696afa9089470bc40d2c5e5efc7f"
+  },
+  "188507": {
+    "driver_sha256": "c3a9bc6b3af43c1684bb7fec2bc6fe0a1b0f293bba033a16794df8057bd73ebe",
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188507",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "default",
+      "bfgs",
+      "tensor",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "99110ff1fe54a1bc1731c19f8433016be9e3c4c3520319e35048851b505cf727",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "2edbf9b43291d3b01cf4cc63a6c7988a0e161109d65b20fe14c1b7c38f0c20d5"
+  },
+  "188508": {
+    "driver_sha256": "c3a9bc6b3af43c1684bb7fec2bc6fe0a1b0f293bba033a16794df8057bd73ebe",
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188508",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "bfgs",
+      "tensor",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "99110ff1fe54a1bc1731c19f8433016be9e3c4c3520319e35048851b505cf727",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "99e81c421a9515fada033a679234def989a3d035b569f07ba2282594f14b775d"
+  },
+  "188509": {
+    "driver_sha256": "c3a9bc6b3af43c1684bb7fec2bc6fe0a1b0f293bba033a16794df8057bd73ebe",
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188509",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "default",
+      "bfgs",
+      "tensor",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "99110ff1fe54a1bc1731c19f8433016be9e3c4c3520319e35048851b505cf727",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "6686b4cceec7a77d2e0b7d01f36d5994b384514d2750f3cf8a260dbdaed31aa2"
+  },
+  "188510": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "58a9ad2d4df6d4ab6123e0db9c5214d328feb638fddee9e750ae20b1e4b49b62",
+      "slae": "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "b8f2f3a990ac05d98014e27a84fcae001c1f7e0975cdf1e8552cd190cd7dde72"
+  },
+  "188511": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "58a9ad2d4df6d4ab6123e0db9c5214d328feb638fddee9e750ae20b1e4b49b62",
+      "slae": "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "94d530dcef98576f8fc34005ca1b1105c4e122eddefb794ad35660f0ca264fc2"
+  },
+  "188516": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e"
+      ],
+      [
+        "grad",
+        "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "quartz24.mtp": "10aa085ea6ee2d2d8f5532a083a7fe7e6535e2313791f440cdcecc2cf487e71b",
+      "sub4.cfg": "574945df1f085d28271199617b8b749431bf9a99d6e3b2f6abdd6a928904ad74",
+      "sub96.cfg": "0a356c9c12e0f6e07f007ebc2c4f158c01c6ac88635d327f331194c427753b1a"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "7bbb2d371eea3c3bf65657556fa1ddb667ae605363564136a0fbacb5b2afde84"
+  },
+  "188518": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "ca7443614c3497090cc243bd00180fc1ccbc3dc49389c750f051a0e5fa42785e",
+      "bin/grad": "39a09c3549481b562b830bb9e5003a62db50ffd48753db3dd3d22161d240d062",
+      "bin/mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "bin/predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "bin/regression": "b25c2f45163f0d40ed13e06156fb5a76a502cc2cf24ccb98d1b5622a7e5a8dc5",
+      "bin/slae": "525025da9c1fd312f62cb46327275d03ab0a2683ca3736973027b44c4c9a0c84",
+      "lib/lib_mlip_interface.a": "975e4af8bdf2e59c7ae271bb028914050009bb6d007d98ee4df88603a94992d5",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "3bc69f985b735e57005e443f2f9e536a953de36072cfee8e6d6da8806fe4d7af",
+      "src/gpu/mtpr_cuda_jac.cuh": "372a65a6cf29ee416582757f5382df27448e317f28efd590948c30e02e9d38b3",
+      "src/gpu/mtpr_cuda_train.cu": "f679d1129e829fc2f559a042831e078491c9ada3efc99a999670faed9b1b217e",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd",
+      "src/mtpr_trainer.cpp": "d144576295de75b24f02eb9fc9ba79c0d564902b120262abf522b6e875749a6c"
+    },
+    "stdout_sha256": "dba56dc880a312540889d46ddafcf539bc3505180568df727c2619fb4968e786"
+  },
+  "188519": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "c33ec66cb0f82e1a93ef540a204465284601c7f88316deed239768b283afac0e"
+      ],
+      [
+        "grad",
+        "2e8b420b2ac7169e9a7d71a614f69598ea80114753d04181fc4285b31abb5319"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "quartz24.mtp": "10aa085ea6ee2d2d8f5532a083a7fe7e6535e2313791f440cdcecc2cf487e71b",
+      "sub4.cfg": "574945df1f085d28271199617b8b749431bf9a99d6e3b2f6abdd6a928904ad74",
+      "sub96.cfg": "0a356c9c12e0f6e07f007ebc2c4f158c01c6ac88635d327f331194c427753b1a"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "ca14a475f042422806be5e49d3884d489684672d019a9ea0cbd0c4b4f231b502"
+  },
+  "188520": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188520",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "d4ba428465c0ec303fabea6c5ead8ac67cc68cfaedca6233f294e1ba127bf2a9"
+  },
+  "188521": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188521",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "b16106a6a04567a32a22e97d8b15dd6852b22542fa60cdcb05aee99f5cbd5369"
+  },
+  "188522": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188522",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "6bc9f94d127846b493a0cda9b6754144cd71172dc9658487199b8063e0dab85a"
+  },
+  "188523": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": 10,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188523",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 2,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "7f57eebd22ee87ebd18769019c8f4523ac10f2f3bb67b3ac7ec547f725bd2d41"
+  },
+  "188524": {
+    "check_every": 10,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188524",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 1,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "db2245ef702f44567c1c8fd5df06dae4becf7e15a0c67634dd295abb7936b77d",
+      "predict": "ed5582c38bb15d9b90393ccc4c9512576ca96ca37c8eff58c36e4e489073b80d",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "f9ef751cb0053f3c47365bb9f5b0d0b267281c515ba90fe0688b65d2f43a5f5f"
+  },
+  "188529": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "ca7443614c3497090cc243bd00180fc1ccbc3dc49389c750f051a0e5fa42785e",
+      "bin/grad": "6e4b441a67e06fc5f07a424283edc9f84118cd4d839cb2d1bf2f3d240c6649c4",
+      "bin/mlp": "fe0547fa2111ff1ab639eb21003e0e66b5e937b83e215954fc6bd19c67622f77",
+      "bin/predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "bin/regression": "27c6f2448a879ba1e1ec90cb79284fb587b856b8134acb188c0699b3fe8ff57a",
+      "bin/slae": "cd64c22dfd32bd6ef6d4d2febb249fe10fcdd9aacc29eb4e8192bb43791de854",
+      "lib/lib_mlip_interface.a": "fd2c1c068240cf3cdcb86213dbd6cc17fec12790fb756e893b3666bde71121a5",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "ccd4bd4fe266a973ef04aa90c84796f7377127bedb3600ef8a2626bcd300d3ae",
+      "src/gpu/mtpr_cuda_jac.cuh": "372a65a6cf29ee416582757f5382df27448e317f28efd590948c30e02e9d38b3",
+      "src/gpu/mtpr_cuda_train.cu": "8a38ad6984d633070c74b0bb3584b4a1b08db5f741d42a3f06df208f0b7a7b69",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd",
+      "src/mtpr.cpp": "00702d328418c0d344efce70e33c2c4f9b8b00e75272dc1314e648fd1124a988",
+      "src/mtpr.h": "92382b61fad30accd86e1ebf0a259fb8bdeb91300b02fa668da249794043665b",
+      "src/mtpr_trainer.cpp": "c4095d76ffc32e7ad297089a8c3b72f2ef712cd7d92ff4e340283a5434daa993"
+    },
+    "stdout_sha256": "d6342e86c25c8a5d3f177c42120fc323b5e4e758cd4a3c542bb2208d917370ee"
+  },
+  "188530": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188530",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fe0547fa2111ff1ab639eb21003e0e66b5e937b83e215954fc6bd19c67622f77",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "e3020dbd2738574d897a0aecc8a6ff101b2a5e7d3939ecda8e6798b5b0a6866e"
+  },
+  "188531": {
+    "check_every": 0,
+    "driver_sha256": "383c30ff634e803fadf51d52d1ec4577350652441e3d39151e11a788a9f3964f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188531",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fe0547fa2111ff1ab639eb21003e0e66b5e937b83e215954fc6bd19c67622f77",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "3447949e3183b8448b490d5584d417898f20198371fdd4933a44f9948263aa5b"
+  },
+  "188532": {
+    "check_every": 0,
+    "driver_sha256": "58faaa85f67dd84e9be55872b2df47093d6992f46f6fc847911be8e5bcd74a5a",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188532",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fe0547fa2111ff1ab639eb21003e0e66b5e937b83e215954fc6bd19c67622f77",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "4bdda64f93d249c043907621e31ab3580a9b9cd1c166a76dc63a53947ed2a9a0"
+  },
+  "188535": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "0b8a720e935cfd1d379172a0704ca0a85f65d926fa08c36d5ee145c1e10485eb",
+      "bin/mlp": "5e473e796ce3fd2f6b1307bae13b4b4fb934a4be58b1e6de3d122215849d5879",
+      "bin/profile.o": "3499d26e7221721b72483678e22b1c4ca14cddc3671a97eb96eb525832a2bb5e",
+      "bin/slae": "260b23f85e4f463aa27d6219675006c45046e1bfc6bbb6b3904685a677f0fa35",
+      "mtpr_cuda_jac.cuh": "6e75fcb66c0a2e5b78f5ca6cba59d771e3f95011f7b6abf893d652775a96589a",
+      "profile.cu": "5b4486a27289eea545e5cfb72f522d26be1e1df6fb3e1c8e51da9fd0a224d755"
+    },
+    "stdout_sha256": "1190553f7625b6c280a728ec83d81a48d576bde5994642c9347f0aafe256e7df"
+  },
+  "188536": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "cd64c22dfd32bd6ef6d4d2febb249fe10fcdd9aacc29eb4e8192bb43791de854"
+      ],
+      [
+        "grad",
+        "6e4b441a67e06fc5f07a424283edc9f84118cd4d839cb2d1bf2f3d240c6649c4"
+      ],
+      [
+        "slae",
+        "260b23f85e4f463aa27d6219675006c45046e1bfc6bbb6b3904685a677f0fa35"
+      ],
+      [
+        "grad",
+        "0b8a720e935cfd1d379172a0704ca0a85f65d926fa08c36d5ee145c1e10485eb"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "35b77588a96ee6d6c6f7712d42e1036b8d9d562f3833105db7cde18536ace037"
+  },
+  "188543": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "28fed9c3fd89573c8eae33e4c5917dc02516b30bc8178688302efca886bfdffb",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188543",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 2,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fe0547fa2111ff1ab639eb21003e0e66b5e937b83e215954fc6bd19c67622f77",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "5fc6b6e80030426ed46b4fdb808829606e56b7aadac61ae9d95d8c0ab4e6e71e",
+    "trainset": "train_short"
+  },
+  "188548": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "ca7443614c3497090cc243bd00180fc1ccbc3dc49389c750f051a0e5fa42785e",
+      "bin/grad": "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894",
+      "bin/mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "bin/predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "bin/regression": "77eee23900be6acb238470f7aed9842dcbeaa6ea03b2d38b12fedceb69319d01",
+      "bin/slae": "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e",
+      "lib/lib_mlip_interface.a": "8f898048a2ac05be65ee690ad2dcaa1c95c3c7e6930e70f84be8083e67bfcce9",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "6b80e8e86abadc247ed5c374cf3e191bcea5da309e38277de50a19ff0c2e243f",
+      "src/gpu/mtpr_cuda_jac.cuh": "bcd96cdc9e09200f2ec5e915c89d482566ac90a6b435a30ad9dcb07abadbfdac",
+      "src/gpu/mtpr_cuda_train.cu": "9050bc4098ced4a094db2e253e86557f38c93758353368cddf901c9206b69bad",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd",
+      "src/mtpr.cpp": "00702d328418c0d344efce70e33c2c4f9b8b00e75272dc1314e648fd1124a988",
+      "src/mtpr.h": "92382b61fad30accd86e1ebf0a259fb8bdeb91300b02fa668da249794043665b",
+      "src/mtpr_trainer.cpp": "c4095d76ffc32e7ad297089a8c3b72f2ef712cd7d92ff4e340283a5434daa993"
+    },
+    "stdout_sha256": "be1f39d3fd17a5650ecfbc36002181f1c33c25b60be09b99b829e9952f3d3b46"
+  },
+  "188549": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "77eee23900be6acb238470f7aed9842dcbeaa6ea03b2d38b12fedceb69319d01",
+      "slae": "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "ca2f1115b6f156dc83806aaf663fd37a584e36c3671777de88c189f1fc1e2d31"
+  },
+  "188550": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "77eee23900be6acb238470f7aed9842dcbeaa6ea03b2d38b12fedceb69319d01",
+      "slae": "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "441f3ec8b99ab30f015669f35dfe255f173b8ae4cf0d4531594b83f54b4da4f1"
+  },
+  "188551": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "168a568a18e33ad1f4024fa59cb95e5da78a949a31d1ea3a68c9d05a229faf1a",
+      "bin/mlp": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "bin/profile.o": "1dbfbb07d8635b5249fb174eef7923c4aea2f30ba1439471f64cddfbe8114ef6",
+      "bin/slae": "4405e497d4bc59ba7c3aad6ae1970a943578728473017231a1d38fb3b28e691d",
+      "mtpr_cuda_jac.cuh": "33af27b883e8511556efb5a0ab521561c686be7242aa65861feb4a92f31d1dff",
+      "profile.cu": "847c9588ae3ec53e9238f2b674c6f9839454343704e58b5f5d73bd449cb90fd7"
+    },
+    "stdout_sha256": "89642ceab5cbbc5d8ead67e4e56dd132336a1f0741882ad994ed55d25b61d8b7"
+  },
+  "188552": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e"
+      ],
+      [
+        "grad",
+        "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894"
+      ],
+      [
+        "slae",
+        "4405e497d4bc59ba7c3aad6ae1970a943578728473017231a1d38fb3b28e691d"
+      ],
+      [
+        "grad",
+        "168a568a18e33ad1f4024fa59cb95e5da78a949a31d1ea3a68c9d05a229faf1a"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "9eefc3b32cf68b87bf0dd32c9f2d7c8e2bddc21d9332de4633803e811a9cacf6"
+  },
+  "188553": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e"
+      ],
+      [
+        "grad",
+        "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894"
+      ],
+      [
+        "slae",
+        "4405e497d4bc59ba7c3aad6ae1970a943578728473017231a1d38fb3b28e691d"
+      ],
+      [
+        "grad",
+        "168a568a18e33ad1f4024fa59cb95e5da78a949a31d1ea3a68c9d05a229faf1a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "0d428299c9ca6c777197a970f6f9411e69aa6b8dd59f56d07bf38e621ff69f1e"
+  },
+  "188554": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "28fed9c3fd89573c8eae33e4c5917dc02516b30bc8178688302efca886bfdffb",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188554",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "control",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "2577e5a8c4429bfc0ad3b342cbab551243eeeb1615505d6069ae0b35d6a788a8",
+    "trainset": "sub96"
+  },
+  "188555": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "28fed9c3fd89573c8eae33e4c5917dc02516b30bc8178688302efca886bfdffb",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188555",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "bb869e3d8c763b4980cc462b510290ac209553a0645af0ae45d20cdc7436bc42",
+    "trainset": "sub96"
+  },
+  "188556": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "28fed9c3fd89573c8eae33e4c5917dc02516b30bc8178688302efca886bfdffb",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188556",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "a0b9dbf18a5c3cc52a6ccc8b995de72321dfbb13674f2491f8bd506eb0f8a335",
+    "trainset": "sub96"
+  },
+  "188565": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188565",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "control",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "f2e50982e0e359d917d7b9ec7359fbb82dc6173bbc6e9ffc1bd9736b83bd94d8",
+    "trainset": "sub96"
+  },
+  "188566": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188566",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "d4f7a1ce738b616611cbdb875c899dffc41cd6e499901e27fc41a345962bc365",
+    "trainset": "sub96"
+  },
+  "188567": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188567",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "a13d94e02f84ae3520aea1b7eb8c8c538558d64d48dfacaa4e9ee2f661abb90d",
+    "trainset": "train_short"
+  },
+  "188568": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188568",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "default",
+      "reuse",
+      "bfgs",
+      "plain",
+      "tensor",
+      "noreuse",
+      "control",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "control": "f4dff9769cafc13f1391d2b745b964ee628ce4626fe788c34f6188496276cf11",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "1a0b0d11fcaea2aa4aa5c7db269fed58b6e7713b04eb6de212b686fb44e27890",
+    "trainset": "sub96"
+  },
+  "188569": {
+    "check_every": 0,
+    "configurations": 4,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": 10,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188569",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 2,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "0e9dadcd0ef720352623ae31f6617109c038bb409f1e73b5d816103b6c2a6bb0",
+    "trainset": "sub4"
+  },
+  "188570": {
+    "check_every": 10,
+    "configurations": 4,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188570",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 1,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "c500eefd44b2fc767900ebbaa356444dbba76fec8c4690b115acb90814ef7a55",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "88bc6573fb0cadfe17ee4c3bf6b529b6033e7cbebc55b9d2ef3041be34016d13",
+    "trainset": "sub4"
+  },
+  "188577": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e"
+      ],
+      [
+        "grad",
+        "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894"
+      ],
+      [
+        "slae",
+        "4405e497d4bc59ba7c3aad6ae1970a943578728473017231a1d38fb3b28e691d"
+      ],
+      [
+        "grad",
+        "168a568a18e33ad1f4024fa59cb95e5da78a949a31d1ea3a68c9d05a229faf1a"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "quartz24.mtp": "10aa085ea6ee2d2d8f5532a083a7fe7e6535e2313791f440cdcecc2cf487e71b",
+      "sub4.cfg": "574945df1f085d28271199617b8b749431bf9a99d6e3b2f6abdd6a928904ad74",
+      "sub96.cfg": "0a356c9c12e0f6e07f007ebc2c4f158c01c6ac88635d327f331194c427753b1a"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "dffd805de87f9ad133ff074c56003c238f8097aed921e8ff18bb1709c1b9a373"
+  },
+  "188578": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e"
+      ],
+      [
+        "grad",
+        "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894"
+      ],
+      [
+        "slae",
+        "4405e497d4bc59ba7c3aad6ae1970a943578728473017231a1d38fb3b28e691d"
+      ],
+      [
+        "grad",
+        "168a568a18e33ad1f4024fa59cb95e5da78a949a31d1ea3a68c9d05a229faf1a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "quartz24.mtp": "10aa085ea6ee2d2d8f5532a083a7fe7e6535e2313791f440cdcecc2cf487e71b",
+      "sub4.cfg": "574945df1f085d28271199617b8b749431bf9a99d6e3b2f6abdd6a928904ad74",
+      "sub96.cfg": "0a356c9c12e0f6e07f007ebc2c4f158c01c6ac88635d327f331194c427753b1a"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "24f43c8a7f1b5a94180cedcafc41e60fd56de994c8aa4efe6e01209304e18e05"
+  },
+  "188579": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "77eee23900be6acb238470f7aed9842dcbeaa6ea03b2d38b12fedceb69319d01",
+      "slae": "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "4a5add6dc88c099383a9c36d5c4f37e345391ae357725b61767928167148d8f0"
+  },
+  "188580": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 8,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "d77e90fb2744a4549a15c12a374ad7941bb76fea5b3651b70ccf895d6ce03894",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "77eee23900be6acb238470f7aed9842dcbeaa6ea03b2d38b12fedceb69319d01",
+      "slae": "3135b77430ffd890372ca6eaeb92520fceebdcc47755937b83cecab467def16e",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "725b1f7a682c56dd6eebfb4b5db14b5952e7333d6cd89a2c6a4f55c285f8fab4"
+  },
+  "188583": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "216d1cb8cf4f59c5eb91bc99b4b4f7eccdf8dc38ea487c62dbb04c8fde13aaf4",
+      "bin/mlp": "76ee2d10c48df91529fd6fc1f3b51bc847bd721eb21a16a413429cdf2ce97ea5",
+      "bin/profile.o": "c447b391723e883a46cc2ac548783f18d04b16cbf16f9dba0984329fb05b9762",
+      "bin/slae": "b978f562f90845f7410d5abf4d980600c1e2382440e1ef820554ee8892a079fa",
+      "mtpr_cuda_jac.cuh": "bcd96cdc9e09200f2ec5e915c89d482566ac90a6b435a30ad9dcb07abadbfdac",
+      "profile.cu": "9050bc4098ced4a094db2e253e86557f38c93758353368cddf901c9206b69bad"
+    },
+    "stdout_sha256": "3cb4fef8e8e70faac3d0e91dd5b0ebf545fc0deedd750c66c64ddb9f91b414c2"
+  },
+  "188584": {
+    "executables": [
+      [
+        "slae",
+        "b978f562f90845f7410d5abf4d980600c1e2382440e1ef820554ee8892a079fa"
+      ],
+      [
+        "grad",
+        "216d1cb8cf4f59c5eb91bc99b4b4f7eccdf8dc38ea487c62dbb04c8fde13aaf4"
+      ],
+      [
+        "slae",
+        "b978f562f90845f7410d5abf4d980600c1e2382440e1ef820554ee8892a079fa"
+      ],
+      [
+        "grad",
+        "216d1cb8cf4f59c5eb91bc99b4b4f7eccdf8dc38ea487c62dbb04c8fde13aaf4"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "ee02f1181f5131473ce8ba79a4465e787534b08df2817ad0a56151d07dd73074"
+  },
+  "188585": {
+    "executables": [
+      [
+        "slae",
+        "b978f562f90845f7410d5abf4d980600c1e2382440e1ef820554ee8892a079fa"
+      ],
+      [
+        "grad",
+        "216d1cb8cf4f59c5eb91bc99b4b4f7eccdf8dc38ea487c62dbb04c8fde13aaf4"
+      ],
+      [
+        "slae",
+        "b978f562f90845f7410d5abf4d980600c1e2382440e1ef820554ee8892a079fa"
+      ],
+      [
+        "grad",
+        "216d1cb8cf4f59c5eb91bc99b4b4f7eccdf8dc38ea487c62dbb04c8fde13aaf4"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "335f116bb832d04ae5e06b94028a9de61f19afc657c96d4acbcc4b25a4edc5e6"
+  },
+  "188592": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188592",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8a5de4bcbd89c25c1a52621aa5ea1c772cc3e9d5a753771f47fda021f6a255a5",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "14ae1e9fda0d398593ae4152ddf9e41615c869c4692fb28dbc2880aad338f41b",
+    "trainset": "sub96"
+  },
+  "188593": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188593",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8a5de4bcbd89c25c1a52621aa5ea1c772cc3e9d5a753771f47fda021f6a255a5",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "b4f5cd31264e0a26d76880ef6208909bb8928aea0436092e459ba3b1d0df60c5",
+    "trainset": "sub96"
+  },
+  "188594": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188594",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "8a5de4bcbd89c25c1a52621aa5ea1c772cc3e9d5a753771f47fda021f6a255a5",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "d75e41be49cf9ea62eda94e9187c40996ac4b4fecc3f644c951ed4755906a305",
+    "trainset": "sub96"
+  },
+  "188630": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188630",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "00e6962b5d99b9a29f6c617ba637bb85f4b75db76e623538961e3d092c9211f8",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "5ac9b036615600e2c9b307bb0a88b3362c3968d35a59cf2e4416ce2339d65823",
+    "trainset": "sub96"
+  },
+  "188631": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188631",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "00e6962b5d99b9a29f6c617ba637bb85f4b75db76e623538961e3d092c9211f8",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "5ed9aedd3d41b5b21c83522756e7950085af50324f40b6b8b08f2720d767694d",
+    "trainset": "sub96"
+  },
+  "188632": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188632",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "00e6962b5d99b9a29f6c617ba637bb85f4b75db76e623538961e3d092c9211f8",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "6ee2a597c1be9176cfab3f3238d831f07705faf53543da6630e825337881c78d",
+    "trainset": "sub96"
+  },
+  "188636": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "22fc098c6cea915d46a8031c035e70581d9e9280dbaf93a5c12ab05499e4ce0f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188636",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "44fe3a88a8dc9b6f166274f610d2f0c17a7c4c1e615e560cea8ac6138a03ec39",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "a4a247f523920fde001fcfc43eeff9a0cd21bd9810ed7cb91685f41370dfe916",
+    "trainset": "sub96"
+  },
+  "188637": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "22fc098c6cea915d46a8031c035e70581d9e9280dbaf93a5c12ab05499e4ce0f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188637",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "44fe3a88a8dc9b6f166274f610d2f0c17a7c4c1e615e560cea8ac6138a03ec39",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "47870ad5f3cca644f6d4bc29ef652afeedc029207bc0dbf5133baa717e769ee3",
+    "trainset": "sub96"
+  },
+  "188638": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "22fc098c6cea915d46a8031c035e70581d9e9280dbaf93a5c12ab05499e4ce0f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188638",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "44fe3a88a8dc9b6f166274f610d2f0c17a7c4c1e615e560cea8ac6138a03ec39",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "64ee95e604985f94a999afe2265fa2fa0ecd39dc7e00584917853c15472fec71",
+    "trainset": "sub96"
+  },
+  "188639": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "bd22b81bfa953486d8bcd3f96c4bb7008fc255f1a04a83117ced06d9ee1572c4",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188639",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "plain"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "repeats": 1,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "44fe3a88a8dc9b6f166274f610d2f0c17a7c4c1e615e560cea8ac6138a03ec39",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "6e783a94121fd8d5ea4995a13da4ac6e054856abb1b0c1257467df2c38561d7c",
+    "trainset": "sub96"
+  },
+  "188646": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "dd199f8c7e35d33553c7a9da080b33705a2c59a1247219e4fc18e76efad9a0b3",
+      "bin/grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "bin/mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "bin/predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "bin/regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "bin/slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "lib/lib_mlip_interface.a": "e6ff3853b1f5cd13e86688391b716e53a83fc8e4bdbb36215f04aab292b1ca0f",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "9f3bf26ed791ebd7b1fb1eacd3b218d78101c62dea707012433f380b1a65850d",
+      "src/gpu/mtpr_chain.h": "f901e468c29760d8dee1d7a9b4931775aebafaae6c747dc93c7cb9a4bf01e24c",
+      "src/gpu/mtpr_cuda.cu": "274a4ee045f16eea3a8f5a15a0ef94d3c8c7d3a1ce27269aac163bfbee31a605",
+      "src/gpu/mtpr_cuda_jac.cuh": "e14f8f76b7d7f660c19d118c189328b9fd232d4d05f2744a70363aba902d6cb5",
+      "src/gpu/mtpr_cuda_train.cu": "3fdb50312fb379544b3a07aac8be9a8460d8a1f1f83483e4a033d9164fcef93c",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/mtpr.cpp": "00702d328418c0d344efce70e33c2c4f9b8b00e75272dc1314e648fd1124a988",
+      "src/mtpr.h": "92382b61fad30accd86e1ebf0a259fb8bdeb91300b02fa668da249794043665b",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "02e2c9ec1cdaed3444a022f09731460e600d48dc33293ea1df475499339fbfca"
+  },
+  "188647": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "79973433b0048e7eaa3749645f820d0469b7f33f3f763506bd2bebbdc4b4d523"
+  },
+  "188648": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "052c3ee8bc49f7f7f6aaca58c3bd22a886dcb8462dc0e4b9fdc4ec784cd56cbb"
+  },
+  "188649": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "6093b51880ab2ded5992bbb95d91304d70a3cf1c3bc630565b8d1c80c660bf25",
+      "bin/mlp": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "bin/profile.o": "6abdea4b4e0127fc49d90b09b6d2e045993d7b07aca76af64ef53c0f5ad3c1f2",
+      "bin/slae": "f48fe6425aceb9b4c93be42b2a31df1117284e3aec593e19fea78450fdb48e18",
+      "mtpr_cuda_jac.cuh": "06574b556cbde904227f60b2a76863e8096ca748ec622d46043eda06049bd0b0",
+      "profile.cu": "4f2ec2b586159fe2e31b81b0ef598ba55d55f14324790afd03125534ad1747c2"
+    },
+    "stdout_sha256": "6e67ab4f22497e0668e9a6fc7284170d1213c01055cb5ccf3883fb422d636f38"
+  },
+  "188650": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "9bebd4c294e22b963600d69c84b7515b08ad1e9752014148121da124a60a81ab"
+  },
+  "188651": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 8,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "a070dee073dfe8338cd18e5f66013b6f21f856e829ab3ba7888d8e3e835365d3"
+  },
+  "188652": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 8,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "41009f570b7aee1f19ce24c85d59f4ec5e0f179cb06261f643a27311cda994a8",
+      "slae": "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "88e135e1a295e25f6c33887a6a61cb2684e6df3202c4ed6eaeed3ab3c750d482"
+  },
+  "188653": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436"
+      ],
+      [
+        "grad",
+        "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4"
+      ],
+      [
+        "slae",
+        "f48fe6425aceb9b4c93be42b2a31df1117284e3aec593e19fea78450fdb48e18"
+      ],
+      [
+        "grad",
+        "6093b51880ab2ded5992bbb95d91304d70a3cf1c3bc630565b8d1c80c660bf25"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "772fce0edae3c366cea49b7d473d1b8a28f5012059899a7b442029146bf06358"
+  },
+  "188654": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "4b50f60b22c387c2205bd472feeb38353e0d24640fc1fb2218a1c84821c40436"
+      ],
+      [
+        "grad",
+        "7092ddff28dedf1e7436da881e2420def2e5869db7631f9d1915e6f104aa79d4"
+      ],
+      [
+        "slae",
+        "f48fe6425aceb9b4c93be42b2a31df1117284e3aec593e19fea78450fdb48e18"
+      ],
+      [
+        "grad",
+        "6093b51880ab2ded5992bbb95d91304d70a3cf1c3bc630565b8d1c80c660bf25"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "20a9a98b534fc384de64b0c8e005f2c34890590417d94ec2a8c0394add49c725"
+  },
+  "188655": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "22fc098c6cea915d46a8031c035e70581d9e9280dbaf93a5c12ab05499e4ce0f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188655",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "027aa84903833452a02bdb13ca1446eb54fed816d2e25327d1d77157ada94ea8",
+    "trainset": "sub96"
+  },
+  "188656": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "22fc098c6cea915d46a8031c035e70581d9e9280dbaf93a5c12ab05499e4ce0f",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188656",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "repeats": 3,
+    "sha256": {
+      "control": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "fdf195e6744974f70a4e352d447c2fc58dea0270e7e9af97a4e2f63f85f140af",
+    "trainset": "sub96"
+  },
+  "188657": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "2dbebdc7bbbcce1609e308ec38c19b0dec39743225a8b3c36fd0f2e50ea52408",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188657",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "646d7817cdbf8255e82c032cf1fce5cbfb0f5bc2e353ca1e55f0602062065bfb",
+    "trainset": "sub96"
+  },
+  "188658": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "2dbebdc7bbbcce1609e308ec38c19b0dec39743225a8b3c36fd0f2e50ea52408",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188658",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "control": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "58ae47657c401b336dd0f5ae7ea8cad080daa69c13cf3e09afe901bf8b239543",
+    "trainset": "sub96"
+  },
+  "188659": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "2dbebdc7bbbcce1609e308ec38c19b0dec39743225a8b3c36fd0f2e50ea52408",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188659",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "ae36b2b6cbe706b4ae8d2b687582b4be0bee48e1aba9d06955fe51c5b4c737e0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "fa7afe85a06b7e6fbb364ddded17c11a321f7cf9dda62620643b3ff96418184d",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "7b88d13f10aa38034312c6b34714df1a434d450c8e0dfab33bc25c2d65a9c16d",
+    "trainset": "sub96"
+  },
+  "188662": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "788fc3332ec8c788e9a2c02fccf4975e45b886e6f4860bcfd2fba92cf40616c7"
+      ],
+      [
+        "grad",
+        "b1bf02fdc5940e964140a8851603dc45df62b4b8159135926d08a707085e22f3"
+      ],
+      [
+        "slae",
+        "60aa0244f84badf16b5371f87cb1a9272b03ee064f586cd454581e6e7d7a78e4"
+      ],
+      [
+        "grad",
+        "edc48af6f20b3159b8c2bc4275871bbb95d28998819a86e7364e3c7b62254df2"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "15675ab9c670991b7bcb184e62f0957a95bda8a31206f80dded9002b5768486a"
+  },
+  "188665": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "2dbebdc7bbbcce1609e308ec38c19b0dec39743225a8b3c36fd0f2e50ea52408",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188665",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "global",
+      "control",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "reference_cpu_linear": true,
+    "repeats": 3,
+    "sha256": {
+      "control": "2994529eede91df81c08aec3f1b8336c239c9ab3ca53b6b8bdc4c867d79f0e9d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "6b8e775165b383527edc7477aec9e5bc7f3d2bb909a7bf6cda6a3e5497d6efb6",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "2262f1f06948a07ca2653438a464808e6e34251c1fba17b0a919190cef857ff9",
+    "trainset": "sub96"
+  },
+  "188666": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "788fc3332ec8c788e9a2c02fccf4975e45b886e6f4860bcfd2fba92cf40616c7"
+      ],
+      [
+        "grad",
+        "b1bf02fdc5940e964140a8851603dc45df62b4b8159135926d08a707085e22f3"
+      ],
+      [
+        "slae",
+        "60aa0244f84badf16b5371f87cb1a9272b03ee064f586cd454581e6e7d7a78e4"
+      ],
+      [
+        "grad",
+        "edc48af6f20b3159b8c2bc4275871bbb95d28998819a86e7364e3c7b62254df2"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "a274d95020763007acfc1b653e4bac1bed846f843f27d62f10ba4c6cf1b5e81e"
+  },
+  "188681": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "dd199f8c7e35d33553c7a9da080b33705a2c59a1247219e4fc18e76efad9a0b3",
+      "bin/grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "bin/mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "bin/predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "bin/regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "bin/slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "lib/lib_mlip_interface.a": "e41df890608aa49d493ceb4a15ea62ed7b05376812213bb00ab04fc45c0eb6b6",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "1cdbc2f0208605302a4029a8fd08b8d51d3592870fc7ed2810d6512bcccf982d",
+      "src/gpu/mtpr_chain.h": "f901e468c29760d8dee1d7a9b4931775aebafaae6c747dc93c7cb9a4bf01e24c",
+      "src/gpu/mtpr_cuda.cu": "274a4ee045f16eea3a8f5a15a0ef94d3c8c7d3a1ce27269aac163bfbee31a605",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "30680e5ffc444158a0ef8cfc7bbc50509f3bff4c3dec2f089334cdb267060477",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/mtpr.cpp": "00702d328418c0d344efce70e33c2c4f9b8b00e75272dc1314e648fd1124a988",
+      "src/mtpr.h": "92382b61fad30accd86e1ebf0a259fb8bdeb91300b02fa668da249794043665b",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "5817546ff0ec98175ed19217c086a2b49e0e07e2d8168ebb7b0d3d21e8beb6c2"
+  },
+  "188682": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "c5d008a293cd803e9c0b34ff53564d2bbe8e9103fe20f630e1252f5fff5c4593"
+  },
+  "188683": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "84b2ece40271df2431dadcef74fef565e5fd72aa26ce53ba1c13c18446ef431a"
+  },
+  "188684": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "573f074157594e7e65f1e246fde4b629bbdf4a5b2576d06d0e5dfd72e94a13e7",
+      "bin/mlp": "4fa27d148332aa4f4d1bd351c35fa0939e391360374a0ac0629c0893e51c5579",
+      "bin/profile.o": "d290b9ad86c622466c3e7f6315d4814df202400169f5dfa529f7b2ed902530da",
+      "bin/slae": "2de187bead88ed28864580758c1d177844ab7f18dd948c3cc0b9e8d35ac844b9",
+      "mtpr_cuda_jac.cuh": "3e75961e5679091fc1006d3683d4f2e8cc9f14dee2d58af0e589c5434aa25096",
+      "profile.cu": "29a0fe41cf7a44199a5767e9f1095e081f65093dc0454ccf52886d0b5cf77ffe"
+    },
+    "stdout_sha256": "21d2ebec77f469e9e24c172f41c8abc36297e1feb01b567171766d834f25c816"
+  },
+  "188686": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa"
+      ],
+      [
+        "grad",
+        "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8"
+      ],
+      [
+        "slae",
+        "2de187bead88ed28864580758c1d177844ab7f18dd948c3cc0b9e8d35ac844b9"
+      ],
+      [
+        "grad",
+        "573f074157594e7e65f1e246fde4b629bbdf4a5b2576d06d0e5dfd72e94a13e7"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "c62cae91ca273eaf0c20d38a8b6c1c39910d31923a1da7045a78e853bb3839b2"
+  },
+  "188687": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa"
+      ],
+      [
+        "grad",
+        "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8"
+      ],
+      [
+        "slae",
+        "2de187bead88ed28864580758c1d177844ab7f18dd948c3cc0b9e8d35ac844b9"
+      ],
+      [
+        "grad",
+        "573f074157594e7e65f1e246fde4b629bbdf4a5b2576d06d0e5dfd72e94a13e7"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "2424fd74247627aed78bd200f33ea69698b5089cb686f3aaa03c24304f418924"
+  },
+  "188688": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa"
+      ],
+      [
+        "grad",
+        "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8"
+      ],
+      [
+        "slae",
+        "2de187bead88ed28864580758c1d177844ab7f18dd948c3cc0b9e8d35ac844b9"
+      ],
+      [
+        "grad",
+        "573f074157594e7e65f1e246fde4b629bbdf4a5b2576d06d0e5dfd72e94a13e7"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "e1bf2177ea2cb4f9e5e1d90e238a91848f165a2f9be23c2496a2f9d64073e050"
+  },
+  "188689": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "75d90065ff24491076a0c36098288169ab0c2edb0a1f87b257eaf2d0bd84d32f"
+  },
+  "188690": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "153c6c1c7a57db1fcc9e3f5adf4107672d704afeb7832326ad4c5234b2edef65"
+  },
+  "188691": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "e69dc96f987464e7c41fb8431faf2ca2292188a0738edad2a4081b3c5ea9cc13"
+  },
+  "188692": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "ead63bcd600fe37161113775451795d5b5b18f96ed4792bbd1ade68e95c6c6a0"
+  },
+  "188693": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "8ca26b5d3563169d157c6c41546a978e1fc7225e31fd3746912a343bb627ebb8",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "09f38b12c300ee3d83ea19a0b5e992e317fb14b4ddd78cdd6ced64d090e04ded",
+      "slae": "81b334ed8337a3b81b0b2c3bfaa7b04eb0c32aa6c39650f6814cda2034de40fa",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "03de83ad69e3775046ec24fab0e416b68ffb1c09daa7c86341e05887145ee086"
+  },
+  "188694": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188694",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "global",
+      "mma",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 8,
+    "reference_cpu_linear": true,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "9131b9e5aab995639dbcaa78c5565906ebc88347e70204bf11f5c20e58cde13b",
+    "trainset": "sub96"
+  },
+  "188695": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188695",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "4fa27d148332aa4f4d1bd351c35fa0939e391360374a0ac0629c0893e51c5579",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "a108176df849a2cce913be6ebd3eb241d9ba9eea1b3b3183b2fd3a27d635d5f1",
+    "trainset": "sub96"
+  },
+  "188696": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188696",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "18bb4ff3540c387d7d748646c00300c358ed76d35a2ee57020785fc8fa361397",
+    "trainset": "train_short"
+  },
+  "188697": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188697",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "8ab2b546fc7fe2e0fcca21182c33674cea8e5e909da7604acb1cf175fa861780",
+    "trainset": "sub96"
+  },
+  "188698": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188698",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "5e3630a7a68c7e9f55442c28565af00a3ef246781216eac8be8a2c20cafb9fcf",
+    "trainset": "sub96"
+  },
+  "188775": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188775",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "precision": "fp64",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "42bf2936673ae54cd759b08971764e7a716c4b96ed968a517701f70dbca465d5",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "mps2-1.server": "0342abaa3051cd5b3d0112ac886a362e503b8226c624c57f0654b411f061db63",
+      "mps2-2.server": "5b666c13578ab6190e64c97a48bc1729e6b3e9f01fa7ed09fb5c8315715c07cf",
+      "mps2-3.server": "2ddc66e7a4648fa2da412a3a5595e7f9d9e5c16e049b08ee500cff1f8a1bf968",
+      "mps4-1.server": "42431a7b3b92f80d692803df22bf2c316541f4c77600ca98f2a7f6fe88ad1b07",
+      "mps4-2.server": "c6a3c0554c289356327c254bb3292927e5ef899159f8eae2ee6b815ede22faa9",
+      "mps4-3.server": "6574189787df058bee1af801c7fcef9f68e8e95eb891985170beb4c0c1d00824",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "sources": {
+      "ensemble.py": "294e03c764ef9416974880e11d3fabcfb0cb950edd153f9f97cf312508c2ee13",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "17a52447dd865a5c93d458b861e555412d041ba11540fac925a03cc99283f734"
+  },
+  "188776": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188776",
+    "kind": "ensembles",
+    "model": "cn16",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "precision": "fp32",
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "ensembles.jsonl": "bb5753514d303a5d66a79ce43d9f9c677faa250c80668adc4f96f8c0c618088f",
+      "mlp": "be9c26f42fec704ea750366fbca921a964ea2dd5b33d0b34c951c9d81677cdf7",
+      "mps2-1.server": "e86221e0432f859ce3bf4a90ae1d0fdfacd6e9928eb84c3ad22e0d9fcc692615",
+      "mps2-2.server": "6c25a4cd8b832550ac368440393566916310dd7b9e1b12f87a0198e1877fbc86",
+      "mps2-3.server": "53665538fb3f9b1b5fe9295e8e165864b959ebc46a9b0f62e79eef2f0ee53c03",
+      "mps4-1.server": "7184593e1c074471ee4f2038ce28a5924436a8576ac8dce97243e476d00c165e",
+      "mps4-2.server": "be78677634bff9782f9a5d8407a58fe9cb321de19349525fc6f86cc928f3a801",
+      "mps4-3.server": "000a6de33ac1535af440afa55b547d394177f8738480ec724737cc3baa6dcfa2",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "sources": {
+      "ensemble.py": "294e03c764ef9416974880e11d3fabcfb0cb950edd153f9f97cf312508c2ee13",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "1656ca1a48d7bb145a3fa2328e684f89a4b17e20ddd021c4a9d6efe35f46c1dd"
+  },
+  "188789": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "22f9e564a7fb9dff1932ab892d3103a4eabb8e8d4706662f9447aa4066c114a7",
+      "bin/grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "bin/mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "bin/predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "bin/regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "bin/slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "lib/lib_mlip_interface.a": "a8dae8cbcf879cf801cdfc04f7fdde519835bc4a7144ba96aaf45b63640a7e93",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "3e204767164f99831a105c7d7349d985622a1f00c55aa5ae997d270ebce45b88",
+      "src/gpu/mtpr_chain.h": "7c4bc421dfe8b4244472b1301b5cc6f0307aa06f352030ad3bac1943690c2b58",
+      "src/gpu/mtpr_cuda.cu": "ebb409e9366be41d9ea924ccb110bee750a70c9c8d9d826712b1fcfdb29fb434",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "6c0fa4bc8419c12cfda5ab4227e524e9a39eb29701c0d45ad543c3c2ac265311",
+      "src/gpu/mtpr_horner.h": "64a47a9721e3b1b662b5ce894ef0a436d8ae99483398ee61dcad7726027a03e1",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/mtpr.cpp": "00702d328418c0d344efce70e33c2c4f9b8b00e75272dc1314e648fd1124a988",
+      "src/mtpr.h": "92382b61fad30accd86e1ebf0a259fb8bdeb91300b02fa668da249794043665b",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "c81e90b5346a43ac4f45fb98c99dbd2b2b67e37071dbe0da3616a0d4a65fba6f"
+  },
+  "188790": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "85ee37edd12d2d2a3f86df1608a1193df6738fe793c69f8d9a7b16d04d68c975"
+  },
+  "188791": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "8343096058f52c9c220163cd91edd773e634fbe9efbf40afb3c252fa1233a5a9"
+  },
+  "188792": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "29550b055b08b4ea55bac8b9ce8b70b137f2b48bb89598ac0272b774bbb517b1",
+      "bin/mlp": "af927d9f95986394109a1b578c9528e36cfb5964071f09fb96b91644d4bbe96d",
+      "bin/profile.o": "bd4d65c18915a085de783b732c08522cb8da01c0a7c4326a29bb4e30857f502b",
+      "bin/slae": "5aad51901cdaed3c6208ad82d99979eb43d4bbabd25ab2ff62517f77c9191048",
+      "mtpr_cuda_jac.cuh": "3e75961e5679091fc1006d3683d4f2e8cc9f14dee2d58af0e589c5434aa25096",
+      "profile.cu": "8f408636d26f7152185bb3dfbbb795e8bef0faeffdb663a63428b05290286ed3"
+    },
+    "stdout_sha256": "9ec7370eb96f72c5a7c540f2d45bd028c525dbd1a1de0d7848cd825f2be54128"
+  },
+  "188793": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5"
+      ],
+      [
+        "grad",
+        "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e"
+      ],
+      [
+        "slae",
+        "5aad51901cdaed3c6208ad82d99979eb43d4bbabd25ab2ff62517f77c9191048"
+      ],
+      [
+        "grad",
+        "29550b055b08b4ea55bac8b9ce8b70b137f2b48bb89598ac0272b774bbb517b1"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "c783dbebf00e4aff8145b8e80d1d46b093a2774f884086ff1515b78c3e914d2e"
+  },
+  "188794": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5"
+      ],
+      [
+        "grad",
+        "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e"
+      ],
+      [
+        "slae",
+        "5aad51901cdaed3c6208ad82d99979eb43d4bbabd25ab2ff62517f77c9191048"
+      ],
+      [
+        "grad",
+        "29550b055b08b4ea55bac8b9ce8b70b137f2b48bb89598ac0272b774bbb517b1"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "0707672df6e44195a75c6fb808e9316f7bfc5d19592de4a4233a304baea6a15d"
+  },
+  "188805": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188805",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "default",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "af927d9f95986394109a1b578c9528e36cfb5964071f09fb96b91644d4bbe96d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "47af4d78acdfd947276e1c646936409d39c026ad4e4f43f5bede4dd960cbbbee",
+    "trainset": "sub96"
+  },
+  "188806": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188806",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "658fd98cc66cac9cf34e05f79956c7d725dc016ea04097189475f03800e93da2",
+    "trainset": "train_short"
+  },
+  "188807": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188807",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "af927d9f95986394109a1b578c9528e36cfb5964071f09fb96b91644d4bbe96d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "82a63462b209bd78d54f7e13b06ab63eb6ea9ce433529cc93ba02eeb6dc27cbc",
+    "trainset": "sub96"
+  },
+  "188808": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188808",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "af927d9f95986394109a1b578c9528e36cfb5964071f09fb96b91644d4bbe96d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "e54a71c3013577cc5234cedbc4b9459e3954d49615645b61ba0b9c44b0452ea9",
+    "trainset": "sub96"
+  },
+  "188809": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188809",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "af927d9f95986394109a1b578c9528e36cfb5964071f09fb96b91644d4bbe96d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "697906dcf72043a0c65242729f43aec1525373a8d1bd53f72525874202784bd4",
+    "trainset": "sub96"
+  },
+  "188810": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188810",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "661cbeb2a0d0d0f6898260c2a712638b46fead20f805b003c119a559b965651b",
+    "trainset": "sub96"
+  },
+  "188811": {
+    "check_every": 0,
+    "configurations": 4,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": 10,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188811",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 2,
+    "reference_cpu_linear": false,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "216e59dc8d2b889be10bc2278c4e08e882e644e73ca77dcc9a8dc60a06a0badf",
+    "trainset": "sub4"
+  },
+  "188812": {
+    "check_every": 10,
+    "configurations": 4,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188812",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 1,
+    "reference_cpu_linear": false,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "1346cd4576504d1602d59d837aa9492cde4fd41a2c447f17b17242dee9ba91fe",
+    "trainset": "sub4"
+  },
+  "188813": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188813",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "global",
+      "mma",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 8,
+    "reference_cpu_linear": true,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "04bdd907760a89ff73ba78371b0a6b22f0cc41e87726871545cfe6787c111210",
+      "predict": "399a671ac2b513b970d0f6131f047915232a06fbfc4ff20765898114bddae36f",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "c1e17d4ee7f4a1929474d6fafb50a2181c7cab54405c2bcd46296e22142d23a5",
+    "trainset": "sub96"
+  },
+  "188814": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5"
+      ],
+      [
+        "grad",
+        "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e"
+      ],
+      [
+        "slae",
+        "5aad51901cdaed3c6208ad82d99979eb43d4bbabd25ab2ff62517f77c9191048"
+      ],
+      [
+        "grad",
+        "29550b055b08b4ea55bac8b9ce8b70b137f2b48bb89598ac0272b774bbb517b1"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "17b5ac1bbb63124aec34f17a98fc248f2bc22da36e24f0e5ffc58b842a2048ee"
+  },
+  "188815": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "383063f08ddd0645c69d96e937650f4bf7d81f3bf4e4a0ea054eb27b1c74ab88"
+  },
+  "188816": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "6a09380e06a16b0bcb11e2ebd97e638e0415fc73e2a0857eacead25227a427ee"
+  },
+  "188817": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "f9b32ad66d3e41c949231e499656132103c8e54b97f52bd63b3cd0fc68b4ec4b"
+  },
+  "188818": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "c02f3bcc1dbc93db990c3874193260a149dc96f6285e1a4479ffdf0edb8a8743"
+  },
+  "188819": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "0cd5845f5f723543da9ab8aeee3e03a75179b6d4f0295071c92de4ac48d57e9e",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "771ed77a99da443f267006556e5a2aada958f2e6b671bbb5b602bcb20e4a7904",
+      "slae": "3543c9be1b6887d8b4c33fc9ada33d7441b3ce1c78bcb65230c8ab89de872cc5",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "33496ad186f03372c1afd99105f8b21a1a7b3202d4f97a0e65f7341f72d454f0"
+  },
+  "188895": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "e41c7ee84e2648bfe47b712ed0a6959681cf3e1408f9804e11d47fe916ba16ad",
+      "bin/grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "bin/mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "bin/predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "bin/regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "bin/slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "lib/lib_mlip_interface.a": "8c5ebfb4faaba389c7f73b5a718220413c308992b9986bd7b743d470571ff1fd",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "228c5bc98546e7d521f845806d248d462f3fc87076672fab58cdf8f6999cb0ea",
+      "src/cfg_selection.cpp": "c3f2b85f2dad843dfb3e6ed48d9ec4de62191e580f746106ace04381ed59d6e2",
+      "src/cfg_selection.h": "b20a98ca126bf61d68f4dbfdcbb9b0db678bb2ab3bdf36feb07cae67b20b71cd",
+      "src/gpu/mtpr_chain.h": "8cbbb45db3f572656a4574e2a722661a671be2ac8a16d8bfad5896d1d221562d",
+      "src/gpu/mtpr_cuda.cu": "c7df0326c4b6ea233a9af9affe86f4b66c0b86991f4b3031eeb6948222c96a7c",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "9de815d8ed25e1841d6f934f6a6331e21cb6f1a429511e42885da8bac8a84a54",
+      "src/gpu/mtpr_horner.h": "5787947a220096bdfe6f70da809dbef7adaeb37b4389b8aa2ed34f9db3e1d60c",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/mlp/mlp_commands.cpp": "02a13bffbdf882e8f067c3e10840ef57683d1b35dd9b39bd27eb779ec6afabba",
+      "src/mtpr.cpp": "225da6d7511b0e27b0de4e949706b144626ed2ca765aa674830b40e823cc551d",
+      "src/mtpr.h": "6d96fbfe149e9035cabb5e21a63de500e3284767ad64c33d46271046bfdba4e5",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "f2ef9a79b48d4fc327defc7a8227cb894c6b81523fc935851e951724bc3a03d2"
+  },
+  "188896": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "0ab3c13817dcdae8160e0976350ff06d093cf0d739a529ebb91fde6bf90a2d7b"
+  },
+  "188897": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "15209745ad6e90eb7ba4303e230065db2a5ba9abf8c13c90f70834ff95049cf3"
+  },
+  "188898": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a",
+      "bin/mlp": "93682f106b31f2ea75b5e5304d422b6bff68f2474e11429adc71e044da94e0c2",
+      "bin/profile.o": "ea28b160927fb6b9d4a1a274e8b10e044c3ef7b0614db7317b91c065a12669aa",
+      "bin/slae": "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb",
+      "mtpr_cuda_jac.cuh": "3e75961e5679091fc1006d3683d4f2e8cc9f14dee2d58af0e589c5434aa25096",
+      "profile.cu": "ce5e6c6b3f57c1a0fde2b6299b2af26c50f171c78dc1e95aa52393fd25b8c60a"
+    },
+    "stdout_sha256": "3d2e83ac6cab030d32f4b17b5c6af2a372c2f5f8f2275d0e988a62a0762e3bee"
+  },
+  "188899": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac"
+      ],
+      [
+        "grad",
+        "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "43ba27417845d8fd8ee37e052b5d25f2a1003e0470a70b841b662640822dcc3c"
+  },
+  "188900": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac"
+      ],
+      [
+        "grad",
+        "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "56447d419cdc17f377d5a1e323da12cc8df439190e4577d6dd59f08edc2f9580"
+  },
+  "188901": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac"
+      ],
+      [
+        "grad",
+        "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "f78b1c0be97260b182d371f4d78a577b66ab77842165e347243fd6567c951e60"
+  },
+  "188902": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "288e5cf9b26160609ea83af6f5c3f3818436e0b7a14b88f5936e4fc7ab6f6ff3"
+  },
+  "188903": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 16,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "0edef42114a15b73e7752c17ce32eab2daf2cecedaf953841538dde907f1b6b5"
+  },
+  "188904": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "47fe877a43adf050e05959a6472c97c2b04e5e0290830aa6a35671cfb40389d2"
+  },
+  "188905": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "c1a34561e9ed8ba7c26f5b7fc1dda8031a253cfac6729086887abd9f292fc57c"
+  },
+  "188906": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d9da490dd6c10af9cc5ba4006bf3539f4e5563f3d48ef2a1cb6fcebf221210a6",
+      "slae": "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "016d87cacc705945a5a77b56874d289039f8867f7cff9d50a7d2789bd560e0b4"
+  },
+  "188907": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188907",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "default",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "93682f106b31f2ea75b5e5304d422b6bff68f2474e11429adc71e044da94e0c2",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "c05de939b11f590f19566b75745a9c134d95406f12231eeb2ec6da583a5dc140",
+    "trainset": "sub96"
+  },
+  "188908": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188908",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "20adb3ea2df43d207d58c54b4ff9f16445a4fb9fddabda2ea026730b069145c0",
+    "trainset": "train_short"
+  },
+  "188909": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188909",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "93682f106b31f2ea75b5e5304d422b6bff68f2474e11429adc71e044da94e0c2",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "501d49ed15e5914ba41cc13eec5ebb054fd64dee02b58a6e35b01d26d65f95d6",
+    "trainset": "sub96"
+  },
+  "188910": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188910",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "93682f106b31f2ea75b5e5304d422b6bff68f2474e11429adc71e044da94e0c2",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "e3f3466a9acfebc2f8ef4a06ff6604474ffd89fadd622623de81d742eb60b33f",
+    "trainset": "sub96"
+  },
+  "188911": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188911",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "control",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "control": "93682f106b31f2ea75b5e5304d422b6bff68f2474e11429adc71e044da94e0c2",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "14ea0c800e86c16beb9eb9fb47beb500766c3a4d9ff54c66be8fb20d81f951a6",
+    "trainset": "sub96"
+  },
+  "188912": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188912",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "sparse",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "ba9b04f6e0767f3485c961fa06c8559f4f1d0dfff39638e2a048ce7ab2630912",
+    "trainset": "sub96"
+  },
+  "188913": {
+    "check_every": 0,
+    "configurations": 4,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": 10,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188913",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 2,
+    "reference_cpu_linear": false,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "91d23b7097e965fd0d0950d86875134b4e3d9d4ba974aa80ba0c3dcd6b52a0e3",
+    "trainset": "sub4"
+  },
+  "188914": {
+    "check_every": 10,
+    "configurations": 4,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 30,
+    "job": "188914",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "reuse",
+      "noreuse",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 1,
+    "reference_cpu_linear": false,
+    "repeats": 1,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "3f34c05a46ec23d38260e975b9aa99cb48cdff3f79d28fb5b56c22801f4c940b",
+    "trainset": "sub4"
+  },
+  "188915": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "a0f4a5e6aed4b7cff4ddddbfec78103529557a6f8855f0cf2f749cadbaad638b",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188915",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "global",
+      "mma",
+      "fast"
+    ],
+    "precision": "fp32",
+    "ranks": 8,
+    "reference_cpu_linear": true,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "4b864e542db60157f4941bc99136dad901a355138251a5f263f6a0fa3b41e54a",
+    "trainset": "sub96"
+  },
+  "188916": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac"
+      ],
+      [
+        "grad",
+        "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "quartz26.mtp": "5b133fd591ab977abda6a644e396064c806f7c103d864996acdd906bef16cb65",
+      "sub4.cfg": "797605ce3eb341926e59d6cffee7a3da9fdb2bfad8b089b8b5acbe1ee8698f6a",
+      "sub96.cfg": "bf54be1686f155a193acfbb64391b10f2be63450e930c03c8fe38367af3f7ba9"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "c0607421f5cd1d5c7af67ddf869af22337d988e9ba0c7a3bcdeb505903597785"
+  },
+  "188917": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "47e789a7d3abbda0e8f1d264af6f845ba363bd10f9a391d696d358e75f0bd6ac"
+      ],
+      [
+        "grad",
+        "2bf3caa8b0ef2a3e152ae5647a249b0fe86f4265406c968c5c41cd22777986d0"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "quartz26.mtp": "5b133fd591ab977abda6a644e396064c806f7c103d864996acdd906bef16cb65",
+      "sub4.cfg": "797605ce3eb341926e59d6cffee7a3da9fdb2bfad8b089b8b5acbe1ee8698f6a",
+      "sub96.cfg": "bf54be1686f155a193acfbb64391b10f2be63450e930c03c8fe38367af3f7ba9"
+    },
+    "kind": "kernels",
+    "reference_global_linear": true,
+    "stdout_sha256": "08d97784b0efa328e175cc4d0664aeaa59960903c05792b159e68714f65315ae"
+  },
+  "188944": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188944",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "fast",
+      "peer"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "peer": "6a9c4ea75fb564d3f1747763108437e4d46011d2d58dc9814035f50c883434ca",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "e7f7fa9d818dbd68507bc53d3473ac4d51d951c2cebf6202166cd090a9e3faed",
+    "trainset": "sub96"
+  },
+  "188951": {
+    "configurations": 96,
+    "count": 2,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188951",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "plain2",
+        2,
+        false
+      ]
+    ],
+    "precision": "fp32jac",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "9a5406418cab94d8cf0a4ad7c2d9d9bd41d4387f63a93f865d7877b9dcadd159",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "mps2-1.server": "2dba6ab0c4a461794f126e1b9287a3b457fe87f1071dd0aeca3b2fbc52a212de",
+      "mps2-2.server": "65ba4f5946748aefded1aef090de21939a3c2777128530468c960bcd3646f4f7",
+      "mps2-3.server": "a16e38a728f22382b9b773fe916987878a8360cdcb769381acd763b9a8a11670",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "sources": {
+      "ensemble.py": "294e03c764ef9416974880e11d3fabcfb0cb950edd153f9f97cf312508c2ee13",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "60676a1a9d237544e10496e77f5e201d57f7ccc4ae4ee9fd1cfff6eb33c981be"
+  },
+  "188952": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "188952",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "precision": "fp64",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "372170e2637fea53736b3951ede4d970552379dcb9a1ee0c11634fa96a7783dd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "8002b44242674ec47786cd67f1048e39cebf18f26ddc7e748545b4ee1d128ede",
+      "mps2-1.server": "a9005f11f1d7c1011f28ef2f45473b78316ea8ddbe6cbabc938bac05fdd90218",
+      "mps2-2.server": "2c468e11cceab1f00013480a42c9b9aa8ed2070a837dd085aa34b36f6c3603c1",
+      "mps2-3.server": "efa39a2020516cc2059917d38bc819c3b50ddfa48f38bab82f16474356923609",
+      "mps4-1.server": "ccc94522569de939aafbe38eb4199addaf819184acf6dd4c274323f6dda7cacc",
+      "mps4-2.server": "98d1d65441d1d880e77d77117a0f5ea840f53d9659523beeaaff14bbbd8d9eea",
+      "mps4-3.server": "d010cfa34e46768edee974e33ccdda88796b7333faa3e3a64b9f4b38c1ea1e11",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": null,
+    "sources": {
+      "ensemble.py": "53023ce7c4a6a4fea5325371d124c98b8f839d1e763de01ba2e82b0dc0c2b229",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "7752b80d31e243b1e65dc8692cdcc18648411a816ee89e492a5f5622e64fabd5"
+  },
+  "188969": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "e41c7ee84e2648bfe47b712ed0a6959681cf3e1408f9804e11d47fe916ba16ad",
+      "bin/grad": "f78c16e54b4945848e6a55f8b59a13c16e17cdc8d9bdcb5f6d707ff123f0e134",
+      "bin/mlp": "9e4cb487dcc6dc5afb1fcd2822fb12b606f813565024278a159c1ff53382064c",
+      "bin/predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "bin/regression": "ce5a7ab212eae8d7f4703aaa8eeb12872cd6534cc2939d4b2aab1b9caa7de48f",
+      "bin/slae": "abcacf006d5245983f93f61de7d7822dca304824bc5fa6440cfad4a4ca779e64",
+      "lib/lib_mlip_interface.a": "7a9b019dd28dbaad9631a275525315cc7f1fb2811aa74daef656e136671c5efc",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "1dcc480dcd302b8b8a470de703533f657ab391a4f1e7d1856c963db7e4955e28",
+      "src/cfg_selection.cpp": "c3f2b85f2dad843dfb3e6ed48d9ec4de62191e580f746106ace04381ed59d6e2",
+      "src/cfg_selection.h": "b20a98ca126bf61d68f4dbfdcbb9b0db678bb2ab3bdf36feb07cae67b20b71cd",
+      "src/gpu/grad_test_gpu.cpp": "bc7241d516d65fe61a7f6dca278fe3ef762b1e3a80c7c73f8fc2a2b8f94e8105",
+      "src/gpu/mtpr_chain.h": "8cbbb45db3f572656a4574e2a722661a671be2ac8a16d8bfad5896d1d221562d",
+      "src/gpu/mtpr_cuda.cu": "c7df0326c4b6ea233a9af9affe86f4b66c0b86991f4b3031eeb6948222c96a7c",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "e01814251d504dae3950c065dc8465f93d8ac42638f91e906ff7b4ea7acb5858",
+      "src/gpu/mtpr_horner.h": "5787947a220096bdfe6f70da809dbef7adaeb37b4389b8aa2ed34f9db3e1d60c",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/mlp/mlp_commands.cpp": "02a13bffbdf882e8f067c3e10840ef57683d1b35dd9b39bd27eb779ec6afabba",
+      "src/mtpr.cpp": "225da6d7511b0e27b0de4e949706b144626ed2ca765aa674830b40e823cc551d",
+      "src/mtpr.h": "6d96fbfe149e9035cabb5e21a63de500e3284767ad64c33d46271046bfdba4e5",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "5c3f8eda4e03e1b66307cdd14e251b4ad78ae204f8f8a11592f32392c1dd817a"
+  },
+  "188970": {
+    "configurations": 96,
+    "count": 2,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188970",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "plain2",
+        2,
+        false
+      ]
+    ],
+    "precision": "fp32jac",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "a7c7e13626f9da1e389137f128640e26af5319f070e6fdf9ccde3f2369808c89",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9e4cb487dcc6dc5afb1fcd2822fb12b606f813565024278a159c1ff53382064c",
+      "mps2-1.server": "a1d3a73790e3d24b14406eab24ade5f8197eaa646ebf9d875631e2e2e598a424",
+      "mps2-2.server": "d01df9f93ad64a3c05236b80fe1eaf45c57a12a5097c94d4a0cd83df7f071ad9",
+      "mps2-3.server": "ae3c02e8b89a38ced4d0244fb44b47790bb95ccb69234f970954107951324457",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": 8192,
+    "sources": {
+      "ensemble.py": "53023ce7c4a6a4fea5325371d124c98b8f839d1e763de01ba2e82b0dc0c2b229",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "cbf7133b95a79b6c88bb92ad220528bb10b0a02affa95080a07cfaedb6d1dd7c"
+  },
+  "188971": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188971",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "precision": "fp32jac",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "131db8a47a09b082e892660b54217b0aef313dbe08fbc4f0ca5f36e1ac39caf1",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9e4cb487dcc6dc5afb1fcd2822fb12b606f813565024278a159c1ff53382064c",
+      "mps2-1.server": "d882575c2db09675430bab13e938237f77580d35f07b6cefce757f0ff8504c30",
+      "mps2-2.server": "5e7fa77cc94b7581f7b1f76dcca99d3cabd87003fb723aa0b260df1494e799d7",
+      "mps2-3.server": "9a68f542706ee827da238fdaa90f8f4747cfda92e6352ceb96ce2a4160b59464",
+      "mps4-1.server": "052c91a8a4c3d4c31c3088d350647edc093701f12e7c97fbd9adbd446984d3df",
+      "mps4-2.server": "f1111c4e2dbe4fe3563353c542db127123e8798cb5f7f12246a95519a78c29ac",
+      "mps4-3.server": "87088044918cf2b87da0a8bef2537ddfe07c1495225dda0137ff38552c2e1530",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": 3072,
+    "sources": {
+      "ensemble.py": "53023ce7c4a6a4fea5325371d124c98b8f839d1e763de01ba2e82b0dc0c2b229",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "3dae96d8e3bc45b07a44c693c20d019830af9c62b05ec1a0612a5dfb2b87f679"
+  },
+  "188972": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "f78c16e54b4945848e6a55f8b59a13c16e17cdc8d9bdcb5f6d707ff123f0e134",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "ce5a7ab212eae8d7f4703aaa8eeb12872cd6534cc2939d4b2aab1b9caa7de48f",
+      "slae": "abcacf006d5245983f93f61de7d7822dca304824bc5fa6440cfad4a4ca779e64",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "8670f48c825c2db914aab443297658251c53ebb2213c71622fc4d7ac47864a1f"
+  },
+  "188973": {
+    "configurations": 96,
+    "count": 2,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "188973",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "plain2",
+        2,
+        false
+      ]
+    ],
+    "precision": "fp32jac",
+    "repeats": 1,
+    "sha256": {
+      "ensembles.jsonl": "98516b8b5d47bc062eb98bd1b9894d5358962b740bf14840845705e2a52d26d9",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9e4cb487dcc6dc5afb1fcd2822fb12b606f813565024278a159c1ff53382064c",
+      "mps2-1.server": "2351a1e94fff582acb8221b9fdb02a4da8ce1216833123851e4bb3fe634c9295",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": null,
+    "sources": {
+      "ensemble.py": "53023ce7c4a6a4fea5325371d124c98b8f839d1e763de01ba2e82b0dc0c2b229",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "63252c70583d75d76a6d59432ad2dd94eccc6fc245cee9ea399d395c72d5e874",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "a6518b7bb856865e7ce34955f52b10c95531daeed61a30687148020a91af5d41"
+  },
+  "188999": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "e41c7ee84e2648bfe47b712ed0a6959681cf3e1408f9804e11d47fe916ba16ad",
+      "bin/grad": "9593c8b5d8ec10a794c2c898c63f5ceddf18ed3a37c6d175d981003fd07784ef",
+      "bin/mlp": "1911c82314649e8be26a068e3239f6b20ae3104fb03cfc2f3e502169a4efc83e",
+      "bin/predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "bin/regression": "5b7010993728c4e294396a1b601123b556943b1af40b4ecde63b478d28866071",
+      "bin/slae": "81ecc980782b40300818dcee90fc903b49d6ca9272ab627d4cd510fdcc7b54c2",
+      "lib/lib_mlip_interface.a": "4e23baf962aa3d92f78a7fbeabbaa85733059f568c96db78f70e50cc64aca8f3",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "cf62c0ee7c78bba92118bbe50939ce9a35a96fa62f5ab84eb9cf82aa30db4528",
+      "src/cfg_selection.cpp": "c3f2b85f2dad843dfb3e6ed48d9ec4de62191e580f746106ace04381ed59d6e2",
+      "src/cfg_selection.h": "b20a98ca126bf61d68f4dbfdcbb9b0db678bb2ab3bdf36feb07cae67b20b71cd",
+      "src/gpu/grad_test_gpu.cpp": "31ee56c92ecb686f0c1060ca44af3f9670a85d5785424c161305cdb255968dd4",
+      "src/gpu/mtpr_chain.h": "8cbbb45db3f572656a4574e2a722661a671be2ac8a16d8bfad5896d1d221562d",
+      "src/gpu/mtpr_cuda.cu": "c7df0326c4b6ea233a9af9affe86f4b66c0b86991f4b3031eeb6948222c96a7c",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "e01814251d504dae3950c065dc8465f93d8ac42638f91e906ff7b4ea7acb5858",
+      "src/gpu/mtpr_horner.h": "5787947a220096bdfe6f70da809dbef7adaeb37b4389b8aa2ed34f9db3e1d60c",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/gpu/slae_test_gpu.cpp": "573b3c09ff1903efdfb35b268392fdb8c3b020210cbeb61a736fdc4aec9f1c58",
+      "src/mlp/mlp_commands.cpp": "02a13bffbdf882e8f067c3e10840ef57683d1b35dd9b39bd27eb779ec6afabba",
+      "src/mtpr.cpp": "225da6d7511b0e27b0de4e949706b144626ed2ca765aa674830b40e823cc551d",
+      "src/mtpr.h": "6d96fbfe149e9035cabb5e21a63de500e3284767ad64c33d46271046bfdba4e5",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "62dccd03f98bc0d92d94d9fabb53f1d724d04511aed5e149929906be43a19b6d"
+  },
+  "189000": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "9593c8b5d8ec10a794c2c898c63f5ceddf18ed3a37c6d175d981003fd07784ef",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "5b7010993728c4e294396a1b601123b556943b1af40b4ecde63b478d28866071",
+      "slae": "81ecc980782b40300818dcee90fc903b49d6ca9272ab627d4cd510fdcc7b54c2",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "ff87de91cbe76f9e6597fdb67278277cb011ceedabd0db714598efde08139b0c"
+  },
+  "189001": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "81ecc980782b40300818dcee90fc903b49d6ca9272ab627d4cd510fdcc7b54c2"
+      ],
+      [
+        "grad",
+        "9593c8b5d8ec10a794c2c898c63f5ceddf18ed3a37c6d175d981003fd07784ef"
+      ],
+      [
+        "slae",
+        "a3d23a3d82472cee93483bf810884382a1575d86b9ffc76333db770e2082f8eb"
+      ],
+      [
+        "grad",
+        "8e976870c2f966daa60ea5c613725553fbefcd065fe0fffc337b63aec889239a"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "ac88163879c0b0e960f09c1d6d434a6bdd126a05e804e2cea7ddc5b072fd4d41"
+  },
+  "189002": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "9593c8b5d8ec10a794c2c898c63f5ceddf18ed3a37c6d175d981003fd07784ef",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "5b7010993728c4e294396a1b601123b556943b1af40b4ecde63b478d28866071",
+      "slae": "81ecc980782b40300818dcee90fc903b49d6ca9272ab627d4cd510fdcc7b54c2",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "037e603ed96fa266c46c5c460ad9be9bd44f96793a2f5ed73dd2e469ec3f9f26"
+  },
+  "189004": {
+    "instructions": [],
+    "kind": "builds",
+    "sha256": {
+      "bin/grad": "17d78b3b27c5c38f823d9741ccf44b4f8d6750de1440c84b28f1863699d8d101",
+      "bin/mlp": "eaeadbd3edff2023ac99386c25e44d67476fc04a98a34ae1642b2d2e80b32506",
+      "bin/profile.o": "229645ce0ad353ee2992f1d0e53d2fbe83a632c7baa444694c1118af10de7de8",
+      "bin/slae": "919779f33b66e6364634fc46be44c7a08139633a68478882151a573170619279",
+      "mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "profile.cu": "3d17d7acb817d369aa6fb32de170e326da57dcae490344eca05d4fbd0346f460"
+    },
+    "stdout_sha256": "4be1f0f5ec295ffdf0655c74e5a7a5f4dfe1322681904d3f79ad95cf3775e282"
+  },
+  "189005": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189005",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "sparse",
+      "linear",
+      "angular",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 5,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "eaeadbd3edff2023ac99386c25e44d67476fc04a98a34ae1642b2d2e80b32506",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "5eecd8a6b0f1843e4d8213bd19985436fb01417778fd0de8a39438c5030f3dc4",
+    "trainset": "sub96"
+  },
+  "189006": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189006",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "sparse",
+      "linear",
+      "angular",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "mlp": "eaeadbd3edff2023ac99386c25e44d67476fc04a98a34ae1642b2d2e80b32506",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "75c4b08b12505f2f617e0c925a744935d70c86451de98514a1d62d5ce2719835",
+    "trainset": "sub96"
+  },
+  "189026": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "e41c7ee84e2648bfe47b712ed0a6959681cf3e1408f9804e11d47fe916ba16ad",
+      "bin/grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "bin/mlp": "9a623da2a79b6ec0696fbf1484665c4f61eae6c2b9182b5be9ff13fd8e0d6b40",
+      "bin/predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "bin/regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "bin/slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "lib/lib_mlip_interface.a": "603a65426ac61b07606e8fb8a55165c253db68aad84b303c99792b0405f092d4",
+      "make/config.mk": "d0efd4579a5bb79b2b60548b6f255c709a0eafdb49a4b78f24efe66aadbf6503",
+      "obj/gpu/mtpr_cuda_train.o": "89ed4e10435eaa411aa1ae5f21a9d998ec75789213e5a8c9bc96827debba925d",
+      "src/cfg_selection.cpp": "c3f2b85f2dad843dfb3e6ed48d9ec4de62191e580f746106ace04381ed59d6e2",
+      "src/cfg_selection.h": "b20a98ca126bf61d68f4dbfdcbb9b0db678bb2ab3bdf36feb07cae67b20b71cd",
+      "src/gpu/grad_test_gpu.cpp": "31ee56c92ecb686f0c1060ca44af3f9670a85d5785424c161305cdb255968dd4",
+      "src/gpu/mtpr_chain.h": "8cbbb45db3f572656a4574e2a722661a671be2ac8a16d8bfad5896d1d221562d",
+      "src/gpu/mtpr_cuda.cu": "c7df0326c4b6ea233a9af9affe86f4b66c0b86991f4b3031eeb6948222c96a7c",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "47eb4836a10fd2d73939085f2bab052a36e457f4587b4d06c4d1880bf0d4fb4b",
+      "src/gpu/mtpr_horner.h": "5787947a220096bdfe6f70da809dbef7adaeb37b4389b8aa2ed34f9db3e1d60c",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "2858b8f92075b63e4154f639b97c1e1da757324215b8d4cfe057248995f606f3",
+      "src/gpu/slae_test_gpu.cpp": "573b3c09ff1903efdfb35b268392fdb8c3b020210cbeb61a736fdc4aec9f1c58",
+      "src/mlp/mlp_commands.cpp": "02a13bffbdf882e8f067c3e10840ef57683d1b35dd9b39bd27eb779ec6afabba",
+      "src/mtpr.cpp": "225da6d7511b0e27b0de4e949706b144626ed2ca765aa674830b40e823cc551d",
+      "src/mtpr.h": "6d96fbfe149e9035cabb5e21a63de500e3284767ad64c33d46271046bfdba4e5",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "84d3de7ef21000d1af6da2e30dd9f1e2269c286e8f71b1a34f1e518d7d312ebc"
+  },
+  "189027": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189027",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9a623da2a79b6ec0696fbf1484665c4f61eae6c2b9182b5be9ff13fd8e0d6b40",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "9b934643bc108ca2f264271507562fb3c7e30d1ea085882829c1eea18aae737b",
+    "trainset": "sub96"
+  },
+  "189028": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94"
+      ],
+      [
+        "grad",
+        "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "70424e315ac2e131cfcf74983707a9936eaf8041a918e0a5b843184a6ed02cb3"
+  },
+  "189029": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "189029",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9a623da2a79b6ec0696fbf1484665c4f61eae6c2b9182b5be9ff13fd8e0d6b40",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "f7ea4c6148d6912fa0aef312a7cd619e1434b1861545101074a9d21fc9b6cf17",
+    "trainset": "sub96"
+  },
+  "189030": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94"
+      ],
+      [
+        "grad",
+        "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "dc6d8b4342fa4c47150c3d1ff0553cc1b8854e642e93c0551ef8a68ffdc41a6e"
+  },
+  "189082": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189082",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "9a623da2a79b6ec0696fbf1484665c4f61eae6c2b9182b5be9ff13fd8e0d6b40",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "dd3dfb4ca0bb338fe05f40b4bdbbe8601c743b307f4892c44991048dc846dec0",
+    "trainset": "train_short"
+  },
+  "189083": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 4,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "78809e595c7e0fdef5c38422bf2bc880b06be4716bc2037423af4b499acf13f7"
+  },
+  "189084": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 8,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "3de2727ee0a7fcb41716522637acfe320619383eb342fc21ccc38a278a373113"
+  },
+  "189095": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 2,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "b8dba0ba486f23d17807251c01eb4445f0c5ed8aa6b93ebb1dcf5402bd12a4e9"
+  },
+  "189096": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "89ea27fffad147b350dbb7e819b4f48b07895b09e158cb30f338f77870099049"
+  },
+  "189097": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 2,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "b4eec491187f4510fc5dab4cace180a37b3338acd4ce32e4cbf111d318dd4771",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "d2cb6733369c10f40035e56aabfbda13f93e567bcb11c77d92250b45b3ed8101",
+      "slae": "891bb734f4b1d8c9acbdedac98e01f25c27819062c0f25d643ff556ed8c7ce94",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "0403b7554e0db4f5bb809a42f0128d7249998d8fa30e5765ac1d0a8979c2d698"
+  },
+  "189203": {
+    "instructions": [
+      "MMA sm_89 DMMA.884 12",
+      "MMA sm_80 HMMA.1684.F32.TF32 18",
+      "MMA sm_90 HMMA.1684.F32.TF32 18",
+      "MMA sm_90 DMMA.8x8x4 12",
+      "MMA sm_89 HMMA.1684.F32.TF32 18",
+      "MMA sm_80 DMMA.884 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "63bcfe9520bd83838f72676f51466178862feab9c307bb78187464e94fc99ab7",
+      "bin/grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "bin/mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "bin/predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "bin/regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "bin/slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "lib/lib_mlip_interface.a": "e3e7694bd00428315e7af3a75737d647fed0eacb6710df7b65bf578f123039d9",
+      "make/config.mk": "6f3d5cafd24e691f5b410fac66a0ea200a8c21dd07567f2994e36a32b91ecfa6",
+      "obj/gpu/mtpr_cuda_train.o": "5efac3076559bb785fcc270e1c3e2e60e4daa1dab8f053c3394408f2cd1a0d4b",
+      "src/cfg_selection.cpp": "c3f2b85f2dad843dfb3e6ed48d9ec4de62191e580f746106ace04381ed59d6e2",
+      "src/cfg_selection.h": "b20a98ca126bf61d68f4dbfdcbb9b0db678bb2ab3bdf36feb07cae67b20b71cd",
+      "src/gpu/grad_test_gpu.cpp": "31ee56c92ecb686f0c1060ca44af3f9670a85d5785424c161305cdb255968dd4",
+      "src/gpu/mtpr_chain.h": "465561e85571fc99d0ae6d5b66348e8da954ae55e153164fc66f5bab4f6ea948",
+      "src/gpu/mtpr_cuda.cu": "26831747eeaa5031021633e720c07d66cb33c11b0f01f3badd85504378e9ef20",
+      "src/gpu/mtpr_cuda_jac.cuh": "39b319e30162b0227954f6c050247ca00534928bad39829441dca7c1eab79864",
+      "src/gpu/mtpr_cuda_train.cu": "ca331a5d058bbf054a194a3c1d7607296598d76001db416df31b6e498a3576b0",
+      "src/gpu/mtpr_horner.h": "5787947a220096bdfe6f70da809dbef7adaeb37b4389b8aa2ed34f9db3e1d60c",
+      "src/gpu/mtpr_jac_plan.h": "ee08339625a8ded8b8f51fe0414c8fb9a55a3c274b7f001d7c3a3e49c90ad7de",
+      "src/gpu/mtpr_warp.h": "325be11d89c974c53ebea480192d61a8806c9151a0b4cb81236fc31efd76943c",
+      "src/gpu/slae_test_gpu.cpp": "573b3c09ff1903efdfb35b268392fdb8c3b020210cbeb61a736fdc4aec9f1c58",
+      "src/mlp/mlp_commands.cpp": "02a13bffbdf882e8f067c3e10840ef57683d1b35dd9b39bd27eb779ec6afabba",
+      "src/mtpr.cpp": "225da6d7511b0e27b0de4e949706b144626ed2ca765aa674830b40e823cc551d",
+      "src/mtpr.h": "6d96fbfe149e9035cabb5e21a63de500e3284767ad64c33d46271046bfdba4e5",
+      "src/mtpr_trainer.cpp": "3a4d3f5716293ac5e98c8b4efa2ca538c2d1136edf8ea57623bc8ae1f558a6cb"
+    },
+    "stdout_sha256": "0f7e44bd76ac5f36149ac835e9752bae916c046c47733ec9dc85083df76e103e"
+  },
+  "189204": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941"
+      ],
+      [
+        "grad",
+        "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd"
+      ]
+    ],
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "7305df4cdfec70e83bb8c5d5357d1b4de5e671a16ee3e162e48424bce1d0914b"
+  },
+  "189205": {
+    "executables": [
+      [
+        "slae",
+        "4cbbcf5c846b083d8e2d7fd5dd17dffab8528485763ade7febe5c47322de83c9"
+      ],
+      [
+        "grad",
+        "02ef02e1566bdc72fd8e1344fa80605e4aa77a455796c65ac0bc173dcdd06947"
+      ],
+      [
+        "slae",
+        "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941"
+      ],
+      [
+        "grad",
+        "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd"
+      ]
+    ],
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "inputs": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "sub4.cfg": "ed8c6fdbc1d11b9be95d2d3753625441716cc718800636b0a64780259945f970",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "kind": "kernels",
+    "stdout_sha256": "0ea43c3208a28fd509a59f0adcb87d3ea2fc7e1b0f171600ba22e92cee5804a6"
+  },
+  "189206": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 2,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "46ffc048ccf5cb6547fbc5367cb723ac2f04491e97f45e042f4df50bf9afd516"
+  },
+  "189207": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 8,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "66e393e2543c53ddef8176e22d43cabedfa70645f2b000cea381b85e49f24160"
+  },
+  "189208": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 2,
+    "sanitizer": 0,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "97db059681efedbed1449592d8403d3fca8e00b5fab5b0fb1e781fb2d50a76a2"
+  },
+  "189209": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 4,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "41e0464cea5b938af266536d58e991d302ecb4619e374ac7f1fdac7da6e7ad73"
+  },
+  "189210": {
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "kind": "checks",
+    "regressions": 0,
+    "sanitizer": 2,
+    "sha256": {
+      "cn16.mtp": "e77902bf4f2a15be01e7e81b63158889819e0f30478194891cac3d115023408d",
+      "grad": "bdb7e31dac5f4de79324c0e3b3cb4b7fb30a1f3a60aa43761976abd7423b91fd",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "regression": "90e62134156b6414469bdd29e1aade6d592d1c7c56e76dab01c78d7cb8c55023",
+      "slae": "97b40e6a295ca364be040045b6f1fbbeb9e54496afe20b5b656ad707b3cfb941",
+      "tiny.cfg": "05d66adcd8d93c06da27935726e7eb0354a419e07dcb5860120a6800d6bfc24a"
+    },
+    "stdout_sha256": "0127d2bd5486d600127cec4ca9d577b634db68a924b66a65a110b5e66f167b93"
+  },
+  "189213": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189213",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "fb9b3330fbedb4114c4cead275ad55d0fb2aa6e402360b32700d143c7f87bbef",
+    "trainset": "sub96"
+  },
+  "189214": {
+    "check_every": 0,
+    "configurations": 320,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189214",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp64",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub320.cfg": "29cea9823f06b9999861bdcdf0f0fb1653f97b193082378ca8b9471b3dde483b",
+      "validation.cfg": "4e9a39d627027f6bcbd37183d375d1e5107ed5af6bb4a5e0ea5b0f9a79fbc29f"
+    },
+    "stdout_sha256": "c15bfad0d606851c35faad2eee526add3d8e7a719a51bb5def2a93dada64d4c5",
+    "trainset": "train_short"
+  },
+  "189215": {
+    "check_every": 0,
+    "configurations": 96,
+    "driver_sha256": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+    "fp64_from": -1,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "189215",
+    "kind": "fits",
+    "modes": [
+      "base",
+      "ordered",
+      "fast"
+    ],
+    "precision": "fp32jac",
+    "ranks": 4,
+    "reference_cpu_linear": false,
+    "repeats": 3,
+    "sha256": {
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "predict": "abcd0fb5841bd00090d4bb1c8286b6d5040046a81c7c3c705f016bf97faa6ec1",
+      "reference": "ee3fd98c8de0a81c5b1adc89f5d2afc750ed09ed559fe9fd1f06702d2387030d",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6",
+      "validation.cfg": "e166b4d64cb4df4c19c3018decb786e07bdad2a0bb8b52598b5eedc056b0854d"
+    },
+    "stdout_sha256": "4ebac9123b18b4966e0bf71394c1e239bb98a267b8d383f6a290c2fb2d6a8096",
+    "trainset": "sub96"
+  },
+  "189217": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "iterations": 1000,
+    "job": "189217",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "ordered": true,
+    "precision": "fp64",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "aac6a8197d688eed6aa70bb63cfb4b007d1b9073a45badebfc6e73f2d1e78ffe",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "mps2-1.server": "9efce119d1f462fee86ce76014df0d85e9035114e08307bb29a75b6b52900a64",
+      "mps2-2.server": "14b64197ba0a5b576137adab833f6df1e8ddfc4cf2d651c17ea60a15c6724878",
+      "mps2-3.server": "1867651d33e2bcef88505b3e2f69df57aea97c87fc944a9c06be28b5689a2cc2",
+      "mps4-1.server": "3dcde10003498bc2f95252f0d12aeffddac62690b9e7bca0e0ac71e6d5edd0e5",
+      "mps4-2.server": "d42fd4a3669c85033f11ee9781291371a2130006288cc7ddc39031e42c80a74d",
+      "mps4-3.server": "03dabe05eca83378ba67530952891c828a2067d20f7a666b146f49ca7b6a2190",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": 8192,
+    "sources": {
+      "ensemble.py": "7d35156759a87478a93c9651f0f225b2b29ab1e69c8efc3a687c7fe582b6832e",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "1708ce35dfe0b9c9cbbbd93fa9761f29a5a7be62b3923543712e2fa22555bd9c"
+  },
+  "189218": {
+    "configurations": 96,
+    "count": 4,
+    "gpu": "NVIDIA RTX 4500 Ada Generation",
+    "iterations": 1000,
+    "job": "189218",
+    "kind": "ensembles",
+    "model": "init",
+    "modes": [
+      [
+        "serial",
+        1,
+        false
+      ],
+      [
+        "mps2",
+        2,
+        true
+      ],
+      [
+        "mps4",
+        4,
+        true
+      ],
+      [
+        "plain4",
+        4,
+        false
+      ]
+    ],
+    "ordered": true,
+    "precision": "fp32jac",
+    "repeats": 3,
+    "sha256": {
+      "ensembles.jsonl": "93b60da5f7acef4a22e9c9a179c96b91a58a29e4a84a18564db93bdb21dcba2a",
+      "init.mtp": "d5a7294be1bad0bb4428ee0e73d3ffd30c4af5f55810f03eaa9a75da294f85f8",
+      "mlp": "868c4d35863270de3735b7a59993b1cbe7d586fd43091c57240bd7a47f68a5ff",
+      "mps2-1.server": "f235fc65993beec09e2fed536f45bdbd10fffd2972dcf4171d58f4e90024b553",
+      "mps2-2.server": "fe46d44df75388a4d86201e13484e3068caa0cc36ae03fa06301a8b229350eed",
+      "mps2-3.server": "98de4d9ac4614a21067b2a4ee3c39fcd8b36037e017363bcd53760a5f5116a72",
+      "mps4-1.server": "365e12a3815bb143a85e6d73cf2f4404e643c181da7e827e6cfb959ecd17a8f0",
+      "mps4-2.server": "f423fb0681d34c8cb8895956ce2cd9b5838ff761c3cb69d1916d02fdb7c57469",
+      "mps4-3.server": "5b9a620a2eaa46c62bb7475b79ba1c6fa1b91bfcce42d336f6ab466e14be178b",
+      "sub96.cfg": "6627003bae728567e62fbb7e6bdf1e79735dcd94ba9e187089af9b4b334113e6"
+    },
+    "slae_mib": 3072,
+    "sources": {
+      "ensemble.py": "7d35156759a87478a93c9651f0f225b2b29ab1e69c8efc3a687c7fe582b6832e",
+      "ensemble.sbatch": "706444b25ee1a0aab6b0f12fd3484b4dc8abc1bd37fb8424e3fb720b2aa24cff",
+      "fit.py": "05d69eaeb260787bdb27377b0a870d998890deade90b7ce388ba6320789a06b2",
+      "replicas.py": "ceb98a770382eac78e195490ae3aa784ac5bdc4cbd011c15032ce55979c25514",
+      "telemetry.py": "e83c0daa2642b614a0754e04d9b87c963acca429d529cf3ddd45e1947a01a83a"
+    },
+    "stdout_sha256": "ca7e2d6c36d5dc9cc56ad904f9a0b2ffdaffcdb78ae4a67796ba0124c9bb4d89"
+  },
+  "4613972": {
+    "instructions": [
+      "MMA sm_90 HMMA.1684.F32.TF32 18",
+      "MMA sm_90 DMMA.8x8x4 12"
+    ],
+    "kind": "builds",
+    "sha256": {
+      "Makefile": "ca7443614c3497090cc243bd00180fc1ccbc3dc49389c750f051a0e5fa42785e",
+      "bin/grad": "c0844533be50db9e331ce8a8c3764ab02a09bd7632a87b84f8a126eada960e7d",
+      "bin/mlp": "16f8a665d1ed8940126b4667c4bcbf0cba9a2c187c55da4c4effbbc260093b57",
+      "bin/regression": "4ff45d246383652aff5634aaeef0bb2607697e80a4a2bb8fd965decfc1f22600",
+      "bin/slae": "5addc086eca95fd8dee2f1ecc42687412c1ec346196a8a02233dba1d173fec71",
+      "lib/lib_mlip_interface.a": "f41aa38d9b789f863b617cd0da6fed2663a2bc128cae52b4485e694301cb9dc2",
+      "make/config.mk": "c8dfdb45ff0d519ce6b48076c2ec0cf64818ac523223fe88712d8d39611bc6e0",
+      "obj/gpu/mtpr_cuda_train.o": "589b69d5751ecf6bcf8a60d1e86fa4945f4ff2c8d46f90969b0ede315ca3e3d9",
+      "src/gpu/mtpr_cuda_jac.cuh": "372a65a6cf29ee416582757f5382df27448e317f28efd590948c30e02e9d38b3",
+      "src/gpu/mtpr_cuda_train.cu": "f679d1129e829fc2f559a042831e078491c9ada3efc99a999670faed9b1b217e",
+      "src/gpu/mtpr_jac_plan.h": "9b6bd5fb5e707c344acf893c4236162755cbacffaf0ed73701cec4285ff026dd"
+    },
+    "stdout_sha256": "0dfbc26449dce59cc3cadb1ddcdfadf4268016630cf5d8d8f7be95d514cf7194"
+  }
+}

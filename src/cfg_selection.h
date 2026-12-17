@@ -90,6 +90,7 @@ protected:
     std::vector<int> eqn_counts;                            // stores equation count for each cfg in multiple selection
 
     int PrepareMatrix(Configuration& cfg);                  // creates matrix B for MaxVol selection
+    int PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad);
     void PrepareLinks(Configuration & cfg);
     int UpateLinks(int swap_limit=HUGE_INT);                // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 
     void UpateSelected();                                   // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 
@@ -159,6 +160,8 @@ public:
     void Reset();
 
     void AddForSelection(Configuration& cfg);               // Accumulates cfg for multiple selection
+    // Optional unscaled energy gradient of this configuration at the current coefficients.
+    void AddForSelection(Configuration& cfg, const std::vector<double>* energy_grad);
     int Select(int swap_limit = HUGE_INT);                  // Performs multiple selection for accumulated configuration set. No "MV_grade" feature is added to selecting configurations.
     int Select(Configuration& cfg);                         // Optimized version (for single configuration) of the previous function. Single selection of accumulated configuration. Also adds "MV_grade" feature to cfg. If some configurations are accumulated for multiple selection calls Select() before procissing cfg to finalize their selection.
  

@@ -115,6 +115,20 @@ assembly also defaults to FP64. To try FP32 derivatives in that step, set
 `MLIP_GPU_TRAIN_SLAE_FP32=1` for the same mixed-precision command. The
 assembled system and its solve remain in FP64.
 
+On this branch, set `MLIP_GPU_TRAIN_REUSE=1` to skip repeat evaluations at
+identical BFGS points. Try `MLIP_GPU_TRAIN_FAST=ordered` for additional
+speed while keeping the original powers and reductions. The more aggressive
+`MLIP_GPU_TRAIN_FAST=1` changes the arithmetic and enables sparse linear
+derivatives using CUDA or Tensor Cores. It can change the fitted model
+even in FP64. When sharing a GPU, the free memory at startup can affect
+the reduction order. See [running several fits per GPU](test/gpu/tensor/README.md#several-fits-per-gpu)
+for a fixed batch budget and [the training guide](test/gpu/tensor/README.md)
+for precision controls and validation.
+
+The [one-GPU recommendations](test/gpu/README.md) cover settings, performance
+and limitations for both MD and fitting. For LAMMPS benchmarks with several
+processes, see the [MPS launcher and controls](test/gpu/mps/README.md).
+
 ## LAMMPS interface
 
 Build `lib/lib_mlip_interface.a` with `make -j 4 libinterface` after CPU
