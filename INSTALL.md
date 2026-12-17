@@ -42,9 +42,13 @@ the same command.
 - **MPI.** Enabled automatically when an MPI wrapper (`mpicxx`, `mpicc`,
   `mpiicpx`, or `mpiicpc`) is on `PATH`, or when `CXX_MPI` is set. Add
   `--no-mpi` to force a serial build.
-- **Compiler preset.** `./configure` autodetects classic Intel (`icc`), Intel
-  oneAPI (`icpx`), GNU (`g++`), or Clang (`clang++`). Override with
-  `--compiler=gnu|intel|oneapi|clang`.
+- **Compiler preset.** `./configure` uses GNU (`g++`) when it is on `PATH`,
+  even if Intel compilers are loaded too, because LAMMPS's generic `mpi` and
+  `serial` targets build with it. Without `g++` it falls back to Intel oneAPI
+  (`icpx`), classic Intel (`icc`), then Clang (`clang++`). Override with
+  `--compiler=gnu|intel|oneapi|clang`. Use GCC 9 or newer where possible:
+  GCC 4.8.5 was up to 2.6 times slower than GCC 11 in our `mlp calculate_efs`
+  tests.
 - **Other compilers and custom flags.** Override any compiler, wrapper, or flag
   by passing `VAR=VALUE` arguments to `./configure` (ambient `CC`/`CXX`/`FC`
   environment variables from modules or conda are ignored), for example:
@@ -137,7 +141,10 @@ bundled installer links this archive into a **LAMMPS 2022 or later** traditional
 `make` source build (`src/Makefile`), importing the BLAS/Fortran and CUDA link
 flags from `make/config.mk` (override with `MLIP_SYSLIB` or `MLIP_CUDA_LIBDIR`
 if needed). Match the compiler toolchain, MPI mode, and MPI implementation of
-MLIP and LAMMPS.
+MLIP and LAMMPS: an MLIP archive built with `--compiler=intel` or
+`--compiler=oneapi` needs an Intel LAMMPS target (for example,
+`intel_cpu_intelmpi`), otherwise the link fails on Intel runtime symbols such
+as `_intel_fast_memcpy`.
 
 Replace `/path/to/lammps` with the path to the LAMMPS source tree and pass the
 LAMMPS `make` target matching your toolchain (for example, `mpi`, `serial`,
