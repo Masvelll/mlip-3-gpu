@@ -18,6 +18,10 @@ LAMMPS pair style and `mlp` from this branch. See [installation](../../INSTALL.m
 | Optimizing fitting time | Try `MLIP_GPU_TRAIN_FAST=1` in FP64, starting from the same model | Check the fitted file, loss trace, errors against labels and changes in held-out predictions before adopting it. |
 | Concurrent fits | Give each fit a separate directory and the same `MLIP_GPU_TRAIN_SLAE_MIB` as its serial control | Check the actual GPU memory peak. The budget covers only the linear batches. |
 
+To confirm on your hardware that the default fit writes the same file as the
+original sweeps, run `test/gpu/check_defaults.sh` from the repository root on
+a GPU node.
+
 Keep LAMMPS displacement checks enabled. The device list requires a standalone
 atomic MLIP pair style with direct evaluation. Check the log on each rank for
 `device neighbor list enabled`. The fast arithmetic and the neighbor order
