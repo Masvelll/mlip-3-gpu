@@ -166,12 +166,15 @@ if [ "${compiler_explicit}" = 0 ]; then
             * )         compiler="gnu" ;;
         esac
     else
-        if Check icc >/dev/null; then
-            compiler="intel"
+        # Prefer GNU: it is what LAMMPS's generic make targets (mpi, serial) use, so
+        # the MLIP archive links into them without extra runtime libraries. Intel
+        # compilers are picked automatically only when g++ is absent.
+        if Check g++ >/dev/null; then
+            compiler="gnu"
         elif Check icpx >/dev/null; then
             compiler="oneapi"
-        elif Check g++ >/dev/null; then
-            compiler="gnu"
+        elif Check icc >/dev/null; then
+            compiler="intel"
         elif Check clang++ >/dev/null; then
             compiler="clang"
         else
