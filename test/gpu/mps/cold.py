@@ -155,6 +155,7 @@ def main():
         modes = paired(modes, args.device_list)
     env = {k: v for k, v in os.environ.items() if not k.startswith("MLIP_")}
     env["MLIP_GPU_LIST_REUSE"] = "1"
+    env["MLIP_GPU_INFER_FAST"] = "0"     # original kernels unless the mode has f1
     if not args.trajectory:
         env["MLIP_GPU_CHUNKS"] = "1"
     deck = args.out / (case + ".in")

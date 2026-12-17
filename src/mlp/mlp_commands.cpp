@@ -679,7 +679,7 @@ bool Commands(const string& command, vector<string>& args, map<string, string>& 
         // the same site moments. Consume each gradient immediately, while
         // keeping the reference configuration for the selection queue.
         const char* fast = std::getenv("MLIP_GPU_TRAIN_FAST");
-        const bool combine = mtptr.use_gpu && fast && (string(fast) == "1" || string(fast) == "ordered") &&
+        const bool combine = mtptr.use_gpu && (!fast || string(fast) == "1" || string(fast) == "ordered") &&
                              mtp.mbasis_size == 1 && sel_ene_wgt != 0 && sel_frc_wgt == 0 &&
                              sel_str_wgt == 0 && sel_nbh_wgt == 0;
         Settings erm_settings;

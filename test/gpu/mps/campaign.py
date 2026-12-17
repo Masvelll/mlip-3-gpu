@@ -380,6 +380,9 @@ def options(mode):
                     "i":"CHAIN_TILE","b":"SERIAL_CHAIN","g":"BLOCKS_PER_SM",
                     "f":"INFER_FAST","d":"DEVICE_LIST"}[knob[0]]
             settings["MLIP_GPU_"+name] = knob[1:]
+    # FP64 runs use the fast arithmetic unless told otherwise. A mode
+    # without an f knob is the original kernels.
+    settings.setdefault("MLIP_GPU_INFER_FAST", "0")
     return exe, not ordinary, n if kind=="p" else 1, n if kind=="e" else 1, settings
 
 

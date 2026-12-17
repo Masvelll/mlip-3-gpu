@@ -107,7 +107,8 @@ the mapping has no repeats.
 | `MLIP_GPU_CHAIN_SORT=0` | Use moment order and disable tiling. |
 | `MLIP_GPU_CHAIN_SORT=1` | Order each dependency level by decreasing row length. |
 | `MLIP_GPU_SERIAL_CHAIN=1` | Run the reference sequential moment chain on thread zero. |
-| `MLIP_GPU_INFER_FAST=1` | Use normalized coordinate powers on sm_80+ and warp reductions on tiled graphs. Changes floating-point order. |
+| `MLIP_GPU_INFER_FAST=1` | Use normalized coordinate powers on sm_80+ and warp reductions on tiled graphs. Changes floating-point order. Default for FP64. |
+| `MLIP_GPU_INFER_FAST=0` | Use the original kernels. Default for FP32. |
 | `MLIP_GPU_DEVICE_LIST=1` | Build the full LAMMPS list on the device when supported. Can change neighbor order. |
 
 The defaults use tiles for FP32 on sm_80 and newer from 4,096 product terms

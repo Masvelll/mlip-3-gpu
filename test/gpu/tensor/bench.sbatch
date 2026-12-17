@@ -73,7 +73,8 @@ for set in ${SETS:-sub4 sub96}; do
                     k=$((rep%2 ? i : ${#modes[@]}-1-i))
                     mode=${modes[k]}
                     exe=$B
-                    unset MLIP_GPU_TRAIN_TENSOR MLIP_GPU_TRAIN_FAST
+                    unset MLIP_GPU_TRAIN_TENSOR
+                    export MLIP_GPU_TRAIN_FAST=0     # original sweeps unless the mode asks otherwise
                     case $mode in
                       base) exe=$R;;
                       default) ;;

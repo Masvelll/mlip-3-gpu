@@ -13,7 +13,8 @@ D=${MLIP_FIT_INPUTS:-$HOME/_Maslov/mlip3_gpu/data}
 load_env() { if [[ ${SITE:-calc} == calc ]]; then source "$HOME/_Maslov/mlip3_gpu/env.sh"; fi; }
 load_env
 export I_MPI_FABRICS=shm I_MPI_PIN=0 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-unset MLIP_GPU_TRAIN_FAST MLIP_GPU_TRAIN_TENSOR MLIP_GPU_TRAIN_REUSE
+unset MLIP_GPU_TRAIN_TENSOR MLIP_GPU_TRAIN_REUSE
+export MLIP_GPU_TRAIN_FAST=0     # the screen measures the original sweeps
 out=$PWD/fit/$SLURM_JOB_ID
 mkdir -p "$out"
 cd "$out"
