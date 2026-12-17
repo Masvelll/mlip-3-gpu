@@ -5,10 +5,13 @@
  */
 
 #include "maxvol.h"
+#include "maxvol_projection.h"
 #include "common/utils.h"
 #include "common/blas.h"
 #include <sstream>
 #include <numeric>
+#include <cmath>
+#include <limits>
 
 
 using namespace std;
@@ -19,6 +22,7 @@ const char* MaxVol::tagname = {"MaxVol"};
 
 void MaxVol::Reset(int _n, double _init_treshold) 
 {
+    shared_inverse.reset();
     n = _n;
     init_treshold = _init_treshold;
 
@@ -124,6 +128,7 @@ void MaxVol::MPI_ShareSwapData()
 
 void MaxVol::UpdateInvA()
 {
+    shared_inverse.reset();
 #ifdef MLIP_MPI
     double tmp;
 
@@ -257,6 +262,60 @@ int MaxVol::InitedRowsCount()
     return cntr;
 }
 
+double MaxVol::RowGrades(double* rows, int count, double* grades,
+                         int first, int length, int tail)
+{
+    // A subsequent selection must calculate its own candidate and product.
+    i0 = j0 = -1;
+    if (!count) return 0;
+    BinvA.resize(count, n);
+    const auto shared = shared_inverse.lock();
+    double* const inverse = shared ? shared.get() : invA.data();
+    if (length) {
+        // Only [first, first+length) and [tail,n) can be nonzero.
+        grade_projection::Multiply(rows+first, inverse+first, BinvA, bufMtrx, n, length);
+        grade_projection::Multiply(rows+tail, inverse+tail, BinvA, bufMtrx, n, n-tail, true);
+    } else {
+        grade_projection::Multiply(rows, inverse, BinvA, bufMtrx, n, n);
+    }
+    return ProjectionMax(grades);
+}
+
+double MaxVol::SharedRowsLocalMax(double* rows, int count)
+{
+    // Each column of the inverse is contiguous. Divide the output columns
+    // so every dot product retains its full length and is evaluated once.
+    i0 = j0 = -1;
+    const int first = size_t(n)*mpi.rank/mpi.size;
+    const int end = size_t(n)*(mpi.rank+1)/mpi.size;
+    if (!count || first == end) return 0;
+    BinvA.resize(count, end-first);
+    grade_projection::Multiply(rows, invA.data()+size_t(first)*n, BinvA, bufMtrx, n, n);
+    return ProjectionMax(nullptr);
+}
+
+double MaxVol::ProjectionMax(double* grades)
+{
+    double maximum = 0;
+    for (int i = 0; i < BinvA.size1; ++i) {
+        const double* row = BinvA.data() + size_t(i)*BinvA.size2;
+        double grade = 0;
+        for (int k = 0; k < BinvA.size2; ++k) {
+            const double value = std::abs(row[k]);
+            // Carry invalid projections through MPI_MAX. Returning a NaN
+            // lets a finite value on another rank hide the failure.
+            if (!std::isfinite(value)) {
+                grade = std::numeric_limits<double>::infinity();
+                break;
+            }
+            grade = std::max(grade, value);
+        }
+        if (grades) grades[i] = grade;
+        maximum = std::max(maximum, grade);
+    }
+    return maximum;
+}
+
 double MaxVol::CalcSwapGrade(std::vector<int>* rows_ranges, std::vector<double>* out_grades)
 {
     int m = B.size1;
@@ -350,6 +409,7 @@ void MaxVol::WriteData(std::ofstream & ofs)
 
 void MaxVol::ReadData(std::ifstream & ifs)
 {
+    shared_inverse.reset();
     ifs.read((char*)&A(0, 0), A.size1*A.size2*sizeof(double));
     ifs.read((char*)&invA(0, 0), invA.size1*invA.size2*sizeof(double));
     if (ifs.fail())

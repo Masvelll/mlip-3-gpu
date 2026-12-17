@@ -1701,17 +1701,25 @@ void Configuration::AppendToFile(const std::string & filename, unsigned int flag
 #endif
 
         int local_size = size() - (int)ghost_inds.size();
-        double local_stress[6];
-        local_stress[0] = stresses[0][0];
-        local_stress[1] = stresses[1][1];
-        local_stress[2] = stresses[2][2];
-        local_stress[3] = stresses[1][2];
-        local_stress[4] = stresses[0][2];
-        local_stress[5] = stresses[0][1];
-
+        double local_stress[6] = {};
+        if (has_stresses()) {
+            local_stress[0] = stresses[0][0];
+            local_stress[1] = stresses[1][1];
+            local_stress[2] = stresses[2][2];
+            local_stress[3] = stresses[1][2];
+            local_stress[4] = stresses[0][2];
+            local_stress[5] = stresses[0][1];
+        }
+        // A completely empty root has zero-length atom arrays. Use the
+        // fields of the ranks with owned atoms to write the shared header.
+        int fields[] = {has_site_energies(), has_forces(), has_magmom(),
+                        has_en_der_wrt_magmom(), has_charges(), has_nbh_grades()};
+        int header[6];
+        MPI_Reduce(fields, header, 6, MPI_INT, MPI_MAX, 0, mpi.comm);
+        int write_failed = 0;
         int global_size;
         double global_energy;
-        double local_energy = energy; 
+        double local_energy = has_energy() ? energy : 0.0;
         double global_stress[6];
         MPI_Reduce(&local_size, &global_size, 1, MPI_INT, MPI_SUM, 0, mpi.comm);
         MPI_Reduce(&local_energy, &global_energy, 1, MPI_DOUBLE, MPI_SUM, 0, mpi.comm);
@@ -1748,14 +1756,16 @@ void Configuration::AppendToFile(const std::string & filename, unsigned int flag
                 ofs << " AtomData:  id type";
 
                 ofs << "       cartes_x      cartes_y      cartes_z";
-                if (has_site_energies())    ofs << "    site_en";
-                if (has_forces())           ofs << "           fx          fy          fz";
-                if (has_magmom())          ofs << "     magmom_x     magmom_y     magmom_z";
-                if (has_en_der_wrt_magmom())          ofs << "      en_der_mx     en_der_my     en_der_mz";
-                if (has_charges())          ofs << "      charge";
-                if (has_nbh_grades())          ofs << "       nbh_grades";
+                if (header[0])    ofs << "    site_en";
+                if (header[1])           ofs << "           fx          fy          fz";
+                if (header[2])          ofs << "     magmom_x     magmom_y     magmom_z";
+                if (header[3])          ofs << "      en_der_mx     en_der_my     en_der_mz";
+                if (header[4])          ofs << "      charge";
+                if (header[5])          ofs << "       nbh_grades";
                 ofs << '\n';
             }
+            ofs.close();
+            if (!ofs) write_failed = 1;
         }
 
         // writing AtomData
@@ -1815,6 +1825,8 @@ void Configuration::AppendToFile(const std::string & filename, unsigned int flag
 
                         ofs << '\n';
                     }
+                ofs.close();
+                if (!ofs) write_failed = 1;
             }
 
             MPI_Bcast(&atoms_written_count, 1, MPI_INT, proc, mpi.comm);
@@ -1873,7 +1885,12 @@ void Configuration::AppendToFile(const std::string & filename, unsigned int flag
             }
 
             ofs << "END_CFG\n" << endl;
+            ofs.close();
+            if (!ofs) write_failed = 1;
         }
+        int failed = 0;
+        MPI_Allreduce(&write_failed, &failed, 1, MPI_INT, MPI_MAX, mpi.comm);
+        if (failed) ERROR("Cannot append distributed configuration to " + filename);
     }
     else
     {

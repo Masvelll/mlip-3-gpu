@@ -76,8 +76,13 @@ the same command.
     `libopenblas.{a,so,dylib}` under `lib/` or `lib64/`).
   - **Pure C++ fallback:** pass `--blas=none` if you have no Fortran compiler or
     external BLAS.
-- **AVX.** Add `--avx` on x86-64 CPUs if every CPU that will run the
-  executable or library supports AVX.
+- **AVX.** On x86-64, GNU C++ 9 and newer build both baseline and AVX
+  versions of the batched FP64 MTP kernels by default. MLIP checks CPU
+  support at runtime. This also covers active grading with the bundled
+  BLAS and pure C++ fallback. Set `MLIP_CPU_AVX=0` before launch to
+  test the baseline kernels. Other compilers use their configured target.
+  Adding `--avx` enables AVX for the entire C++ build. Such a binary
+  requires AVX on every CPU regardless of the environment setting.
 
 ## CUDA build
 

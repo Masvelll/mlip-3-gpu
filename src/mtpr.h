@@ -14,16 +14,17 @@ class MLMTPR : virtual public AnyLocalMLIP
 {
     // Only the nonlinear fitting loop knows how long the basis is fixed.
     friend class MTPR_trainer;
+    void ReleaseBasis();
     void SaveCheckpoint(const std::string& filename, std::string* indices);
     void WriteMomentIndices(std::ostream& out) const;
 
 protected:
     int alpha_moments_count;                        //  /=================================================================================================
     int alpha_index_basic_count;                    //  |                                                                                                |
-    int(*alpha_index_basic)[4];                     //  |   Internal representation of Moment Tensor Potential basis                                     |
+    int(*alpha_index_basic)[4] = nullptr;           //  |   Internal representation of Moment Tensor Potential basis                                     |
     int alpha_index_times_count;                    //  |   These items is required for calculation of basis functions values and their derivatives      |
-    int(*alpha_index_times)[4];                     //  |                                                                                                |
-    int *alpha_moment_mapping;                      //  \=================================================================================================
+    int(*alpha_index_times)[4] = nullptr;           //  |                                                                                                |
+    int *alpha_moment_mapping = nullptr;            //  \=================================================================================================
     std::string pot_desc;
     std::string rbasis_type;                        //radial basis type (Chebyshev/Shapeev/Taylor polynomials + Chebyshev_repuls for artificial repulsion to min_dist)
     std::string mbasis_type = "";                   //magnetic basis type
@@ -43,14 +44,41 @@ protected:
     MtprPrecScratch<MtprPrecP32> precision_p32_;
     MtprPrecScratch<MtprPrecP32e> precision_p32e_;
     MtprPrecScratch<MtprPrecM2> precision_m2_;
-    std::vector<double> flat_scratch_;                                      //Work arrays of the non-magnetic fast path
+    // The radial layout only depends on the basic moment indices. Keep
+    // coefficients, basis parameters and neighbor data live at every call.
+    std::vector<int> flat_offsets_, flat_mus_, flat_slots_;
+    void BuildFlatPlan();
+    MtprFlatPlan FlatPlan() const { return {flat_offsets_.data(), flat_mus_.data(), flat_slots_.data()}; }
+    bool FlatView(MtprFlatPot& P);
+    MtprFlatChain FlatChain() const;
+    struct FlatWork {
+        std::vector<double> storage;
+        std::vector<int> types;
+    };
+    FlatWork flat_work_;
+    MtprFlatSite BindFlatSite(const Neighborhood& nbh, const MtprFlatPot& P, const MtprFlatPlan& plan,
+                              bool grade, FlatWork& work, MtprFlatScratch& scratch);
+    std::vector<FlatWork> flat_batch_;
+    std::vector<double> flat_batch_chain_;
+    bool CanBatch(MtprFlatPot& P);
+    struct BatchOutput {
+        SiteResult* results;   // MD and CalcEFS
+        ActiveGrade* grade;    // optional fused MD grading
+        double* energy_row;    // standalone grading
+        double* site_rows;
+    };
+    template<int B, bool Forces>
+    void CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int count,
+                       int first, const BatchOutput& out);
+    bool CalcSiteBatch(const Neighborhood* sites, int count, int first,
+                       ActiveGrade* grade, SiteResult* results) override;
     std::vector<double> grad_scratch_;                                      //Work arrays of AccumulateCombinationGradFlat
-    std::vector<int> flat_types_;                                           //Relative types of the neighbors (non-magnetic fast path)
     bool AccumulateCombinationGradFlat(const Neighborhood& nbh,             //Non-magnetic fast path of AccumulateCombinationGrad; returns false if not applicable
                                        std::vector<double>& out_grad_accumulator,
                                        const double se_weight,
                                        const Vector3* se_ders_weights);
-    bool CalcSiteEnergyDersFlat(const Neighborhood& nbh);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
+    friend class ActiveGrade;
+    bool CalcSiteEnergyDersFlat(const Neighborhood& nbh, double* gradient = nullptr);                   //Non-magnetic fast path of CalcSiteEnergyDers; returns false if not applicable
 
     std::vector<double> grad_cache_;                                        //Per site: moments and their site energy derivatives, kept by CalcEFSForGrad for the next AccumulateEFSCombinationGrad
     std::vector<int> grad_cache_count_;                                     //Per site: neighbor count of the cached site, -1 if not cached
@@ -105,6 +133,7 @@ public:
     void CalcEFSForGrad(Configuration& cfg) override;                       //CalcEFS keeping the moments of each site for the next AccumulateEFSCombinationGrad
     // Paired evaluation for the final training report and energy-only selection.
     void CalcEFSAndEnergyGrad(Configuration& cfg, std::vector<double>& gradient);
+    bool CalcGradeRows(const std::vector<Neighborhood>& sites, double* energy_row, double* site_rows) override;
     void AccumulateEFSCombinationGrad(Configuration& cfg,                   //Skips the site energies and their derivatives, and reuses the moments kept by CalcEFSForGrad
                                       double ene_weight,
                                       const std::vector<Vector3>& frc_weights,
@@ -125,8 +154,7 @@ public:
     MLMTPR():
         AnyLocalMLIP() {
     }
-    MLMTPR(const std::string& mtpfnm) :
-        AnyLocalMLIP() {
+    MLMTPR(const std::string& mtpfnm) : MLMTPR() {
         Load(mtpfnm);
     }
 

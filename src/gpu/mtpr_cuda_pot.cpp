@@ -16,8 +16,8 @@
 #include <unistd.h>
 #include <vector>
 
-MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32)
-    : MLMTPR(fnm)
+MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32, bool sampling)
+    : MLMTPR(fnm), fp32_(fp32), sampling_(sampling)
 {
     if (fp32) SetInferencePrecision("p32e");   // the CPU evaluator used after a device failure
 
@@ -36,23 +36,8 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32)
             if (const char* val = std::getenv(v)) { local_rank = std::atoi(val); break; }
     }
 
-    int ndev = 0;
-    std::string why;
-    try {
-        if (!GetFlatPot(flat_, flat_aib_, flat_ait_, flat_amm_))
-            throw MtprCudaError("potential needs the CPU evaluator (magnetic or unsupported radial basis)");
-        const cudaError_t e = cudaGetDeviceCount(&ndev);
-        if (e != cudaSuccess || ndev == 0)
-            throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
-        device_ = local_rank % ndev;
-        SelectDevice();
-        dev_ = mtpr_cuda_upload(flat_pot(), fp32);
-    } catch (const MtprCudaError& e) {
-        why = e.what();
-    } catch (const std::bad_alloc&) {
-        why = "not enough host memory for CUDA setup";
-    }
-    if (!why.empty()) DisableGpu(why);
+    local_rank_ = local_rank;
+    const int ndev = UploadModel();
 
     char host[64] = {0};
     gethostname(host, sizeof(host) - 1);
@@ -81,6 +66,40 @@ MLMTPR_cuda::MLMTPR_cuda(const std::string& fnm, bool fp32)
 MLMTPR_cuda::~MLMTPR_cuda()
 {
     mtpr_cuda_free(dev_);
+}
+
+void MLMTPR_cuda::Load(const std::string& filename)
+{
+    // Loading a new selection state replaces the coefficients, basis and
+    // atom types. Drop the device copy and any cached neighbor lists first.
+    mtpr_cuda_free(dev_);
+    dev_ = nullptr;
+    flat_ = {};
+    ltype_map_.clear();
+    MLMTPR::Load(filename);
+    UploadModel();
+}
+
+int MLMTPR_cuda::UploadModel()
+{
+    // Rank placement was resolved at construction. Reloads need no MPI
+    // collectives and follow the same local fallback as initial setup.
+    int ndev = 0;
+    try {
+        if (!GetFlatPot(flat_, flat_aib_, flat_ait_, flat_amm_))
+            throw MtprCudaError("potential needs the CPU evaluator (magnetic or unsupported radial basis)");
+        const cudaError_t e = cudaGetDeviceCount(&ndev);
+        if (e != cudaSuccess || ndev == 0)
+            throw MtprCudaError(std::string("no CUDA device available: ") + cudaGetErrorString(e));
+        device_ = local_rank_ % ndev;
+        SelectDevice();
+        dev_ = mtpr_cuda_upload(flat_pot(), fp32_, sampling_);
+    } catch (const MtprCudaError& e) {
+        DisableGpu(e.what());
+    } catch (const std::bad_alloc&) {
+        DisableGpu("not enough host memory for CUDA setup");
+    }
+    return ndev;
 }
 
 void MLMTPR_cuda::SelectDevice()
@@ -271,13 +290,14 @@ bool MLMTPR_cuda::CalcEFS_positions(Configuration& cfg)
 bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* numneigh,
                              int* const* firstneigh, const double* lattice, double* const* x,
                              const int* types, double** f, double& en, double* stresses,
-                             double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only)
+                             double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only,
+                             const MtprCudaGrade* grade)
 {
     if (dev_ == nullptr) return false;
     try {
         SelectDevice();
         return CalcLammpsGpu(inum, nall, ilist, numneigh, firstneigh, lattice, x,
-                             types, f, en, stresses, site_en, list_unchanged && list_reuse_, build_cutoff_sq, forces_only);
+                             types, f, en, stresses, site_en, list_unchanged && list_reuse_, build_cutoff_sq, forces_only, grade);
     } catch (const MtprCudaError& e) {
         DisableGpu(e.what());
     } catch (const std::bad_alloc&) {
@@ -290,7 +310,8 @@ bool MLMTPR_cuda::CalcLammps(int inum, int nall, const int* ilist, const int* nu
 bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int* numneigh,
                              int* const* firstneigh, const double* lattice, double* const* x,
                              const int* types, double** f, double& en, double* stresses,
-                             double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only)
+                             double* site_en, bool list_unchanged, double build_cutoff_sq, bool forces_only,
+                             const MtprCudaGrade* grade)
 {
     const double t0 = timing_ ? wall() : 0.0;
 
@@ -320,7 +341,7 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
     if (total > INT_MAX) throw MtprCudaError("neighbor count exceeds CUDA index range");
 
     MtprCudaHost H = mtpr_cuda_host(dev_, inum, (int)total, nall, lattice, CutOff(),
-                                    list_unchanged, build_cutoff_sq, forces_only);
+                                    list_unchanged, build_cutoff_sq, forces_only, grade);
     if (nall > 0) {
         std::memcpy(H.pos, x[0], sizeof(double) * 3 * nall);
         std::memcpy(H.atype, at.data(), sizeof(int) * nall);

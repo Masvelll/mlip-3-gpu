@@ -5,212 +5,192 @@
  */
 
 #include "cfg_sampling.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iomanip>
 #include <sstream>
-#include <numeric>
-
 
 using namespace std;
 
-
-const char* CfgSampling::tagname = {"sample"};
-
-
-CfgSampling::CfgSampling(const CfgSelection& selector, const Settings& _settings) :
+CfgSampling::CfgSampling(const CfgSelection& selector, const Settings& settings) :
     CfgSelection(selector)
 {
-    InitSettings();
-    ApplySettings(_settings);
-    PrintSettings();
-
     if (cfg_added_count > 0)
-        ERROR("Selection object has configurations accumulated for selection but not selected");
-
-    if (threshold_sample < 0.0)
-        ERROR("Invalid threshold specified");
-
-    if (!slct_log.empty() &&
-        slct_log != "stdout" &&
-        slct_log != "stderr")
-        slct_log += mpi.fnm_ending;
-
-    // clean output files
-    if (!slct_log.empty() && slct_log!="stdout" && slct_log!="stderr")
-        ofstream ofs(slct_log);
-
-    if (!sampled_cfgs_fnm.empty())
-    {
-        { ofstream ofs(sampled_cfgs_fnm); }
-        { ofstream ofs(sampled_cfgs_fnm + mpi.fnm_ending); }
-        remove(sampled_cfgs_fnm.c_str());
-        remove((sampled_cfgs_fnm + mpi.fnm_ending).c_str());
-    }
-
-    SetTagLogStream("sample", slct_log);
+        ERROR("Configuration selection must finish before sampling");
+    // The base copy contains setting connectors and active-row pointers
+    // into the source object. The selector may be destroyed immediately.
+    InitBySettings::operator=(InitBySettings());
+    slct_log.clear();
+    last_updated.clear();
+    std::map<const Configuration*, Configuration*> copied;
+    auto original = selector.selected_cfgs.begin();
+    for (auto& cfg : selected_cfgs) copied[&*original++] = &cfg;
+    for (auto& link : eqn2cfg_links)
+        if (link.p_cfg) link.p_cfg = copied.at(link.p_cfg);
+    Configure(settings);
 }
 
-CfgSampling::CfgSampling(AnyLocalMLIP* _p_mlip, 
-                         std::string load_state_from, 
-                         const Settings & settings)
+CfgSampling::CfgSampling(AnyLocalMLIP* model, string filename, const Settings& settings,
+                         bool model_already_loaded)
 {
-    p_mlip = _p_mlip;
+    p_mlip = model;
+    if (!filename.empty())
+        Load(filename, !model_already_loaded);
+    Configure(settings);
+}
 
-    if (!load_state_from.empty())
-        Load(load_state_from);
-
-    InitSettings();
+void CfgSampling::Configure(const Settings& settings)
+{
+    MakeSetting(threshold_sample, "threshold_save");
+    MakeSetting(threshold_break, "threshold_break");
+    MakeSetting(sampled_cfgs_fnm, "save_extrapolative_to");
+    MakeSetting(add_grade_to_cfg, "add_grade_feature");
+    MakeSetting(append, "append");
+    MakeSetting(slct_log, "log");
     ApplySettings(settings);
     PrintSettings();
-
     if (threshold_sample < 0.0)
         ERROR("Invalid threshold specified");
 
-    if (!slct_log.empty() &&
-        slct_log != "stdout" &&
-        slct_log != "stderr")
-        slct_log += mpi.fnm_ending;
-    
-    // clean output files
-    if (!slct_log.empty() && slct_log!="stdout" && slct_log!="stderr")
-        ofstream ofs(slct_log);
-
-    if (!sampled_cfgs_fnm.empty())
-    {
-        { ofstream ofs(sampled_cfgs_fnm); }
-        { ofstream ofs(sampled_cfgs_fnm + mpi.fnm_ending); }
-        remove(sampled_cfgs_fnm.c_str());
-        remove((sampled_cfgs_fnm + mpi.fnm_ending).c_str());
+    // Do not store cout.rdbuf() here. LAMMPS temporarily redirects it
+    // during setup on non-root ranks, then destroys that stream buffer.
+    if (!slct_log.empty() && slct_log != "stdout" && slct_log != "stderr") {
+        sample_log.open(slct_log + mpi.fnm_ending, append ? ios::app : ios::trunc);
+        if (!sample_log) ERROR("Cannot open sampling log " + slct_log + mpi.fnm_ending);
     }
 
-    SetTagLogStream("sample", slct_log);
-}
-
-CfgSampling::~CfgSampling()
-{
+    if (!append && !sampled_cfgs_fnm.empty()) {
+        // Only rank zero owns the shared file. Each rank owns its own fragment.
+        auto clear_samples = [](const string& path) {
+            if (!ifstream(path)) return;
+            {
+                ofstream probe(path, ios::app);
+                if (!probe) ERROR("Cannot open previous samples in " + path);
+            }
+            if (std::remove(path.c_str()) != 0)
+                ERROR("Cannot clear previous samples from " + path);
+        };
+        if (mpi.rank == 0) clear_samples(sampled_cfgs_fnm);
+        if (!mpi.fnm_ending.empty()) clear_samples(sampled_cfgs_fnm + mpi.fnm_ending);
+    }
 }
 
 double CfgSampling::Grade(Neighborhood& nbh)
 {
-    if (MV_ene_cmpnts_weight != 0.0 &&
-        MV_nbh_cmpnts_weight != 1.0 &&
-        MV_frc_cmpnts_weight != 0.0 &&
-        MV_str_cmpnts_weight != 0.0)
-        ERROR("An attempt of inapropriate calculation of neighborhood grade detected");
+    if (WholeFrame() || MV_frc_cmpnts_weight != 0 || MV_nbh_cmpnts_weight == 0 ||
+        cfg_added_count || maxvol.B.size1)
+        ERROR("Single-site grading needs a neighborhood-only state with no pending selection");
 
-    if (nbh.count > 0)
-    {
-        vector<double> tmp(p_mlip->CoeffCount());
-        p_mlip->CalcSiteEnergyGrad(nbh, tmp);
-        memcpy(&maxvol.B(0, 0), &tmp[0], tmp.size()*sizeof(double));
-        maxvol.B.resize(0, p_mlip->CoeffCount());
+    vector<double> tmp;
+    p_mlip->CalcSiteEnergyGrad(nbh, tmp);
+    const double grade = maxvol.RowGrades(tmp.data(), 1);
+    if (!std::isfinite(grade)) ERROR("Non-finite neighborhood grade");
+    return grade;
+}
 
-        return maxvol.CalcSwapGrade();
+CfgSampling::Score CfgSampling::Report(double local, bool split)
+{
+    double global = local;
+    if (split)
+        MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_MAX, mpi.comm);
+    if (!std::isfinite(global)) {
+        const string message = "Non-finite extrapolation grade. Check the configuration and active set";
+        if (on_stop) on_stop(message);
+        throw MlipException(message);
     }
-    else
-        return 0.0;
+    ++cfg_eval_count;
+    if (!slct_log.empty() && (!split || mpi.rank == 0 || sample_log.is_open())) {
+        ostringstream line;
+        line << "Sampling: cfg# " << cfg_eval_count << "\tgrade: " << setprecision(16) << global;
+        if (split && !WholeFrame()) line << "\tlocal_grade: " << local;
+        ostream& out = sample_log.is_open() ? sample_log : (slct_log == "stderr" ? cerr : cout);
+        out << line.str() << endl;
+    }
+    return {WholeFrame() ? global : local, global};
+}
+
+void CfgSampling::AttachGrades(Configuration& cfg, const Score& score,
+                               const double* grades, int sites, const int* ilist)
+{
+    if (!add_grade_to_cfg) return;
+    cfg.features["MV_grade"] = to_string(score.sample);
+    if (cfg.is_mpi_splited && !WholeFrame())
+        cfg.features["MV_grade_global"] = to_string(score.global);
+    if (MV_nbh_cmpnts_weight != 0) {
+        cfg.has_nbh_grades(true);
+        for (int i = 0; i < cfg.size(); ++i) cfg.nbh_grades(i) = 0;
+        for (int i = 0; i < sites; ++i) {
+            // Device-built lists enumerate local atoms in index order.
+            const int atom = ilist ? ilist[i] : (cfg.nbhs.empty() ? i : cfg.nbhs[i].my_ind);
+            cfg.nbh_grades(atom) = grades[i];
+        }
+    }
+}
+
+CfgSampling::Score CfgSampling::Calculate(Configuration& cfg)
+{
+    if (cfg.nbh_cutoff != p_mlip->CutOff())
+        cfg.InitNbhs(p_mlip->CutOff());
+    if (cfg_added_count > 0) {
+        Warning("Performing multiple selection prior to selection of single configuration");
+        Select();
+    }
+#ifdef MLIP_DEBUG
+    if (cfg_added_count || !cfgs_queue.empty() || maxvol.B.size1 ||
+        eqn2cfg_links.size() != p_mlip->CoeffCount())
+        ERROR("Inconsistent state detected");
+#endif
+
+    const char* direct = std::getenv("MLIP_ACTIVE_DIRECT");
+    const int rows = PrepareMatrix(cfg, nullptr, !direct || std::atoi(direct) != 0);
+    const int sites = int(cfg.nbhs.size());
+    // Frame and force rows precede the per-site rows. Include all rows
+    // in the maximum and only the trailing rows in the atom array.
+    vector<double> grades;
+    if (MV_nbh_cmpnts_weight != 0 && add_grade_to_cfg) grades.resize(rows);
+    // PrepareMatrix reduces energy and stress rows across the whole frame.
+    // Force and site rows belong to individual ranks and need every column.
+    const bool shared = cfg.is_mpi_splited && MV_frc_cmpnts_weight == 0 && MV_nbh_cmpnts_weight == 0;
+    const double local = shared ? maxvol.SharedRowsLocalMax(maxvol.B.data(), rows)
+                                : maxvol.RowGrades(maxvol.B.data(), rows, grades.empty() ? nullptr : grades.data());
+    maxvol.B.resize(0, p_mlip->CoeffCount());
+    const Score score = Report(local, cfg.is_mpi_splited);
+    AttachGrades(cfg, score, grades.empty() ? nullptr : grades.data() + rows - sites, sites);
+    return score;
 }
 
 double CfgSampling::Grade(Configuration& cfg)
 {
-    if (cfg.nbh_cutoff != p_mlip->CutOff())
-        cfg.InitNbhs(p_mlip->CutOff());
-
-    if (cfg_added_count > 0)
-    {
-        Warning("Performing multiple selection prior to selection of single configuration");
-        Select();
-    }
-
-#ifdef MLIP_DEBUG
-    if (cfg_added_count != 0 ||
-        cfgs_queue.size() != 0 ||
-        maxvol.B.size1 != 0 ||
-        eqn2cfg_links.size() != p_mlip->CoeffCount())
-        ERROR("Inconsistent state detected");
-#endif // MLIP_DEBUG
-
-    int row_count = PrepareMatrix(cfg);
-
-    double max_local_grade, max_global_grade, max_grade;
-
-    vector<double> grades;
-    if (cfg.nbhs.size() == 0)
-        max_grade = max_local_grade = 0.0;
-    else if (MV_nbh_cmpnts_weight != 0)
-    {
-        eqn_counts.resize(cfg.nbhs.size(), 1);
-        max_grade = max_local_grade = maxvol.CalcSwapGrade(&eqn_counts, &grades);
-    }
-    else
-        max_grade = max_local_grade = maxvol.CalcSwapGrade();
-    cfg_eval_count++;
-
-    if (cfg.is_mpi_splited)
-    {
-        MPI_Allreduce(&max_local_grade, &max_global_grade, 1, MPI_DOUBLE, MPI_MAX, mpi.comm);
-
-        if (MV_ene_cmpnts_weight!=0 || MV_str_cmpnts_weight!=0)
-            max_grade = max_global_grade;
-    }
-
-    if (add_grade_to_cfg)
-    {
-        cfg.features["MV_grade"] = to_string(max_grade);
-
-        if (MV_nbh_cmpnts_weight != 0)
-        {
-            cfg.has_nbh_grades(true);
-            memset(&cfg.nbh_grades(0), 0, cfg.size()*sizeof(double));
-            for (int i=0; i<cfg.nbhs.size(); i++)
-                cfg.nbh_grades(cfg.nbhs[i].my_ind) = grades[i];
-        }
-    }
-
-    std::stringstream logstrm1;
-    logstrm1 << "Sampling: cfg# " << cfg_eval_count
-             << "\tgrade: " << max_grade
-             << endl;
-    MLP_LOG(tagname, logstrm1.str());
-
-    maxvol.B.resize(0, p_mlip->CoeffCount());
-
-    return max_grade;
+    return Calculate(cfg).global;
 }
 
-void CfgSampling::Evaluate(Configuration & cfg)
+void CfgSampling::Finish(const Score& score, bool split, const Configuration* sample)
 {
-    double max_grade = Grade(cfg);
-
-    if (max_grade > threshold_sample && !sampled_cfgs_fnm.empty())
-        if (cfg.is_mpi_splited && (MV_ene_cmpnts_weight!=0 || MV_str_cmpnts_weight!=0))
-            cfg.AppendToFile(sampled_cfgs_fnm);
-        else
-        {
-            // Do not use AppendToFile. It involve MPI communication for splitted configuration
+    if (SaveRequired(score)) {
+        if (split && WholeFrame()) {
+            sample->AppendToFile(sampled_cfgs_fnm);
+        } else {
+            // Fragment decisions can differ across ranks. No collective here.
             ofstream ofs(sampled_cfgs_fnm + mpi.fnm_ending, ios::binary | ios::app);
-            if (mpi.size == 1)
-                cfg.Save(ofs);
-            else
-                cfg.Save(ofs, Configuration::SAVE_GHOST_ATOMS);
+            sample->Save(ofs, mpi.size == 1 ? 0 : Configuration::SAVE_GHOST_ATOMS);
+            ofs.close();
+            if (!ofs) ERROR("Cannot write sample to " + sampled_cfgs_fnm + mpi.fnm_ending);
         }
-
-    if (threshold_break > threshold_sample)
-    {
-        if (cfg.is_mpi_splited)
-        {
-            double max_global_grade;
-            MPI_Allreduce(&max_grade, &max_global_grade, 1, MPI_DOUBLE, MPI_MAX, mpi.comm);
-
-            if (max_global_grade > threshold_break)   // break on all processors
-            {
-                MPI_Barrier(mpi.comm);
-                string mess;
-                if (max_grade > threshold_break)
-                    mess += "Breaking threshold exceeded (MV-grade: "+to_string(max_grade)+") on " +
-                    to_string(mpi.rank) + " processor";
-                throw MlipException(mess);
-            }
-        }
-        else if (max_grade > threshold_break)                    // break only on the current process (unpredictable behavior when run on >1 cores)
-            throw MlipException("Breaking threshold exceeded (MV-grade: "+to_string(max_grade)+")");
+        ++cfg_sampled_count;
     }
+    if (threshold_break > threshold_sample && score.global > threshold_break) {
+        ostringstream message;
+        message << "Breaking threshold exceeded (MV-grade: " << setprecision(16) << score.global << ")";
+        if (on_stop) on_stop(message.str());
+        if (split) MPI_Barrier(mpi.comm);
+        throw MlipException(!split || mpi.rank == 0 ? message.str() : "");
+    }
+}
+
+void CfgSampling::Evaluate(Configuration& cfg)
+{
+    const Score score = Calculate(cfg);
+    Finish(score, cfg.is_mpi_splited, &cfg);
 }

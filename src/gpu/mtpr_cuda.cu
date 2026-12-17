@@ -71,6 +71,7 @@
 #include "mtpr_chain.h"
 #include "mtpr_bins.h"
 #include "mtpr_horner.h"
+#include "mtpr_grade.cuh"
 
 #include "../mtpr_flat_core_prec.h"   // FP32 thread-per-site kernel
 
@@ -100,6 +101,8 @@
 //! or positions mode (pos != nullptr: center, nbr, shift, atype, pos, lat).
 struct SiteBatch
 {
+    double* grade_rows = nullptr;          //!< first row of the current graded tile
+    int grade_first = 0;
     const int* off = nullptr;               //!< [nsites+1] CSR offsets into neighbor arrays
     // explicit mode
     const int* tc = nullptr;
@@ -220,6 +223,7 @@ struct BkVariant
 struct BkCand
 {
     const BkVariant* v = nullptr;
+    BkFn grade_fn = nullptr;
     BkFn fn = nullptr;        // selected once when the potential is uploaded
     int    max_shmem = 0;     // dynamic shared memory limit (device opt-in limit minus static)
     int    regs = 0, local = 0, nb = 0;   // registers, local memory bytes, blocks/SM at 128 neighbors
@@ -262,6 +266,10 @@ struct MtprCudaPot
     MtprBins bins;
     DevBuf d_bins, d_neighbors;
     DevBuf    d_in, d_out, vir_site;
+    DevBuf grade_rows, grade_inverse, grade_sums, grade_result;
+    MtprCudaGrade grade{};
+    int grade_tile = 0, grade_groups = 0;
+    bool sampling = false;
     // mtpr_cuda_eval() path (explicit vectors, per-neighbor derivatives)
     DevBuf count, tc, off, ntype, vx, vy, vz, dists, e, dx, dy, dz;
     // scratch for the fallback thread-per-site kernel
@@ -328,42 +336,41 @@ struct MtprCudaPot
 //! reciprocal per input neighbor and just three columns per power. The
 //! final derivative pass can reuse the power table space for coefficients.
 static size_t block_shmem_bytes(const MtprFlatPot& P, int cnt, bool wsg = false, size_t vsize = sizeof(double),
-                                int tcnt = 0, bool fast = false)
+                                int tcnt = 0, bool fast = false, bool grade = false)
 {
-    const size_t nval = (size_t)(4 + fast + 2 * P.K) * cnt + (size_t)(4 - fast) * P.max_aib_pow * tcnt +
+    const int extra = grade ? std::max(0, P.K-3) : 0;
+    const size_t nval = (size_t)(4 + extra + fast + 2 * P.K) * cnt + (size_t)(4 - fast) * P.max_aib_pow * tcnt +
                         (wsg ? 0 : 2 * (size_t)P.alpha_moments_count);
     return sizeof(double) * ((vsize * nval + 7) / 8 + 12) + sizeof(int) * 2 * (size_t)cnt;
 }
 
-//! Radial basis of the block kernel in its value type: FP64 is mtpr_flat_radial itself, FP32 the
-//! same operations in floats.
-__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, double d, double* vals, double* ders)
+//! Keep the two scalar recurrences separate on device. Interleaving values
+//! and derivatives as in the CPU SIMD loop extends register lifetimes in
+//! the fused grade kernel and can reduce the number of resident blocks.
+template<class T>
+__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, T d, T* vals, T* ders)
 {
-    mtpr_flat_radial(P, d, vals, ders);
-}
-__device__ __forceinline__ void bk_radial(const MtprFlatPot& P, float d, float* vals, float* ders)
-{
-    const float rb_min = (float)P.rb_min, rb_max = (float)P.rb_max;
+    const T rb_min = T(P.rb_min), rb_max = T(P.rb_max);
     const bool frozen = P.repuls && d <= rb_min;
     if (frozen) d = rb_min;
 
-    const float mult = 2.0f / (rb_max - rb_min);
-    const float ksi  = (2.0f * d - (rb_min + rb_max)) / (rb_max - rb_min);
-    const float dm   = d - rb_max;
-    const float s    = (float)P.rb_scaling;
+    const T mult = T(2) / (rb_max - rb_min);
+    const T ksi  = (T(2) * d - (rb_min + rb_max)) / (rb_max - rb_min);
+    const T dm   = d - rb_max;
+    const T s    = T(P.rb_scaling);
 
     vals[0] = s * (dm * dm);
     if (P.R > 1) vals[1] = s * (ksi * dm * dm);
     for (int i = 2; i < P.R; i++)
-        vals[i] = 2.0f * ksi * vals[i - 1] - vals[i - 2];
+        vals[i] = T(2) * ksi * vals[i - 1] - vals[i - 2];
 
-    ders[0] = s * (2.0f * dm);
-    if (P.R > 1) ders[1] = s * (mult * dm * dm + 2.0f * ksi * dm);
+    ders[0] = s * (T(2) * dm);
+    if (P.R > 1) ders[1] = s * (mult * dm * dm + T(2) * ksi * dm);
     for (int i = 2; i < P.R; i++)
-        ders[i] = 2.0f * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
+        ders[i] = T(2) * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
 
     if (frozen)
-        for (int i = 0; i < P.R; i++) ders[i] = 0.0f;
+        for (int i = 0; i < P.R; i++) ders[i] = T(0);
 }
 
 //! With eight basis functions the two small arrays and the contraction
@@ -458,11 +465,13 @@ __device__ __forceinline__ void poly_nbr_grad(const ChainSched& cs, const T* coe
 
 //! Position each power column at this neighbor's first value. Local powers
 //! have unit stride. Shared powers have one entry per neighbor per degree.
-template <bool FAST, class T>
+template <bool FAST, bool GRADE, class T>
 __device__ __forceinline__ void power_nbr_grad(const MtprFlatPot& P, const T* sed,
     const T* rv, const T* rd, int cap, int j, T inv_d, T v0, T v1, T v2, int i0, int istep,
-    const T* ipk, const T* c0, const T* c1, const T* c2, int stride, T& gx, T& gy, T& gz)
+    const T* ipk, const T* c0, const T* c1, const T* c2, int stride, T& gx, T& gy, T& gz, T* angular)
 {
+    if (GRADE)
+        for (int mu = 0; mu < P.K; ++mu) angular[mu*cap+j] = 0;
     for (int i = i0; i < P.aib_count; i += istep) {
         const T sdi = sed[i];
         const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
@@ -470,6 +479,8 @@ __device__ __forceinline__ void power_nbr_grad(const MtprFlatPot& P, const T* se
         const int k  = ax + ay + az;
 
         const T p0 = c0[ax*stride], p1 = c1[ay*stride], p2 = c2[az*stride];
+        if (GRADE)
+            angular[mu*cap+j] += sdi * (ipk[k*stride] * (p0*p1*p2));
         const T val = rv[mu * cap + j] * (FAST ? inv_d : ipk[k*stride]);
         const T der = FAST ? rd[mu * cap + j] - k * val
                            : rd[mu * cap + j] * ipk[k*stride] - k * val * inv_d;
@@ -489,11 +500,11 @@ __device__ __forceinline__ void power_nbr_grad(const MtprFlatPot& P, const T* se
 //! i0, i0 + istep, ... (and, with i0 == 0, from the repulsion).
 //! FAST differentiates the monomial of the unit bond vector u = v/d.
 //! Its radial part uses F' - k*F/d and its angular part uses F/d.
-template <bool FAST, class T>
+template <bool FAST, bool GRADE = false, class T>
 __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const ChainSched& cs,
     const T* coeff, const T* sed, const T* rv,
     const T* rd, int cap, int j, T d, T v0, T v1, T v2, int i0, int istep,
-    const T* powers, int stride, T& gx, T& gy, T& gz)
+    const T* powers, int stride, T& gx, T& gy, T& gz, T* angular = nullptr)
 {
     if (i0 == 0 && P.repuls && d < (T)P.rb_min) {
         const T f = T(-10.0) * T(10000.0) * (bk_exp(T(-10.0)*(d-T(1.0))) / d);
@@ -508,8 +519,8 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const Chain
     if (!FAST && stride) {
         const int span = P.max_aib_pow * stride;
         const T* inv = powers + j;
-        power_nbr_grad<false>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
-                              inv, inv + span, inv + 2*span, inv + 3*span, stride, gx, gy, gz);
+        power_nbr_grad<false, GRADE>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
+                              inv, inv + span, inv + 2*span, inv + 3*span, stride, gx, gy, gz, angular);
         return;
     }
     const T u0 = FAST ? v0*inv_d : v0, u1 = FAST ? v1*inv_d : v1, u2 = FAST ? v2*inv_d : v2;
@@ -523,8 +534,8 @@ __device__ __forceinline__ void block_nbr_grad(const MtprFlatPot& P, const Chain
         }
     }
 
-    power_nbr_grad<FAST>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
-                         ipk, c0, c1, c2, 1, gx, gy, gz);
+    power_nbr_grad<FAST, GRADE>(P, sed, rv, rd, cap, j, inv_d, v0, v1, v2, i0, istep,
+                         ipk, c0, c1, c2, 1, gx, gy, gz, angular);
 }
 
 // A warp reads one column of 32 products at a time. Short rows share a
@@ -589,7 +600,7 @@ __device__ __forceinline__ void warp_chain_level(const ChainSched& cs, int level
 //! memory, and stage 1 multiplies table entries instead of recomputing the powers (and a division)
 //! for every moment and neighbor: the same operations, so the same moments. The tables hold B.tcap
 //! kept neighbors; a site with more of them takes the loops without tables.
-template <bool WSG, class T, bool TAB, BlockLayout LAYOUT>
+template <bool WSG, class T, bool TAB, BlockLayout LAYOUT, bool GRADE = false>
 __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const ChainSched& CS,
     const SiteBatch& B, const int s,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
@@ -612,7 +623,10 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     T* sx  = sd + cap;                 // [cap]
     T* sy  = sx + cap;
     T* sz  = sy + cap;
-    T* rv  = sz + cap;                 // [K][cap] scaled radial function values
+    // With grading one thread owns all derivatives for a neighbor.
+    // Once loaded into registers, its three position columns can be
+    // overwritten by dE/d(radial function), one column per mu.
+    T* rv  = sz + cap + (GRADE && K > 3 ? (K-3)*cap : 0);                 // [K][cap] scaled radial function values
     T* rd  = rv + K * cap;             // [K][cap] scaled radial function derivatives
     const int MP = P.max_aib_pow;
     constexpr bool tables = TAB || sizeof(T) == 8 || (WSG && LAYOUT == FAST_TILED_ROWS);
@@ -926,14 +940,14 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     }
     const int grad_stride = !FAST && tab ? tcap : 0;
     int nper = 1;
-    if (split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
+    if (!GRADE && split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
     if (nper == 1) {
         for (int j = tid; j < cnt; j += nt) {
             const T d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
             T gx = T(0.0), gy = T(0.0), gz = T(0.0);
 
-            block_nbr_grad<FAST>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1,
-                                 ipw, grad_stride, gx, gy, gz);
+            block_nbr_grad<FAST, GRADE>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1,
+                                 ipw, grad_stride, gx, gy, gz, sx);
             if (out_derx) {                // explicit mode: no filtering, kept index == list index
                 out_derx[off + j] = gx;
                 out_dery[off + j] = gy;
@@ -1004,6 +1018,13 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         else if (tid < 12 && vir_site)
             vir_site[(size_t)s*9 + tid - 3] = red[tid];
     }
+    if (GRADE) {
+        static_assert(!GRADE || !FAST, "Grading requires the FP64 power derivative");
+        __syncthreads();
+        const int width = P.Rsize+C+P.alpha_scalar_moments;
+        mtpr_grade_row(P, tcen, stn, cnt, cap, sd, sx, rv, mom,
+                       B.grade_rows + size_t(s-B.grade_first)*width);
+    }
 }
 
 // Entry points. Shared: one block per site, all its data in shared memory. Global: a fixed
@@ -1013,18 +1034,24 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 // MINB blocks of 128 threads fit an SM (a few spills).
 #define MTPR_BK_ARGS MtprFlatPot P, ChainSched CS, SiteBatch B, int s0, int n, double* out_energy, \
     double* out_derx, double* out_dery, double* out_derz, double* force, double* vir_site, double* gws
-#define MTPR_BK_SHARED(T, TAB, LAYOUT) \
+#define MTPR_BK_SHARED_IMPL(T, TAB, LAYOUT, GRADE) \
     extern __shared__ double sh[]; __shared__ int warp_tot[32]; \
-    mtpr_block_site<false, T, TAB, LAYOUT>(P, CS, B, s0 + blockIdx.x, out_energy, out_derx, out_dery, out_derz, \
+    mtpr_block_site<false, T, TAB, LAYOUT, GRADE>(P, CS, B, s0 + blockIdx.x, out_energy, out_derx, out_dery, out_derz, \
                                    force, vir_site, sh, warp_tot, nullptr);
-#define MTPR_BK_GLOBAL(T, LAYOUT) \
+#define MTPR_BK_GLOBAL_IMPL(T, LAYOUT, GRADE) \
     extern __shared__ double sh[]; __shared__ int warp_tot[32]; \
     double* slot = reinterpret_cast<double*>(reinterpret_cast<T*>(gws) + (size_t)blockIdx.x * 2 * P.alpha_moments_count); \
     for (int s = s0 + blockIdx.x; s < s0 + n; s += gridDim.x) { \
-        mtpr_block_site<true, T, false, LAYOUT>(P, CS, B, s, out_energy, out_derx, out_dery, out_derz, \
+        mtpr_block_site<true, T, false, LAYOUT, GRADE>(P, CS, B, s, out_energy, out_derx, out_dery, out_derz, \
                                  force, vir_site, sh, warp_tot, slot); \
         __syncthreads(); \
     }
+#define MTPR_BK_SHARED(T, TAB, LAYOUT) MTPR_BK_SHARED_IMPL(T, TAB, LAYOUT, false)
+#define MTPR_BK_GLOBAL(T, LAYOUT) MTPR_BK_GLOBAL_IMPL(T, LAYOUT, false)
+template <BlockLayout LAYOUT>
+__global__ void mtpr_grade_shared(MTPR_BK_ARGS) { MTPR_BK_SHARED_IMPL(double, false, LAYOUT, true) }
+template <BlockLayout LAYOUT>
+__global__ void mtpr_grade_global(MTPR_BK_ARGS) { MTPR_BK_GLOBAL_IMPL(double, LAYOUT, true) }
 template <BlockLayout LAYOUT>
 __global__ void mtpr_block_kernel(MTPR_BK_ARGS) { MTPR_BK_SHARED(double, false, LAYOUT) }
 template <int MINB, BlockLayout LAYOUT>
@@ -1195,11 +1222,12 @@ __global__ void mtpr_site_kernel_f(
 // Potential upload
 // ---------------------------------------------------------------------------------------
 
-MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
+MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
 {
     std::unique_ptr<MtprCudaPot, void (*)(MtprCudaPot*)> owner(new MtprCudaPot(), mtpr_cuda_free);
     MtprCudaPot* P = owner.get();
     CUDA_CHECK(cudaGetDevice(&P->device));
+    P->sampling = sampling;
     P->Pd = Ph;              // copies scalar fields; pointers overwritten below
 
     const int coeff_count = Ph.Rsize + Ph.C + Ph.alpha_scalar_moments; // radial + linear
@@ -1274,6 +1302,8 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     } else
         P->f32 = P->bk[0].v->f32;
 
+    if (sampling && P->f32)
+        throw MtprCudaError("active grading requires an FP64 GPU variant");
     const char* sc = std::getenv("MLIP_GPU_SERIAL_CHAIN");
     bool tile = P->f32 && cc_major >= 8 && Ph.ait_count >= 4096;
     if (!P->f32 && Ph.ait_count >= 32768 && (cc_major == 8 || cc_major == 9)) {
@@ -1281,7 +1311,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
         if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
     const char* fast = std::getenv("MLIP_GPU_INFER_FAST");
-    P->fast = cc_major >= 8 && fast && std::atoi(fast) == 1;
+    P->fast = !sampling && cc_major >= 8 && fast && std::atoi(fast) == 1;
     if (P->fast && Ph.ait_count >= 32768) tile = true;
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
@@ -1347,7 +1377,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     // 5-19 % for 30-60 neighbors, but on a V100 between +8 % and -6 % with no gain for K.
     if (P->split3 < 0) P->split3 = cc_major != 6 && cc_major != 7;
     // the register caps are sized for (and cannot launch more than) 128 threads per block
-    if (P->bk_auto && P->tpb != 128)
+    if (P->bk_auto && (P->tpb != 128 || sampling))
         P->bk.erase(std::remove_if(P->bk.begin(), P->bk.end(), [](const BkCand& c) { return c.v->minb != 0; }),
                     P->bk.end());
     // Static + dynamic shared memory must fit the opt-in limit. A kernel's dynamic limit
@@ -1364,9 +1394,19 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
         c.max_shmem = optin - (int)fa.sharedSizeBytes;
         if (c.max_shmem > fa.maxDynamicSharedSizeBytes)
             CUDA_CHECK(cudaFuncSetAttribute(c.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, c.max_shmem));
+        max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
+        if (sampling) {
+            c.grade_fn = c.v->wsg ? (tiled ? mtpr_grade_global<TILED_ROWS> : mtpr_grade_global<ORDINARY_ROWS>)
+                                  : (tiled ? mtpr_grade_shared<TILED_ROWS> : mtpr_grade_shared<ORDINARY_ROWS>);
+            CUDA_CHECK(cudaFuncGetAttributes(&fa, c.grade_fn));
+            c.max_shmem = std::min(c.max_shmem, optin - (int)fa.sharedSizeBytes);
+            if (c.max_shmem > fa.maxDynamicSharedSizeBytes)
+                CUDA_CHECK(cudaFuncSetAttribute(c.grade_fn, cudaFuncAttributeMaxDynamicSharedMemorySize, c.max_shmem));
+            max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
+        }
+        // Report the same kernel that the occupancy calculation below uses.
         c.regs = fa.numRegs;
         c.local = (int)fa.localSizeBytes;
-        max_tpb = std::min(max_tpb, fa.maxThreadsPerBlock);
     }
     // registers cap the block size; a larger one would fail to launch
     if (P->tpb > max_tpb) {
@@ -1382,9 +1422,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     for (size_t i = 0; i < P->bk.size(); i++) {
         BkCand& c = P->bk[i];
         const size_t sh = block_shmem_bytes(Ph, 128, c.v->wsg, c.v->f32 ? sizeof(float) : sizeof(double),
-                                            c.v->tab ? 128 : 0, P->fast);
+                                            c.v->tab ? 128 : 0, P->fast, sampling);
         if (sh <= (size_t)c.max_shmem)
-            CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&c.nb, c.fn, P->tpb, sh));
+            CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&c.nb, sampling ? c.grade_fn : c.fn, P->tpb, sh));
         if (c.v->wsg) {
             c.G = nsm * std::max(1, c.nb);
             max_G = std::max(max_G, c.G);
@@ -1401,7 +1441,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32)
     const char* earlier = nullptr;
     if (P->bk_tuning) {
         P->bk_dev = dev;
-        P->bk_key = bk_potential_key(Ph, coeff_count) ^ (unsigned)P->chain.stride ^ (P->fast ? 32u : 0u);
+        P->bk_key = bk_potential_key(Ph, coeff_count) ^ (unsigned)P->chain.stride ^ (P->fast ? 32u : 0u) ^ (sampling ? 64u : 0u);
         for (const BkChoice& ch : bk_choices)
             if (ch.dev == dev && ch.tpb == P->tpb && ch.key == P->bk_key && ch.cur->f32 == P->bk[0].v->f32) {
                 for (size_t i = 0; i < P->bk.size(); i++) {
@@ -1453,6 +1493,7 @@ void mtpr_cuda_free(MtprCudaPot* P)
     DevBuf* bufs[] = { &P->count, &P->tc, &P->off, &P->ntype, &P->vx, &P->vy, &P->vz,
                        &P->dists, &P->e, &P->dx, &P->dy, &P->dz,
                        &P->rb_vals, &P->rb_ders, &P->mom,
+                       &P->grade_rows, &P->grade_inverse, &P->grade_sums, &P->grade_result,
                        &P->seders, &P->nbr, &P->d_in, &P->d_out, &P->vir_site, &P->gws,
                        &P->d_bins, &P->d_neighbors };
     for (DevBuf* b : bufs) b->release();
@@ -1482,19 +1523,20 @@ static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, si
         *tcap = raw_lists && P->tab_kmax > 0 ? std::min(max_cnt, P->tab_kmax + std::max(8, P->tab_kmax / 8))
                                              : max_cnt;
     if (tables && P->tab_cap_env > 0) *tcap = std::min(max_cnt, P->tab_cap_env);
-    *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, *tcap, P->fast);
+    const bool grade = P->grade.result != nullptr;
+    *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, *tcap, P->fast, grade);
     if (*shmem <= (size_t)c->max_shmem) return c;
     *tcap = 0;
     if (optional) {
         // Drop just the tables on overflow. A shared moment workspace
         // still needs both arrays even when the table capacity is zero.
-        *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, 0, P->fast);
+        *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, 0, P->fast, grade);
         if (*shmem <= (size_t)c->max_shmem) return c;
     }
     c->fits = false;
     if (c->v->wsg || P->bk_glob < 0) return nullptr;
     c = &P->bk[P->bk_glob];
-    *shmem = block_shmem_bytes(P->Pd, max_cnt, true, vsize, 0, P->fast);
+    *shmem = block_shmem_bytes(P->Pd, max_cnt, true, vsize, 0, P->fast, grade);
     return *shmem <= (size_t)c->max_shmem ? c : nullptr;
 }
 
@@ -1506,7 +1548,8 @@ static void launch_block_kernel(MtprCudaPot* P, const BkCand* c, cudaStream_t st
     // the workspace is freed when a shared variant is chosen; a fallback allocates it again
     double* ws = c->v->wsg ? P->gws.get<double>(MtprCudaPot::NKS * P->gws_region) + reg * P->gws_region
                            : nullptr;
-    c->fn<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, *P->chain_cur, B, s0, n,
+    const BkFn kernel = B.grade_rows ? c->grade_fn : c->fn;
+    kernel<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, *P->chain_cur, B, s0, n,
         out_energy, out_derx, out_dery, out_derz, force, vir_site, ws);
 }
 
@@ -1752,8 +1795,28 @@ void mtpr_cuda_eval(MtprCudaPot* P,
 
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
                             const double lattice[9], double filter_cutoff, bool keep_list,
-                            double build_cutoff_sq, bool forces_only)
+                            double build_cutoff_sq, bool forces_only, const MtprCudaGrade* grade)
 {
+    P->grade = grade ? *grade : MtprCudaGrade{};
+    if (grade && nsites > 0) {
+        if (!P->sampling) throw MtprCudaError("CUDA potential not initialized for grading");
+        const int width = P->Pd.Rsize + P->Pd.C + P->Pd.alpha_scalar_moments;
+        // The inverse belongs to an immutable sampler and is uploaded once.
+        if (grade->inverse && !P->grade_inverse.p) {
+            const size_t size = size_t(width)*width;
+            CUDA_CHECK(cudaMemcpy(P->grade_inverse.get<double>(size), grade->inverse,
+                                  size*sizeof(double), cudaMemcpyHostToDevice));
+        }
+        // Each stream recycles its own row tile as soon as the projection
+        // or sum finishes. Bound dense temporary rows to 32 MiB per stream.
+        P->grade_tile = std::min(nsites, std::max(1, (4<<20)/width));
+        P->grade_rows.get<double>(size_t(MtprCudaPot::NKS)*P->grade_tile*width);
+        P->grade_result.get<double>((grade->inverse ? size_t(nsites) : 0) + (grade->energy ? width : 0));
+        if (grade->energy) {
+            P->grade_groups = std::min(64, 4*((nsites-1)/128+1));
+            P->grade_sums.get<double>(size_t(MtprCudaPot::NKS)*P->grade_groups*width);
+        }
+    }
     bk_call_begin(P, nsites);
     SlabLayout& L = P->L;
     // same sizes and list kind as the batch that left its list in the buffers
@@ -1808,6 +1871,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     int tcap = 0;
     const BkCand* c = pick_block_kernel(P, off + b, e - b, &shmem, &tcap, P->cutoff > 0.0);
     if (!c) {
+        if (P->grade.result)
+            throw MtprCudaError("neighborhood does not fit the active grade kernel");
         P->host_chunks.emplace_back(b, e);
         return;
     }
@@ -1818,6 +1883,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         CUDA_CHECK(cudaMemcpyAsync(d_in + o, h_in + o, elem * n, cudaMemcpyHostToDevice, P->cs));
     };
     if (P->nsub == 0) {
+        if (P->grade.result) {
+            const int width = P->Pd.Rsize + P->Pd.C + P->Pd.alpha_scalar_moments;
+            if (P->grade.inverse)
+                CUDA_CHECK(cudaMemsetAsync(P->grade_result.p, 0, L.nsites*sizeof(double), P->ks[0]));
+            if (P->grade.energy)
+                CUDA_CHECK(cudaMemsetAsync(P->grade_sums.p, 0,
+                           size_t(MtprCudaPot::NKS)*P->grade_groups*width*sizeof(double), P->ks[0]));
+        }
         // the forces and, behind them, the kept-count slot
         CUDA_CHECK(cudaMemsetAsync(d_out + L.force, 0, sizeof(double) * (3 * (size_t)L.natoms + 1), P->ks[0]));
         CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
@@ -1858,10 +1931,33 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     B.pos = at<double>(d_in, L.pos);
     std::memcpy(B.lat, P->lat, sizeof(B.lat));
     B.cutoff = P->cutoff;
-    launch_block_kernel(P, c, ks, shmem, B, b, e - b, (P->nsub - 1) % MtprCudaPot::NKS,
-        P->forces_only ? nullptr : at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
-        at<double>(d_out, L.force), P->forces_only ? nullptr : static_cast<double*>(P->vir_site.p));
-    CUDA_CHECK(cudaGetLastError());
+    const int stream = (P->nsub-1) % MtprCudaPot::NKS;
+    const int width = P->Pd.Rsize + P->Pd.C + P->Pd.alpha_scalar_moments;
+    if (P->grade.result)
+        B.grade_rows = static_cast<double*>(P->grade_rows.p) + size_t(stream)*P->grade_tile*width;
+    while (b < e) {
+        const int n = B.grade_rows ? std::min(e-b, P->grade_tile) : e-b;
+        B.grade_first = b;
+        launch_block_kernel(P, c, ks, shmem, B, b, n, stream,
+            P->forces_only ? nullptr : at<double>(d_out, L.site_e), nullptr, nullptr, nullptr,
+            at<double>(d_out, L.force), P->forces_only ? nullptr : static_cast<double*>(P->vir_site.p));
+        CUDA_CHECK(cudaGetLastError());
+        if (B.grade_rows) {
+            if (P->grade.inverse) {
+                const dim3 grid((n+31)/32, (width+63)/64);
+                mtpr_grade_project<<<grid, dim3(16,8), 0, ks>>>(B.grade_rows,
+                    static_cast<double*>(P->grade_inverse.p), n, width,
+                    static_cast<double*>(P->grade_result.p)+b);
+            }
+            if (P->grade.energy) {
+                const dim3 grid((width+31)/32, P->grade_groups/4);
+                mtpr_grade_sum<false><<<grid, dim3(32,4), 0, ks>>>(B.grade_rows, n, width,
+                    static_cast<double*>(P->grade_sums.p)+size_t(stream)*P->grade_groups*width);
+            }
+            CUDA_CHECK(cudaGetLastError());
+        }
+        b += n;
+    }
 }
 
 //! One warp counts (then, with identical predicates, writes) the full
@@ -2050,6 +2146,7 @@ void mtpr_cuda_cancel(MtprCudaPot* P)
     P->nsub = 0;
     P->sub_end = 0;
     P->host_chunks.clear();
+    P->grade = {};
     P->bk_t0 = 0.0;                           // not timed
 }
 
@@ -2058,6 +2155,7 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     const SlabLayout& L = P->L;
     const int ns = L.nsites;
     if (ns <= 0) {
+        P->grade = {};
         std::memset(P->h_out.p, 0, L.out_bytes);
         return;
     }
@@ -2080,6 +2178,18 @@ void mtpr_cuda_finish(MtprCudaPot* P)
             mtpr_virial_reduce<<<9, 256, 0, P->ks[0]>>>(vir_site, ns, at<double>(d_out, L.virial));
             CUDA_CHECK(cudaGetLastError());
         }
+        if (P->grade.result) {
+            const int width = P->Pd.Rsize + P->Pd.C + P->Pd.alpha_scalar_moments;
+            const size_t sites = P->grade.inverse ? ns : 0;
+            if (P->grade.energy) {
+                mtpr_grade_sum<true><<<(width+127)/128, 128, 0, P->ks[0]>>>(
+                    static_cast<double*>(P->grade_sums.p), MtprCudaPot::NKS*P->grade_groups,
+                    width, static_cast<double*>(P->grade_result.p)+sites);
+                CUDA_CHECK(cudaGetLastError());
+            }
+            CUDA_CHECK(cudaMemcpyAsync(P->grade.result, P->grade_result.p,
+                       sizeof(double)*(sites + (P->grade.energy ? width : 0)), cudaMemcpyDeviceToHost, P->ks[0]));
+        }
         // The range [force, virial) also includes the retained count kmax.
         const size_t begin = P->forces_only ? L.force : 0;
         const size_t end = P->forces_only ? L.virial : L.out_bytes;
@@ -2090,6 +2200,7 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     }
     if (!P->host_chunks.empty())
         eval_host_chunks(P);
+    P->grade = {};
     P->list_valid = true;
     bk_call_end(P);
 }

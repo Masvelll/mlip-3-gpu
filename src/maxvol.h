@@ -10,12 +10,17 @@
 #include "common/stdafx.h"
 #include "common/comm.h"
 #include "common/multidimensional_arrays.h"
+#include <memory>
 
 
 // Object for maximization of |det(A)| (volume) by swaping its rows with the rows of matrix B. Can maximize volume multiple times for a number of different B
 class MaxVol  //: public LogWriting
 {
 private:
+    // Optional read-only snapshot for site grades. The evaluator owns the
+    // MPI window. Mutating invA or destroying the evaluator ends this view.
+    friend class ActiveGrade;
+    std::weak_ptr<double> shared_inverse;
     Array2D invA;               // column-ordered (or A^(-T))
     Array2D BinvA;              // row-ordered 
 
@@ -62,6 +67,7 @@ public:
     double log_n_det;           // stores logarithm of |det(A)| (of base n)
 
 private:
+    double ProjectionMax(double* grades);
     void UpdateInvA();
     void UpdateBinvA();
     void SwapRows();
@@ -80,6 +86,14 @@ public:
 
     int InitedRowsCount();                                       //!< Returns the number of inited rows in A
     //void RecalculateInvA();                                    //!< Not actually required
+
+    // Project against the fixed inverse. Reuses BinvA, never swaps rows.
+    const double* InverseTranspose() { return invA.data(); }
+    double RowGrades(double* rows, int count, double* grades = nullptr,
+                     int first = 0, int length = 0, int tail = 0);
+    // Identical rows on every rank. The caller must take MPI_MAX of
+    // the partial results before using the grade.
+    double SharedRowsLocalMax(double* rows, int count);
 
     double CalcSwapGrade(   std::vector<int>* rows_ranges=nullptr,
                             std::vector<double>* out_grades=nullptr); //!< Calculates BinvA and finds array 'out_grades' of maximal-in-modulus elements in each submatrix of it (submatrices are defined by rows_ranges array). BinvA is sotored and can be used in MaximizeVol until MaximizeVol is called.

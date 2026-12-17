@@ -53,10 +53,34 @@ void* MLIP_init(std::map<std::string, std::string> setup,  // settings filename
     }
 }
 
+void MLIP_SetGradeStop(void* ptr, const std::function<void(const std::string&)>& callback)
+{
+    CfgSampling* sampler = static_cast<Wrapper*>(ptr)->p_sampler;
+    if (sampler) sampler->on_stop = callback;
+}
+
+static void lammps_failure(MlipException& error)
+{
+    const string message = error.What();
+    if (!message.empty()) {
+#ifdef MLIP_MPI
+        cerr << "Rank " << mpi.rank << ", ";
+#endif
+        cerr << message << endl;
+    }
+    exit(777);
+}
+
 bool MLIP_CanBuildGpuList(void* ptr)
 {
 #ifdef MLIP_CUDA
-    MLMTPR_cuda* gpu = static_cast<Wrapper*>(ptr)->GpuDirect();
+    Wrapper* w = static_cast<Wrapper*>(ptr);
+    MLMTPR_cuda* gpu = w->GpuDirect();
+#ifdef MLIP_MPI
+    // The device-list entry point gets the communicator size from MLIP.
+    // In a serial library let the ordinary entry check the LAMMPS size.
+    if (w->GradeDirect()) gpu = dynamic_cast<MLMTPR_cuda*>(w->p_mlip);
+#endif
     return gpu && gpu->GpuActive();
 #else
     return false;
@@ -74,12 +98,23 @@ int MLIP_CalcWithGpuList(void* ptr, int nlocal, int nghost, double* lattice,
     Wrapper* w = static_cast<Wrapper*>(ptr);
     if (ago == 0) w->gpu_list_active = false;
     else if (!w->gpu_list_active) return 0;
-    if (nlocal > 0 && radius_sq > 0 && MLIP_CanBuildGpuList(ptr) &&
-        w->GpuDirect()->CalcLammps(nlocal, nlocal + nghost, nullptr, nullptr, nullptr,
-                                  lattice, x, types, f, en, stresses, site_en, ago > 0, radius_sq, forces_only)) {
-        w->gpu_list_active = true;
-        w->CountDirect();
-        return 1;
+    if (nlocal > 0 && radius_sq > 0 && MLIP_CanBuildGpuList(ptr)) {
+        try {
+            const LammpsFrame frame{nlocal, nlocal + nghost, nullptr, lattice, x, types, mpi.size > 1};
+            const bool done = w->GradeDirect()
+                ? w->GradeDirect()->Calculate(frame, nullptr, nullptr, f, en, stresses, site_en,
+                                               ago > 0, forces_only, radius_sq)
+                : w->GpuDirect()->CalcLammps(nlocal, nlocal + nghost, nullptr, nullptr, nullptr,
+                                              lattice, x, types, f, en, stresses, site_en,
+                                              ago > 0, radius_sq, forces_only);
+            if (done) {
+                w->gpu_list_active = true;
+                w->CountDirect();
+                return 1;
+            }
+        } catch (MlipException& error) {
+            lammps_failure(error);
+        }
     }
     if (w->gpu_list_active) return -1;
 #endif
@@ -110,9 +145,12 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
         if (MLIP_wrp == nullptr)
             ERROR("A pointer to the MLIP Wrapper is nullptr");
 
-#ifdef MLIP_CUDA
+        if (splited && mpi.size == 1 && MLIP_wrp->p_sampler)
+            ERROR("Distributed grading requires MLIP built with the same MPI as LAMMPS");
+
         bool forces_only = false;
         const bool list_unchanged = MLIP_wrp->TakeListUnchanged(&forces_only);
+#ifdef MLIP_CUDA
         // GPU fast path: hand the raw LAMMPS neighbor list to the device (no Configuration)
         if (MLMTPR_cuda* p_gpu = MLIP_wrp->GpuDirect())
             if (p_gpu->CalcLammps(inum, inum + nghost, ilist, numneigh, firstneigh, lattice,
@@ -126,49 +164,27 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
         // CPU fast path: site-by-site evaluation on the LAMMPS neighbor list (no Configuration)
         if (MLIP_wrp->EFSOnly())
             if (((AnyLocalMLIP*)MLIP_wrp->p_mlip)->CalcEFSLammps(inum, inum + nghost, ilist, numneigh,
-                                                                firstneigh, x, types, f, en, stresses, site_en))
+                                                                firstneigh, x, types, f, en,
+                                                                forces_only && !site_en ? nullptr : stresses, site_en))
             {
                 MLIP_wrp->CountDirect();
                 return;
             }
 
+        const LammpsFrame frame{inum, inum + nghost, ilist, lattice, x, types, splited};
+        if (ActiveGrade* grade = MLIP_wrp->GradeDirect()) {
+            grade->Calculate(frame, numneigh, firstneigh, f, en, stresses, site_en,
+                             list_unchanged, forces_only);
+            MLIP_wrp->CountDirect();
+            return;
+        }
+
         const size_t NEIGHMASK = 0x3FFFFFFF;
         Configuration cfg;
         cfg.p_void_pair = p_void_pair;
-
-//        static int cfg_counter = 0;
-//        cfg.features["ind"] = to_string(++cfg_counter);
-
-        double cutoff = ((AnyLocalMLIP*)MLIP_wrp->p_mlip)->CutOff();
-
-#   ifdef MLIP_DEBUG
-        if (mpi.size == 1 && cfg.is_mpi_splited == true)
-            ERROR("Configuration state is inconsistent with MPI_SIZE");
-
-        int splited_everywhere;
-        int splited_check = cfg.is_mpi_splited ? 1 : 0;
-        MPI_Allreduce(&splited_check, &splited_everywhere, 1, MPI_INT, MPI_SUM, mpi.comm);
-        if (splited_everywhere != 0 && splited_everywhere != mpi.size)
-            ERROR("Contradictory configuration status");
-#   endif
-
-        // set lattice 
-        int foo = 0;
-        for (int a=0; a<3; a++)
-            for (int b=0; b<3; b++)
-                cfg.lattice[a][b] = lattice[foo++];
-
-        //cout << "inum = " << inum << ", nghost = " << nghost << endl;
-    
-        cfg.resize(inum + nghost);
-        cfg.ClearNbhs();                    // (!) required to destroy the arrays of nbh from previous data
-        cfg.nbhs.resize(inum);              // nbhs array is created for all atoms, whereas nbh structures are initilized only for non-ghost atoms and remain empty for ghost neighborhoods
-        cfg.is_mpi_splited = splited;
-
-        memcpy(&cfg.pos(0, 0), x[0], 3 * (inum + nghost) * sizeof(double));
-        memcpy(&cfg.type(0), types, (inum + nghost) * sizeof(int));
-        for (int i=0; i<inum+nghost; i++)
-            cfg.type(i) -= 1;
+        frame.Fill(cfg);
+        cfg.nbhs.resize(inum);
+        const double cutoff = MLIP_wrp->p_mlip->CutOff();
 
         // constructing neighborhoods
         for (int ii=0; ii<inum; ii++)
@@ -210,14 +226,6 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
         }
         cfg.nbh_cutoff = cutoff;
 
-        // Gathering indices of ghost atoms
-        vector<bool> is_not_ghost(inum+nghost, false);
-        for (int ii=0; ii<inum; ii++)
-            is_not_ghost[ilist[ii]] = true;
-        for (int i=0; i<inum+nghost; i++)
-            if (!is_not_ghost[i])
-                cfg.ghost_inds.insert(i);
-
         MLIP_wrp->Process(cfg);
             if (site_en != nullptr)
                 if (MLIP_wrp->p_mlip != nullptr)
@@ -239,21 +247,14 @@ void MLIP_CalcCfgForLammps( void* p_void_mlip,      // a pointer to mlip_wrapper
         else if (cfg.size() > 0)
             ERROR("Forces have not been calculated by mlip for some reason");
 
-        foo = 0;
+        int foo = 0;
         for (int a=0; a<3; a++)
             for (int b=0; b<3; b++)
                 stresses[foo++] = cfg.stresses[a][b];
     }
     catch (MlipException& exception)
     {
-        string mess;
-#ifdef MLIP_MPI
-        if (((std::string)exception.What()).size() > 0)
-            mess += "Rank " + to_string(mpi.rank) + ", ";
-#endif
-        mess += exception.What();
-        cerr << mess << endl;
-        exit(777);
+        lammps_failure(exception);
     }
 }
 

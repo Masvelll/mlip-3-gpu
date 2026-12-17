@@ -90,7 +90,7 @@ protected:
     std::vector<int> eqn_counts;                            // stores equation count for each cfg in multiple selection
 
     int PrepareMatrix(Configuration& cfg);                  // creates matrix B for MaxVol selection
-    int PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad);
+    int PrepareMatrix(Configuration& cfg, const std::vector<double>* energy_grad, bool sampling = false);
     void PrepareLinks(Configuration & cfg);
     int UpateLinks(int swap_limit=HUGE_INT);                // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 
     void UpateSelected();                                   // moves configurations between cfgs_queue and selected_cfgs according to maxvol.swap_tracker. Clears maxvol.B. Does not clear cfgs_queue 
@@ -170,6 +170,7 @@ public:
     void LoadSelected(const std::string& filename);
     void SaveSelected(std::string filename);                // writes MV_selected to a file
     void Save(const std::string& filename);                 // Saves the state of CfgSelection to specified file
-    void Load(const std::string& filename);                 // Loads the state of CfgSelection to specified file (MLIP will be changed to loaded)
+    // Skip the model only when the caller already loaded it from the very same file.
+    void Load(const std::string& filename, bool load_model = true);
 };
 #endif // MLIP_SELECTION_H

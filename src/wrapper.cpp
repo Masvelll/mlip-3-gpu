@@ -73,13 +73,19 @@ void Wrapper::SetUpMLIP(const Settings& settings)
             const bool fp32 = inference_precision == "fp32";
             if (!fp32 && inference_precision != "fp64")
                 ERROR("precision must be fp64 or fp32, not \"" + inference_precision + "\"");
+            // LOTF changes coefficients after initialization. The device
+            // model and inverse are immutable for the life of a wrapper.
+            if (enable_gpu && enable_lotf) {
+                Warning("Using CPU for learn-on-the-fly coefficient updates");
+                enable_gpu = false;
+            }
             if (fp32 && (enable_learn || enable_lotf || enable_select || enable_sampling))
                 ERROR("precision=fp32 is for inference only: not with fitting, selection or extrapolation control");
 #ifdef MLIP_CUDA
             if (enable_gpu)
             {
                 Message("MLIP type is non-linear MTP (GPU/CUDA inference)");
-                p_mlip = p_mtpr = new MLMTPR_cuda(mlip_fnm, fp32);
+                p_mlip = p_mtpr = new MLMTPR_cuda(mlip_fnm, fp32, enable_sampling);
             }
             else
 #else
@@ -110,7 +116,7 @@ void Wrapper::SetUpMLIP(const Settings& settings)
             if (enable_sampling)
                 p_sampler = new CfgSampling(p_mlip, 
                                             mlip_fnm, 
-                                            settings.ExtractSubSettings("extrapolation_control"));
+                                            settings.ExtractSubSettings("extrapolation_control"), true);
 
             if (enable_select)
                 p_selector = new CfgSelection(p_mlip, settings.ExtractSubSettings("select"));
@@ -124,14 +130,14 @@ void Wrapper::SetUpMLIP(const Settings& settings)
             {
                 p_sampler = new CfgSampling(p_mlip, 
                                             mlip_fnm, 
-                                            settings.ExtractSubSettings("extrapolation_control"));
+                                            settings.ExtractSubSettings("extrapolation_control"), true);
 
                 CfgSelection tmp_sel(p_mlip, settings.ExtractSubSettings("select"));
                 p_sampler->batch_size = tmp_sel.batch_size;
                 p_sampler->swap_limit = tmp_sel.swap_limit;
                 p_sampler->selected_cfgs_fnm = tmp_sel.selected_cfgs_fnm;
                 p_sampler->state_save_fnm = tmp_sel.state_save_fnm;
-                p_sampler->slct_log = tmp_sel.slct_log;
+                tmp_sel.state_save_fnm.clear();
             }
             catch (MlipException& exception) // attempting to initilize selection from scratch
             {
@@ -139,6 +145,7 @@ void Wrapper::SetUpMLIP(const Settings& settings)
                 {
                     CfgSelection tmp_sel(p_mlip, settings.ExtractSubSettings("select"));
                     p_sampler = new CfgSampling(tmp_sel, settings.ExtractSubSettings("extrapolation_control"));
+                    tmp_sel.state_save_fnm.clear();
                 }
                 else
                     ERROR("Unable to initilaize LOTF.\n" + exception.message);
@@ -215,17 +222,37 @@ Wrapper::Wrapper(const Settings& settings)
 
     SetUpMLIP(settings);
 
-    // Plain EFS evaluation with MLIP: LAMMPS may bypass Process() (see EFSOnly, GpuDirect)
-    efs_only = p_mlip != nullptr && enable_EFScalc && !enable_abinitio && !enable_lotf && !enable_learn &&
-               !enable_sampling && !enable_select && !enable_err_check && cfgs_fnm.empty();
-    if (const char* d = std::getenv("MLIP_LAMMPS_DIRECT"))   // testing: 0 forces Process()
-        if (std::atoi(d) == 0) efs_only = false;
+    auto enabled = [](const char* name) {
+        const char* value = std::getenv(name);
+        return !value || std::atoi(value) != 0;
+    };
+    const bool direct = p_mlip && enable_EFScalc && !enable_abinitio && !enable_lotf &&
+                        !enable_learn && !enable_select && !enable_err_check && cfgs_fnm.empty() &&
+                        enabled("MLIP_LAMMPS_DIRECT");
+    efs_only = direct && !enable_sampling;
 #ifdef MLIP_CUDA
-    if (enable_gpu && efs_only)
+    if (enable_gpu && efs_only && enabled("MLIP_GPU_DIRECT"))
         p_gpu_direct = dynamic_cast<MLMTPR_cuda*>(p_mlip);
-    if (const char* d = std::getenv("MLIP_GPU_DIRECT"))      // testing: 0 forces Process()
-        if (std::atoi(d) == 0) p_gpu_direct = nullptr;
 #endif
+    // Keep GpuDirect() exclusive to plain inference. A device-built list
+    // must never let a LAMMPS call bypass the sampling decision.
+    if (p_sampler && !enable_lotf) {
+        MLMTPR* mtp = dynamic_cast<MLMTPR*>(p_mlip);
+        int local = direct && enabled("MLIP_ACTIVE_DIRECT") &&
+                          (!enable_gpu || enabled("MLIP_GPU_DIRECT")) &&
+                          mtp && ActiveGrade::Supported(*mtp, *p_sampler);
+        int use_direct = local;
+        // The reference and direct paths reduce different buffers. A
+        // rank-local environment override must switch all ranks together.
+        if (mpi.size > 1 && mpi.LammpsCallbackComm)
+            MPI_Allreduce(&local, &use_direct, 1, MPI_INT, MPI_MIN, mpi.comm);
+        if (use_direct) {
+            active_grade.reset(new ActiveGrade(*mtp, *p_sampler));
+            if (mpi.size > 1 && mpi.LammpsCallbackComm && active_grade->ShareInverse(!enable_gpu))
+                Message("MLIP: node-shared inverse for CPU neighborhood grades");
+            Message("MLIP: fused EFS and active grade");
+        }
+    }
 
     Message("Wrapper initialization complete");
 }
@@ -298,7 +325,7 @@ void Wrapper::Process(Configuration & cfg)
 
     if (!cfgs_fnm.empty() && (call_count % (skip_saving_N_cfgs+1) == 0))
     {
-        if (mpi.LammpsCallbackComm != nullptr)
+        if (cfg.p_void_pair && mpi.LammpsCallbackComm)
         {
             double* comm_arr = (cfg.has_forces() ? &cfg.force(0, 0) : nullptr);
             mpi.LammpsCallbackComm(cfg.p_void_pair, comm_arr);

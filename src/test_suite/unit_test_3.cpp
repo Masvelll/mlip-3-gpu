@@ -1,13 +1,18 @@
 #include <fstream>
 #include <iostream>
 #include <algorithm>
+#include <cstdlib>
 
 
+#include <limits>
 #include "../../src/common/utils.h"
 #include "../../src/wrapper.h"
 #include "../../src/configuration.h"
 #include "../../src/drivers/basic_drivers.h"
 #include "../../src/mtpr_trainer.h"
+#ifdef MLIP_CUDA
+#include "../gpu/mtpr_cuda_pot.h"
+#endif
 
   
 using namespace std;
@@ -490,3 +495,367 @@ bool utest_mw7()
 //    return true;
 //}
 
+
+// Exercise two selection updates without external reference calculations.
+// An uneven partition also covers ranks holding only ghosts.
+bool utest_active_updates()
+{
+    class RecordingTrainer : public AnyTrainer {
+    public:
+        int calls = 0;
+        bool expect_ghost = false;
+        bool valid = true;
+        void Train(std::vector<Configuration>& set) override
+        {
+            ++calls;
+            int local = 0, total = 0;
+            for (const auto& cfg : set) {
+                if (!cfg.size()) continue;
+                ++local;
+                valid &= cfg.size() == 2 && cfg.has_energy() && cfg.has_forces();
+                valid &= cfg.ghost_inds.size() == (expect_ghost ? 1u : 0u);
+            }
+            MPI_Allreduce(&local, &total, 1, MPI_INT, MPI_SUM, mpi.comm);
+            valid &= total == calls;
+        }
+    };
+    MLMTPR model("MTP9fitted.mtp");
+    for (bool by_site : {false, true}) {
+        for (bool replace : {false, true}) {
+            RecordingTrainer trainer;
+            trainer.expect_ghost = by_site && mpi.size > 1;
+            trainer.p_mlip = &model;
+            trainer.mlip_fitted_fnm = "temp/update.mtp";
+            Settings options;
+            options["save_extrapolative_to"] = "temp/update-samples.cfg";
+            options["threshold_save"] = "0.1";
+            options["threshold_break"] = "0.5";
+            CfgSampling sampler(&model, "", options);
+            sampler.MV_ene_cmpnts_weight = by_site ? 0 : 1;
+            sampler.MV_nbh_cmpnts_weight = by_site ? 1 : 0;
+            sampler.Reset();
+            sampler.batch_size = 1;
+            Settings training;
+            training["fit_to_active_set"] = replace ? "true" : "false";
+            if (!replace) training["save_ts_to"] = "temp/update-set.cfg";
+            LOTF learner(&model, &sampler, &trainer, training);
+            for (double distance : {2.1, 3.2}) {
+                Configuration cfg;
+                cfg.resize(2);
+                cfg.pos(0) = Vector3(0., 0., 0.);
+                cfg.pos(1) = Vector3(distance, 0., 0.);
+                cfg.type(0) = cfg.type(1) = 0;
+                cfg.InitNbhs(model.CutOff());
+                cfg.is_mpi_splited = mpi.size > 1;
+                for (int i = 1; i >= 0; --i) {
+                    if (i % mpi.size == mpi.rank) continue;
+                    cfg.ghost_inds.insert(i);
+                    cfg.nbhs.erase(cfg.nbhs.begin()+i);
+                }
+                learner.CalcEFS(cfg);
+            }
+            learner.UpdateMLIP();  // no new samples
+            if (!trainer.valid || trainer.calls != 2) FAIL("Wrong training data after a split update");
+        }
+    }
+    return true;
+}
+
+bool utest_site_grade()
+{
+    // An identity inverse gives one owner for each nonzero column, even
+    // when some ranks have no columns or the split has a remainder.
+    for (int width : {2, 7}) {
+        MaxVol identity(width, 1.0);
+        vector<double> rows(2*width, 0.0);
+        for (int k = 0; k < width; ++k) {
+            rows[k] = 1.0;
+            rows[width+k] = -2.0;
+            double local = identity.SharedRowsLocalMax(rows.data(), 2);
+            double sum = 0;
+            MPI_Allreduce(&local, &sum, 1, MPI_DOUBLE, MPI_SUM, mpi.comm);
+            if (sum != 2.0) FAIL("Expected one owner of a shared projection column");
+            rows[k] = rows[width+k] = 0.0;
+        }
+    }
+
+    MLMTPR model("MTP9fitted.mtp");
+    CfgSampling sampler(&model, "", Settings());
+    sampler.MV_ene_cmpnts_weight = 0;
+    sampler.MV_nbh_cmpnts_weight = 1;
+    sampler.Reset();
+    Configuration cfg;
+    cfg.resize(2);
+    cfg.type(0) = cfg.type(1) = 0;
+    cfg.pos(0) = Vector3(0., 0., 0.);
+    cfg.pos(1) = Vector3(2., 0., 0.);
+    const double grade = sampler.Grade(cfg);
+    auto& mv = sampler.maxvol;
+    const int n = model.CoeffCount();
+    mv.B.resize(cfg.nbhs.size(), n);
+    for (size_t i = 0; i < cfg.nbhs.size(); ++i) {
+        vector<double> row;
+        model.CalcSiteEnergyGrad(cfg.nbhs[i], row);
+        copy(row.begin(), row.end(), mv.B.data() + i*n);
+    }
+    if (fabs(grade - mv.CalcSwapGrade()) > 1.e-12*grade)
+        FAIL("Sampling and selection grades disagree");
+    mv.B(0,0) = numeric_limits<double>::quiet_NaN();
+    if (isfinite(mv.RowGrades(mv.B.data(), mv.B.size1)))
+        FAIL("A non-finite row must not be hidden by a finite grade");
+    mv.B.resize(0, n);
+    for (auto& site : cfg.nbhs) {
+        double g = sampler.Grade(site);
+        if (!(g > 0) || fabs(g - cfg.nbh_grades(site.my_ind)) > 1.e-9*g)
+            FAIL("Individual and batched grades disagree");
+    }
+    return true;
+}
+
+// Compare every coefficient, not only the largest element of a projection.
+// Include the frozen region of the repulsive basis and an isolated site.
+bool utest_grade_derivatives()
+{
+    class Probe : public MLMTPR {
+    public:
+        using MLMTPR::MLMTPR;
+        using MLMTPR::CalcSiteEnergyDersFlat;
+    };
+    for (const char* path : {"MTP9fitted.mtp", "learned.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp"}) {
+        Probe model(path);
+        Configuration cfg;
+        cfg.resize(9);
+        cfg.pos(0) = Vector3(0., 0., 0.);
+        cfg.pos(1) = Vector3(1.7, 0.1, 0.2);
+        cfg.pos(2) = Vector3(0.5, 2.4, -0.3);
+        cfg.pos(3) = Vector3(-0.3, -0.7, 2.3);
+        cfg.pos(4) = Vector3(1.9, 2.2, 1.4);
+        cfg.pos(5) = Vector3(-2.2, 1.9, 0.3);
+        cfg.pos(6) = Vector3(3.1, -0.3, 2.2);
+        cfg.pos(7) = Vector3(0.7, -2.0, -0.8);
+        cfg.pos(8) = Vector3(12., 0., 0.);
+        for (int i = 0; i < cfg.size(); ++i)
+            cfg.type(i) = model.atomic_numbers[i % model.species_count];
+
+        Array1D energy, reference, fused(model.CoeffCount());
+        Array3D forces, stresses, directional;
+        model.CalcEFSGrads(cfg, energy, forces, stresses);
+        model.CalcStressesGrads(cfg, directional);
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int k = 0; k < model.CoeffCount(); ++k) {
+                    const double v = stresses(a,b,k);
+                    if (!(fabs(directional(a,b,k)-v) <= 1.e-9*(1+fabs(v))))
+                        FAIL("Wrong directional stress derivative");
+                }
+        for (auto& site : cfg.nbhs) {
+            model.CalcSiteEnergyGrad(site, reference);
+            if (!model.CalcSiteEnergyDersFlat(site, fused.data())) FAIL("Expected flat evaluator");
+            for (int k = 0; k < model.CoeffCount(); ++k)
+                if (!(fabs(fused[k]-reference[k]) <= 1.e-10*(1+fabs(reference[k]))))
+                    FAIL("Wrong graded site derivative");
+        }
+    }
+    return true;
+}
+
+bool utest_mtpr_reload()
+{
+    MLMTPR reused("fe_mag.mtp");
+#ifdef MLIP_CUDA
+    MLMTPR_cuda device("MTP9fitted.mtp", false, true);
+    const bool active = device.GpuActive();
+#endif
+    // Alternate models with and without explicit scaling, coefficients
+    // and magnetic terms. Keep the same number of neighbors across loads.
+    for (const char* path : {"MTP9fitted.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp", "learned.mtp"}) {
+        MLMTPR fresh(path);
+        reused.Load(path);
+        if (reused.p_MagneticBasis || reused.mbasis_size != 1 || reused.scaling != fresh.scaling ||
+            reused.atomic_numbers != fresh.atomic_numbers || reused.regression_coeffs != fresh.regression_coeffs)
+            FAIL("Reload retained data from an earlier potential");
+
+        Configuration cfg;
+        cfg.resize(4);
+        for (int i = 0; i < cfg.size(); ++i) {
+            cfg.pos(i) = Vector3(2.4*(i%2), 2.5*(i/2), 0.);
+            cfg.type(i) = fresh.atomic_numbers[i%fresh.species_count];
+        }
+        fresh.CalcEFS(cfg);
+        Array1D reference, actual;
+        fresh.CalcEnergyGrad(cfg, reference);
+        reused.CalcEnergyGrad(cfg, actual);
+        if (actual != reference) FAIL("Reload changed the energy gradient");
+        const double energy = cfg.energy;
+        reused.CalcEFS(cfg);
+        if (cfg.energy != energy) FAIL("Reload changed the energy");
+#ifdef MLIP_CUDA
+        device.Load(path);
+        const MtprFlatPot& flat = device.flat_pot();
+        if (device.GpuActive() != active || flat.C != fresh.species_count ||
+            flat.K != fresh.radial_func_count || flat.scaling != fresh.scaling ||
+            flat.coeffs != device.Coeff())
+            FAIL("Reload retained an old CUDA model");
+        device.CalcEFS(cfg);
+        if (device.GpuActive() != active || !(fabs(cfg.energy-energy) <= 1.e-9*(1+fabs(energy))))
+            FAIL("Reload changed the CUDA energy");
+#endif
+    }
+    return true;
+}
+
+bool utest_cpu_site_batches()
+{
+    // Cover short and partial blocks, a separate atom with no neighbors,
+    // mixed types, distances below and at the repulsive minimum, and
+    // changes to the potential between calls using the same workspace.
+    auto equal = [](double a, double b) {
+        return fabs(a-b) <= 1.e-12 * (1 + std::max(fabs(a), fabs(b)));
+    };
+    for (const char* path : {"MTP9fitted.mtp", "PdAg_20g_str.mtp", "sparse_single.mtp"}) {
+        MLMTPR model(path);
+        for (int n : {17, 3, 4, 15, 1, 8, 13, 14, 2, 11, 10}) {
+            Configuration cfg;
+            cfg.resize(n);
+            cfg.has_site_energies(true);
+            for (int i = 0; i < n; ++i) {
+                cfg.type(i) = model.atomic_numbers[(i*5 + n) % model.species_count];
+                cfg.pos(i) = Vector3(1.7*(i%3), 1.8*((i/3)%3), 2.1*(i/9));
+            }
+            if (n > 2) cfg.pos(1) = Vector3(model.p_RadialBasis->min_val, 0., 0.);
+            // Both members of the two-site batch must contribute forces.
+            if (n != 2) cfg.pos(n-1) = Vector3(14., 0., 0.);
+            if (n == 13) cfg.pos(n-1) = Vector3(model.CutOff(), 0., 0.);
+            cfg.InitNbhs(model.CutOff());
+            std::reverse(cfg.nbhs.begin(), cfg.nbhs.end());
+            model.regression_coeffs[0] *= 1.001;
+            model.scaling *= 0.999;
+            Configuration ref = cfg;
+            model.fast_site_energy = false;
+            model.CalcEFS(ref);
+            model.fast_site_energy = true;
+            model.CalcEFS(cfg);
+            if (!equal(cfg.energy, ref.energy)) FAIL("Wrong batched energy");
+            if (model.buff_se_ders_wrt_magmom_neigh_.size() != size_t(cfg.nbhs.back().count))
+                FAIL("Stale final neighborhood");
+            for (int i = 0; i < n; ++i) {
+                if (!equal(cfg.site_energy(i), ref.site_energy(i))) FAIL("Wrong batched site energy");
+                for (int a = 0; a < 3; ++a)
+                    if (!equal(cfg.force(i,a), ref.force(i,a))) FAIL("Wrong batched force");
+            }
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (!equal(cfg.stresses[a][b], ref.stresses[a][b])) FAIL("Wrong batched stress");
+
+            // Give the direct LAMMPS path every pair, including the skin,
+            // a pair at the cutoff, and a special-bond bit on every index.
+            vector<int> ilist(n), types(n), nn(n,n-1);
+            vector<vector<int>> edges(n);
+            vector<int*> first(n);
+            vector<double*> x(n), forces(n);
+            vector<Vector3> buf(n, Vector3(1., 1., 1.));
+            vector<double> per_site(n);
+            double e, str[9];
+            for (int i = 0; i < n; ++i) {
+                ilist[i] = cfg.nbhs[i].my_ind;
+                x[i] = &cfg.pos(i,0);
+                types[i] = cfg.type(i)+1;
+                forces[i] = &buf[i][0];
+                for (int j = 0; j < n; ++j)
+                    if (i != j) edges[i].push_back(j | 0x40000000);
+                first[i] = edges[i].data();
+            }
+            if (!model.CalcEFSLammps(n, n, ilist.data(), nn.data(), first.data(), x.data(),
+                                     types.data(), forces.data(), e, str, per_site.data()))
+                FAIL("Direct LAMMPS evaluation unavailable");
+            if (!equal(e, ref.energy)) FAIL("Wrong direct energy");
+            if (model.buff_site_energy_ders_.size() != size_t(cfg.nbhs.back().count))
+                FAIL("Stale final LAMMPS neighborhood");
+            for (int i = 0; i < n; ++i) {
+                if (!equal(per_site[i], ref.site_energy(i))) FAIL("Wrong direct site energy");
+                for (int a = 0; a < 3; ++a)
+                    if (!equal(buf[i][a], 1.+ref.force(i,a))) FAIL("Wrong direct force");
+            }
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (!equal(str[3*a+b], ref.stresses[a][b])) FAIL("Wrong direct stress");
+
+            const int width = model.CoeffCount();
+            vector<double> frame(width), rows(size_t(n)*width), total, site;
+            model.CalcEnergyGrad(cfg, total);
+            for (int mask : {1, 2, 3}) {
+                fill(frame.begin(), frame.end(), -5.0);
+                fill(rows.begin(), rows.end(), -5.0);
+                if (!model.CalcGradeRows(cfg.nbhs, mask&1 ? frame.data() : nullptr,
+                                         mask&2 ? rows.data() : nullptr)) {
+                    const char* mode = std::getenv("MLIP_FLAT_CHAIN");
+                    if (mode && string(mode) == "0") break;
+                    FAIL("Expected batched parameter derivatives");
+                }
+                if (mask&1)
+                    for (int k = 0; k < width; ++k)
+                        if (!equal(frame[k], total[k])) FAIL("Wrong frame derivative");
+                if (mask&2)
+                    for (int i = 0; i < n; ++i) {
+                        model.CalcSiteEnergyGrad(cfg.nbhs[i], site);
+                        for (int k = 0; k < width; ++k)
+                            if (!equal(rows[size_t(i)*width+k], site[k])) FAIL("Wrong site derivative");
+                    }
+            }
+        }
+    }
+    // A custom evaluator must still receive every site.
+    struct Custom : MLMTPR {
+        using MLMTPR::MLMTPR;
+        int calls = 0;
+        void CalcSiteEnergyDers(const Neighborhood& nbh) override
+        {
+            ++calls;
+            MLMTPR::CalcSiteEnergyDers(nbh);
+        }
+    } custom("sparse_single.mtp");
+    Configuration cfg;
+    cfg.resize(11);
+    for (int i = 0; i < cfg.size(); ++i) {
+        cfg.type(i) = custom.atomic_numbers[i%custom.species_count];
+        cfg.pos(i) = Vector3(2.5*i, 0., 0.);
+    }
+    custom.CalcEFS(cfg);
+    if (custom.calls != cfg.size()) FAIL("Skipped a custom site evaluator");
+    vector<double> frame(custom.CoeffCount(), -1);
+    if (custom.CalcGradeRows(cfg.nbhs, frame.data(), nullptr) || frame[0] != -1)
+        FAIL("Skipped a custom gradient evaluator");
+    return true;
+}
+
+bool utest_reference_geometry()
+{
+    Settings settings;
+    settings["input_file"] = "unused.in";
+    settings["output_file"] = "unused.out";
+    settings["start_command"] = "unused";
+    ExternalPotential reference(settings);
+    const string err = "temp/geometry" + mpi.fnm_ending;
+    Configuration a;
+    a.resize(2);
+    a.type(0) = a.type(1) = 0;
+    a.pos(0) = Vector3(0., 0., 0.);
+    a.pos(1) = Vector3(2., 0., 0.);
+    a.ghost_inds.insert(1);
+    Configuration b = a;
+    if (!reference.CheckCfgNotChanged(a, b, err)) FAIL("Identical fragments rejected");
+    b.pos(1,0) += 0.1;
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Displaced ghost accepted");
+    a.ghost_inds.clear();
+    a.lattice = Matrix3(10.,0.,0., 1.,10.,0., 0.,0.,10.);
+    b = a;
+    b.pos(1) += Vector3(1.,10.,0.);
+    if (!reference.CheckCfgNotChanged(a, b, err)) FAIL("Wrapped coordinate rejected");
+    b.pos(1,0) += 0.1;
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Displaced atom accepted");
+    b.resize(3);
+    b.type(2) = 0;
+    b.pos(2) = Vector3(3.,0.,0.);
+    if (reference.CheckCfgNotChanged(a, b, err)) FAIL("Extra atom accepted");
+    return true;
+}

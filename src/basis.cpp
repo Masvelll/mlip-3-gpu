@@ -51,7 +51,7 @@ void AnyBasis::ReadBasis(std::ifstream & ifs)
         ERROR("Error reading .mtp file");
     ifs.ignore(2);
     ifs >> size;
-    if (ifs.fail())
+    if (ifs.fail() || size < 1)
         ERROR("Error reading .mtp file");
 
     vals.resize(size);
@@ -329,7 +329,7 @@ void Basis_Chebyshev::Calc(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     vals[0] = scaling * 1;
-    vals[1] = scaling * ksi;
+    if (size > 1) vals[1] = scaling * ksi;
     for (int i = 2; i < size; i++) {
         vals[i] = 2 * ksi * vals[i - 1] - vals[i - 2];
     }
@@ -344,7 +344,7 @@ void Basis_Chebyshev::CalcDers(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     ders[0] = scaling * 0;
-    ders[1] = scaling * mult;
+    if (size > 1) ders[1] = scaling * mult;
     for (int i = 2; i < size; i++) {
         ders[i] = 2 * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
     }
@@ -368,7 +368,7 @@ void RB_Chebyshev::Calc(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     vals[0] = scaling * (1 * (val - max_val)*(val - max_val));
-    vals[1] = scaling * (ksi*(val - max_val)*(val - max_val));
+    if (size > 1) vals[1] = scaling * (ksi*(val - max_val)*(val - max_val));
     for (int i = 2; i < size; i++) {
         vals[i] = 2 * ksi*vals[i - 1] - vals[i - 2];
     }
@@ -383,7 +383,7 @@ void RB_Chebyshev::CalcDers(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     ders[0] = scaling * (0 * (val - max_val)*(val - max_val) + 2 * (val - max_val));
-    ders[1] = scaling * (mult * (val - max_val)*(val - max_val) + 2 * ksi*(val - max_val));
+    if (size > 1) ders[1] = scaling * (mult * (val - max_val)*(val - max_val) + 2 * ksi*(val - max_val));
     for (int i = 2; i < size; i++) {
         ders[i] = 2 * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
     }
@@ -409,7 +409,7 @@ void Basis_Chebyshev_repuls::Calc(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     vals[0] = scaling * 1;
-    vals[1] = scaling * ksi;
+    if (size > 1) vals[1] = scaling * ksi;
     for (int i = 2; i < size; i++) {
         vals[i] = 2 * ksi * vals[i - 1] - vals[i - 2];
     }
@@ -427,7 +427,7 @@ void Basis_Chebyshev_repuls::CalcDers(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     ders[0] = scaling * 0;
-    ders[1] = scaling * mult;
+    if (size > 1) ders[1] = scaling * mult;
     for (int i = 2; i < size; i++) {
         ders[i] = 2 * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
     }
@@ -457,7 +457,7 @@ void RB_Chebyshev_repuls::Calc(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     vals[0] = scaling * (1 * (val - max_val)*(val - max_val));
-    vals[1] = scaling * (ksi*(val - max_val)*(val - max_val));
+    if (size > 1) vals[1] = scaling * (ksi*(val - max_val)*(val - max_val));
     for (int i = 2; i < size; i++) {
         vals[i] = 2 * ksi*vals[i - 1] - vals[i - 2];
     }
@@ -475,7 +475,7 @@ void RB_Chebyshev_repuls::CalcDers(double val)
     double ksi = (2 * val - (min_val + max_val)) / (max_val - min_val);
 
     ders[0] = scaling * (0 * (val - max_val)*(val - max_val) + 2 * (val - max_val));
-    ders[1] = scaling * (mult * (val - max_val)*(val - max_val) + 2 * ksi*(val - max_val));
+    if (size > 1) ders[1] = scaling * (mult * (val - max_val)*(val - max_val) + 2 * ksi*(val - max_val));
     for (int i = 2; i < size; i++) 
         ders[i] = 2 * (mult * vals[i - 1] + ksi * ders[i - 1]) - ders[i - 2];
     

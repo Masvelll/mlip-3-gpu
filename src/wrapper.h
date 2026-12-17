@@ -9,7 +9,8 @@
 
 
 #include "lotf.h"
-#include "cfg_sampling.h"
+#include "active_grade.h"
+#include <memory>
 #include "error_monitor.h"
 #include "external_potential.h"
 
@@ -70,6 +71,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     };
     void SetUpMLIP(const Settings&);    // Initialize object state according to settings
     bool efs_only = false;                  // true if Process() only calculates EFS with MLIP (no ab initio, fitting, sampling, selection, error checking, LOTF or cfg writing)
+    std::unique_ptr<ActiveGrade> active_grade;
     bool pair_forces_only = false;
     int neigh_ago = -1;                     // see SetNeighAge
 #ifdef MLIP_CUDA
@@ -83,6 +85,7 @@ class Wrapper : protected InitBySettings //, public LogWriting
     AnyTrainer* p_learner = nullptr;        // pointer to training object
     CfgSelection* p_selector = nullptr;    // pointer to selecting object
     CfgSampling* p_sampler = nullptr;    // pointer to selecting object
+    ActiveGrade* GradeDirect() const { return active_grade.get(); }
     //! True if this wrapper only calculates EFS with MLIP (no ab initio, fitting, sampling,
     //! selection, error checking, LOTF or cfg writing), so the LAMMPS interface may call
     //! AnyLocalMLIP::CalcEFSLammps directly instead of building a Configuration for Process().

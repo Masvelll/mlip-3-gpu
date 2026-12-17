@@ -45,7 +45,7 @@ struct MtprCudaPot;
 //! fp32: evaluate the sites in FP32 (values and arithmetic within a site; the site energy sum, the
 //! force scatter and all sums over sites stay FP64), with the FP32 block-kernel variants and the FP32
 //! thread-per-site kernel. Errors of ~1e-6 relative in the forces: see fp32_inference_plan.md.
-MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Phost, bool fp32 = false);
+MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Phost, bool fp32 = false, bool sampling = false);
 void         mtpr_cuda_free(MtprCudaPot* p);
 
 //! Pinned host staging for one batch. Inputs (filled by the caller):
@@ -62,6 +62,15 @@ struct MtprCudaHost
     bool list_kept;     //!< off, center, nbr, shift hold the previous batch's list: do not fill them
 };
 
+//! One immutable active set per potential. Return site maxima when the
+//! transposed inverse is supplied, followed by the unscaled sum of site
+//! gradients when energy is set. Mixed states request both.
+struct MtprCudaGrade {
+    const double* inverse;
+    double* result;
+    bool energy;
+};
+
 //! Size the staging buffers for a batch and return pointers to them. `lattice` holds the
 //! 3 lattice vectors as rows. Contents are not preserved across calls, except that with
 //! keep_list the neighbor list (off, center, nbr, shift) of the previous finished batch is
@@ -73,7 +82,8 @@ struct MtprCudaHost
 //! When forces_only is set, finish returns only the force array to the caller.
 MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int natoms,
                             const double lattice[9], double filter_cutoff = 0.0, bool keep_list = false,
-                            double build_cutoff_sq = 0.0, bool forces_only = false);
+                            double build_cutoff_sq = 0.0, bool forces_only = false,
+                            const MtprCudaGrade* grade = nullptr);
 
 //! With build_cutoff_sq > 0 and zero host neighbors, construct a full list
 //! for centers [0, nsites) at the skin radius and submit it. On false the

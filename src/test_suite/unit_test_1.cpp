@@ -415,6 +415,19 @@ bool utest_rbd()
     double r_cut = 5.2;
     double r = 3.5;
 
+    // A one-term basis only has the constant (or cutoff) term.
+    Basis_Chebyshev c1(1., 4., 1);
+    Basis_Chebyshev_repuls cr1(1., 4., 1);
+    RB_Chebyshev rc1(1., 4., 1);
+    RB_Chebyshev_repuls rcr1(1., 4., 1);
+    c1.CalcDers(2.);
+    cr1.CalcDers(0.75);
+    rc1.CalcDers(2.);
+    rcr1.CalcDers(0.75);
+    if (c1.vals[0] != 1 || c1.ders[0] != 0 || cr1.vals[0] != 1 || cr1.ders[0] != 0 ||
+        rc1.vals[0] != 4 || rc1.ders[0] != -4 || rcr1.vals[0] != 9 || rcr1.ders[0] != 0)
+        FAIL("Wrong single-term basis");
+
     Basis_Shapeev bas(r_min, r_cut, basis_function_count);
     bas.CalcDers(r);
 
@@ -525,11 +538,15 @@ bool utest_efsgrad()
 
     mtp.AnyLocalMLIP::CalcStressesGrads(cfg, str_grad2);
 
+    // Applying a strain direction to all bonds at once changes the order
+    // of summation compared with assembling stress from force derivatives.
     for (int i=0; i<str_grad.size1; i++)
         for (int j=0; j<str_grad.size2; j++)
-            for (int k=0; k<str_grad.size3; k++)
-                if (str_grad(i, j, k) != str_grad2(i, j, k))
+            for (int k=0; k<str_grad.size3; k++) {
+                const double expected = str_grad(i, j, k);
+                if (!(fabs(expected - str_grad2(i, j, k)) <= 1.e-13 * (1 + fabs(expected))))
                     FAIL();
+            }
 
     mtp.AnyLocalMLIP::CalcEnergyGrad(cfg, ene_grad2);
 

@@ -6,6 +6,7 @@
 
 
 #include "external_potential.h"
+#include <cmath>
 
 
 using namespace std;
@@ -27,14 +28,22 @@ bool ExternalPotential::CheckCfgNotChanged(Configuration& cfg_vrf, Configuration
         cfg_vrf.AppendToFile(err_fnm + "_inp");
         cfg.AppendToFile(err_fnm + "_out");
         Warning("Atoms count changed after EFS calculation!");
-        answer &= false;
+        return false;  // Atom indices no longer correspond.
     }
+    // A saved fragment has Cartesian positions but no periodic cell.
+    // In a periodic frame allow integer translations of lattice vectors.
+    const bool periodic = cfg_vrf.ghost_inds.empty() && std::abs(cfg_vrf.lattice.det()) > 1.e-12;
+    Matrix3 inverse;
+    if (periodic) inverse = cfg_vrf.lattice.inverse();
     for (int i=0; i<cfg.size(); i++)
     {
-        Vector3 shift((cfg_vrf.pos(i) - cfg.pos(i)) * cfg_vrf.lattice.inverse());   // shift must has components close to 0 or 1
-        if ((fabs(shift[0]) > 1.0e-4 && fabs(shift[0])-1.0 > 1.0e-4) ||
-            (fabs(shift[1]) > 1.0e-4 && fabs(shift[1])-1.0 > 1.0e-4) ||
-            (fabs(shift[2]) > 1.0e-4 && fabs(shift[2])-1.0 > 1.0e-4))
+        Vector3 shift = cfg_vrf.pos(i) - cfg.pos(i);
+        if (periodic) {
+            shift = shift * inverse;
+            for (int a = 0; a < 3; ++a) shift[a] -= std::round(shift[a]);
+        }
+        if (!(std::abs(shift[0]) <= 1.e-4 && std::abs(shift[1]) <= 1.e-4 &&
+              std::abs(shift[2]) <= 1.e-4))
         {
             cfg_vrf.AppendToFile(err_fnm + "_inp");
             cfg.AppendToFile(err_fnm + "_out");

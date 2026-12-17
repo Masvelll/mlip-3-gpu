@@ -2,6 +2,7 @@
 #include "../common/comm.h"
 #include "../wrapper.h"
 #include "../mtpr.h"
+#include "../maxvol_projection.h"
 
 using namespace std;
 
@@ -391,6 +392,31 @@ bool utest_vaspr()
 // "BLAS_test"
 bool utest_blas()
 {
+    // Narrow, partial and full projections on strided rows. Compare each
+    // entry after both intervals, including nonzero output on the first.
+    Array2D packed;
+    for (int m : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 29, 65, 128, 129, 139}) {
+        for (int cols : {1, 5, 6, 11, 12, 19}) {
+            const int stride = 3*cols + 7;
+            vector<double> x(m*stride), y(cols*stride);
+            for (size_t i = 0; i < x.size(); ++i) x[i] = (int(i*7%43)-20) / 17.;
+            for (size_t i = 0; i < y.size(); ++i) y[i] = (int(i*19%67)-34) / 29.;
+            Array2D actual(m, cols), reference(m, cols);
+            actual.set(-3.);
+            for (bool add : {false, true}) {
+                const int offset = add ? 2*cols+1 : 1;
+                const int length = add ? stride-offset : cols;
+                grade_projection::Multiply(x.data()+offset, y.data()+offset,
+                                           actual, packed, stride, length, add);
+                BLAS_M3_equal_M1_mult_M2T(x.data()+offset, y.data()+offset,
+                                          reference.data(), m, cols, length, stride, add);
+                for (int i = 0; i < m*cols; ++i)
+                    if (!(fabs(actual.data()[i]-reference.data()[i]) <= 1.e-12))
+                        FAIL("Incorrect active matrix projection");
+            }
+        }
+    }
+
     if (mpi.rank == 0) 
     {
         double A[6] ={ 1.0,2.0,1.0,-3.0,4.0,-1.0 };

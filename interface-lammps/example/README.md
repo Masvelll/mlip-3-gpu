@@ -1,5 +1,7 @@
 # LAMMPS + MLIP-3 examples
 
+For FP64 MD with extrapolation control, see [active grades and MPI sampling](../../test/active_grade/README.md).
+
 All examples in this directory use the bundled lightweight Cu level-8 potential
 (`pot.almtp`). Run them from this directory after building `lmp_mpi` or
 `lmp_serial` with `interface-lammps/install.sh`.
