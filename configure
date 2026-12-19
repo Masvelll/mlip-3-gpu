@@ -541,7 +541,15 @@ if [ "${gpu}" = 1 ]; then
     elif [ -f "${cudaroot}/include/cuda_runtime.h" ]; then
         cuda_incdir="${cudaroot}/include"
     else
-        cuda_incdir="$(dirname "${cuda_libdir}")/include"
+        cand=$(ls "${cudaroot}"/targets/*/include/cuda_runtime.h 2>/dev/null | sort -V | tail -1)
+        if [ -z "${cand}" ]; then
+            cand=$(ls "${cudaroot}"/../cuda/*/targets/*/include/cuda_runtime.h 2>/dev/null | sort -V | tail -1)
+        fi
+        if [ -n "${cand}" ] && [ -f "${cand}" ]; then
+            cuda_incdir=$(dirname "${cand}")
+        else
+            cuda_incdir="$(dirname "${cuda_libdir}")/include"
+        fi
     fi
     if [ -z "${cuda_incdir}" ] || [ ! -f "${cuda_incdir}/cuda_runtime.h" ]; then
         Halt "could not locate cuda_runtime.h in '${cuda_incdir:-<none>}' (near ${nvcc}); set CUDA_INCDIR=/path/to/cuda/include."
