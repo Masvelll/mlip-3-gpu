@@ -11,14 +11,8 @@ set -eo pipefail
 umask 077
 cd "${SLURM_SUBMIT_DIR:?}"
 load_mlip_env() {
-    if [[ ${SITE:-calc} == custom ]]; then
-        # Use the caller's CUDA, Intel MPI and library paths.
-        return 0
-    elif [[ ${SITE:-calc} == hse ]]; then
-        module load cuda/12.9 intel/oneAPI_2022
-        module load mpi/2021.7.1
-    else
-        source "$HOME/_Maslov/mlip3_gpu/env.sh"
+    if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then
+        source "$MLIP_ENV_SCRIPT"
     fi
 }
 load_mlip_env
@@ -50,7 +44,7 @@ hostname
 echo "CVD=${CUDA_VISIBLE_DEVICES:-unset} JOB_GPUS=${SLURM_JOB_GPUS:-unset}"
 taskset -cp $$
 cp test/gpu/mps/{campaign.py,run.sbatch,replicas.py} "$out"
-if [[ ${SITE:-calc} == calc ]]; then
+if [[ ${MLIP_PIN_CPUS:-1} == 1 ]]; then
     # Narrow the entire runner (daemon included) when the Linux cpuset
     # contains stray cores beyond the Slurm allocation.
     cores=$(PYTHONPATH="$out" python3 -c 'import os, replicas

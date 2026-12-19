@@ -9,7 +9,7 @@ set -eo pipefail
 umask 077
 cd "$SLURM_SUBMIT_DIR"
 S=$PWD/${1:?candidate build}
-source "$HOME/_Maslov/mlip3_gpu/env.sh"
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 export I_MPI_FABRICS=shm I_MPI_PIN=0 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export PYTHONPATH=$PWD/test/gpu/mps
 export MLIP_GPU_LIST_REUSE=1
@@ -34,11 +34,14 @@ int main(int argc, char **argv) {
   return result;
 }
 EOF
-C=/opt/modules/nvidia/cuda/12.9
+read -ra extra_cpp <<<"$(sed -n 's/^CPPFLAGS *+= *//p' "$S/make/config.mk" | sed "s|-Iblas/cblas|-I$S/blas/cblas|g" | tr '\n' ' ')"
+read -ra extra_cxx <<<"$(sed -n 's/^CXXFLAGS *+= *//p' "$S/make/config.mk" | tr '\n' ' ')"
+read -ra syslibs <<<"$(sed -n 's/^INTERFACE_SYSLIB *= *//p' "$S/make/config.mk" | tail -1)"
+cuda_lib=$(sed -n 's/^CUDA_LIBDIR *= *//p' "$S/make/config.mk" | tail -1)
 compile_native_check() {
-  mpicxx -O3 -std=c++11 -DMLIP_MPI -DMLIP_CUDA -DMLIP_INTEL_MKL -I"$MKLROOT/include" -I"$S" -I"$C/include" \
-      "$1" "$S/lib/lib_mlip_interface.a" -L"$MKLROOT/lib" -lmkl_rt -Wl,-rpath,"$MKLROOT/lib" \
-      -L"$C/lib64" -lcudart -Wl,-rpath,"$C/lib64" -ldl -o "$2"
+  mpicxx -O3 -std=c++11 -DMLIP_MPI "${extra_cpp[@]}" "${extra_cxx[@]}" -I"$S" \
+      "$1" "$S/lib/lib_mlip_interface.a" "${syslibs[@]}" \
+      -L"$cuda_lib" -lcudart -Wl,-rpath,"$cuda_lib" -ldl -o "$2"
 }
 compile_native_check driver.cpp parity
 compile_native_check "$S/src/gpu/fallback_test_gpu.cpp" fallback

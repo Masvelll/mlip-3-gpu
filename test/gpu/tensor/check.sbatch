@@ -9,10 +9,9 @@ set -eo pipefail
 umask 077
 cd "$SLURM_SUBMIT_DIR"
 B=$PWD/${1:?candidate tree}/bin
-D=${MLIP_FIT_INPUTS:-$HOME/_Maslov/mlip3_gpu/data}
+D=${MLIP_FIT_INPUTS:?set MLIP_FIT_INPUTS to the benchmark inputs directory}
 fixture=$PWD/test/gpu/tensor/tiny.cfg
-load_env() { if [[ ${SITE:-calc} == calc ]]; then source "$HOME/_Maslov/mlip3_gpu/env.sh"; fi; }
-load_env
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 export I_MPI_FABRICS=shm I_MPI_PIN=0 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export MLIP_GPU_TRAIN_FAST=${FAST_MODE:-1}
 unset MLIP_GPU_TRAIN_TENSOR MLIP_GPU_TRAIN_SLAE_FP32 MLIP_GPU_TRAIN_SLAE_MIB

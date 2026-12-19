@@ -197,22 +197,24 @@ The existing interface does not implement per-atom virial output.
 
 ## Reproduce the benchmark matrix
 
-The site-specific [build job](build.sbatch) compiles MLIP and its LAMMPS
-pair style from an isolated checkout. It links the existing MPI LAMMPS
-objects at each site and records hashes. The campaign uses `baseline/build/lmp`
-for the original binary and CPU checks. Supply `--candidate fast8/build/lmp`
-for the revised binary. You can also use independently built executables.
+The [build job](build.sbatch) compiles MLIP and its LAMMPS pair style from an
+isolated checkout. Set `LAMMPS_MPI` to a prebuilt MPI LAMMPS tree (and
+optionally `MLIP_ENV_SCRIPT`, `MLIP_BLAS`, and `MLIP_GPU_ARCH`); it links the
+existing MPI LAMMPS objects and records hashes. The campaign uses
+`baseline/build/lmp` for the original binary and CPU checks. Supply
+`--candidate fast8/build/lmp` for the revised binary. You can also use
+independently built executables.
 
-[run.sbatch](run.sbatch) runs one Slurm task on one GPU. It defaults to the
-original site's environment. Set `SITE=custom` to use your own loaded
-modules and `SITE=hse` for the second build environment. Set the partition
-and GPU resource request for your cluster. The HSE runs omitted the memory
-directive and used at most ten CPU cores. The helper uses `nvidia-smi`,
-GNU `date`, `tar` and the Intel MPI launcher. It writes one folder per job
-and restart under `results/` in the submission directory.
+[run.sbatch](run.sbatch) runs one Slurm task on one GPU using the caller's
+loaded toolchain (or sources `MLIP_ENV_SCRIPT` if set). Set the partition and
+GPU resource request for your cluster, and set `MLIP_MPS_INPUTS` /
+`MLIP_MPS_CARBON` when running external benchmark cases beyond the bundled
+`cu500` example. Set `MLIP_PIN_CPUS=0` to skip narrowing the cpuset with
+`taskset`. The helper uses `nvidia-smi`, GNU `date`, `tar` and an MPI
+launcher. It writes one folder per job and restart under `results/` in the
+submission directory.
 
 ```bash
-export SITE=custom
 sbatch --gres=gpu:1 -c 4 "$T/run.sbatch" --binary "$LMP" --cases cu500 \
     --precisions fp32,fp64 --modes ne1.c1,ne2.c1,e1.c1,e2.c1,e4.c1,p2.c1 --verify-end
 sbatch --gres=gpu:1 -c 8 "$T/run.sbatch" --cold-batch \
@@ -329,8 +331,8 @@ multiplicities, squares, duplicate seeds, partial tiles and fallback cases.
 
 The [native regression job](native.sbatch) exercises three CUDA entry points
 and the repository's error-injection tests. [sanitize.sbatch](sanitize.sbatch)
-runs CUDA memory and synchronization checks. Both use the first site's build
-environment. The `--parity` runner replays saved frames from a
+runs CUDA memory and synchronization checks. Both use the build configuration
+and link flags from the candidate tree (`make/config.mk`). The `--parity` runner replays saved frames from a
 `--verify-end` run of `si24,si26,tav28` with `fp32,fp64` and `ne1.alt`.
 Pass the original job's `logs.tar.gz` to `--archive`.
 For FP64 tiles on A100 or H200, add `--tiled-fp64` to the parity command.

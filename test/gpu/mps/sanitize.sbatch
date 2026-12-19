@@ -11,7 +11,7 @@ set -eo pipefail
 umask 077
 cd "$SLURM_SUBMIT_DIR"
 exe=$(realpath "${1:?candidate binary path}")
-source "$HOME/_Maslov/mlip3_gpu/env.sh"
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 out="$PWD/results/sanitizer-$SLURM_JOB_ID"
 mkdir -p "$out"
 export PYTHONPATH="$PWD/test/gpu/mps"

@@ -1,20 +1,18 @@
 #!/bin/bash
-#SBATCH --partition=AMD9554-common
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --mem=18G
 #SBATCH --time=00:20:00
 #SBATCH --output=tbuild-%j.out
+# Supply the CPU partition via sbatch (optional: MLIP_ENV_SCRIPT).
 set -eo pipefail
 umask 077
 cd "$SLURM_SUBMIT_DIR"
 S=$PWD/${1:?configured MLIP tree}
 D=$PWD/${2:?benchmark directory}
 arch=${3:-80}
-load_env() { if [[ ${SITE:-calc} == calc ]]; then source "$HOME/_Maslov/mlip3_gpu/env.sh"; fi; }
-load_env
-C=$(dirname "$(dirname "$(command -v nvcc)")")
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 scripts=$PWD/test/gpu/tensor
 profile=()
 mkdir "$D"
@@ -38,8 +36,12 @@ flags=(-O3 -std=c++14 -Xcompiler -fPIC -I"$S/src" -I"$S/src/gpu")
 for sm in ${arch//,/ }; do flags+=(-gencode arch=compute_$sm,code=sm_$sm); done
 nvcc "${flags[@]}" "${profile[@]}" -c profile.cu -o bin/profile.o
 cuobjdump -sass bin/profile.o | awk '/Function :/ {fn=$NF} /[DH]MMA/ {count[fn]++} END {for(f in count) print "MMA",f,count[f]}' | cut -c1-180
-cflags=(-O3 -std=c++11 -DMLIP_MPI -DMLIP_CUDA -DMLIP_INTEL_MKL -I"$MKLROOT/include" -I"$S/src" -I"$C/include")
-libs=("$S/lib/lib_mlip_interface.a" -L"$MKLROOT/lib" -lmkl_rt -Wl,-rpath,"$MKLROOT/lib" -L"$C/lib64" -lcudart -Wl,-rpath,"$C/lib64" -ldl)
+read -ra extra_cpp <<<"$(sed -n 's/^CPPFLAGS *+= *//p' "$S/make/config.mk" | sed "s|-Iblas/cblas|-I$S/blas/cblas|g" | tr '\n' ' ')"
+read -ra extra_cxx <<<"$(sed -n 's/^CXXFLAGS *+= *//p' "$S/make/config.mk" | tr '\n' ' ')"
+read -ra syslibs <<<"$(sed -n 's/^INTERFACE_SYSLIB *= *//p' "$S/make/config.mk" | tail -1)"
+cuda_lib=$(sed -n 's/^CUDA_LIBDIR *= *//p' "$S/make/config.mk" | tail -1)
+cflags=(-O3 -std=c++11 -DMLIP_MPI "${extra_cpp[@]}" "${extra_cxx[@]}" -I"$S/src")
+libs=("$S/lib/lib_mlip_interface.a" "${syslibs[@]}" -L"$cuda_lib" -lcudart -Wl,-rpath,"$cuda_lib" -ldl)
 for src in slae grad; do
     mpicxx "${cflags[@]}" -DTEST_HEADER="\"gpu/${src}_test_gpu.cpp\"" \
         "$scripts/main.cpp" bin/profile.o "${libs[@]}" -o bin/"$src"

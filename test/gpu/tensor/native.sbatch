@@ -1,49 +1,36 @@
 #!/bin/bash
-#SBATCH --partition=AMD9554-common
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=10
 #SBATCH --time=00:20:00
 #SBATCH --output=tbuild-%j.out
-# Supply a clean, separate MLIP source directory as the first argument.
+# Supply the CPU partition via sbatch and a clean, separate MLIP source
+# directory as $1 (optional: $2 GPU arch list, MLIP_ENV_SCRIPT, MLIP_BLAS).
 set -eo pipefail
 umask 077
 cd "$SLURM_SUBMIT_DIR"
 S=$PWD/${1:?isolated MLIP tree}
-load_env() {
-    if [[ ${SITE:-calc} == hse ]]; then
-        module load cuda/12.9 intel/oneAPI_2022
-        module load mpi/2021.7.1
-    elif [[ ${SITE:-calc} == calc ]]; then
-        source "$HOME/_Maslov/mlip3_gpu/env.sh"
-    fi
-}
-load_env
-C=$(dirname "$(dirname "$(command -v nvcc)")")
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 cd "$S"
 export MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-if [[ ${SITE:-calc} == hse ]]; then
-    config=(--blas=embedded --gpu=sm_90)
-    blas=(-lgfortran)
-    extra=(-Iblas/cblas)
-else
-    config=(--blas=mkl "--gpu=${2:-sm_80,sm_89}")
-    blas=(-L"$MKLROOT/lib" -lmkl_rt -Wl,-rpath,"$MKLROOT/lib")
-    extra=(-DMLIP_INTEL_MKL -I"$MKLROOT/include")
-fi
+blas="${MLIP_BLAS:-$([[ -n ${MKLROOT:-} ]] && echo mkl || echo embedded)}"
 date -Is
 nvcc --version
 mpicxx -show
-./configure --compiler=gnu "${config[@]}"
+./configure --compiler=gnu --blas="$blas" "--gpu=${2:-sm_80,sm_89}"
 grep -Eq '^USE_MPI *= *1' make/config.mk
+read -ra extra_cpp <<<"$(sed -n 's/^CPPFLAGS *+= *//p' make/config.mk | tr '\n' ' ')"
+read -ra extra_cxx <<<"$(sed -n 's/^CXXFLAGS *+= *//p' make/config.mk | tr '\n' ' ')"
+read -ra syslibs <<<"$(sed -n 's/^INTERFACE_SYSLIB *= *//p' make/config.mk | tail -1)"
+cuda_lib=$(sed -n 's/^CUDA_LIBDIR *= *//p' make/config.mk | tail -1)
 make -j"$SLURM_CPUS_PER_TASK" mlp libinterface-gpu >build_train.log 2>&1 || { tail -50 build_train.log; exit 1; }
 cuobjdump -sass obj/gpu/mtpr_cuda_train.o | awk '
 /arch = sm_/ {arch=$NF}
 /Function :/ {fn=$NF}
 /[DH]MMA/ && fn ~ /jac_contract/ {count[arch,$2]++}
 END {for(f in count) {split(f,k,SUBSEP); print "MMA",k[1],k[2],count[f]}}'
-cflags=(-O3 -std=c++11 -DMLIP_MPI -DMLIP_CUDA -Isrc -I"$C/include" "${extra[@]}")
-libs=(lib/lib_mlip_interface.a "${blas[@]}" -L"$C/lib64" -lcudart -Wl,-rpath,"$C/lib64" -ldl)
+cflags=(-O3 -std=c++11 -DMLIP_MPI "${extra_cpp[@]}" "${extra_cxx[@]}" -Isrc)
+libs=(lib/lib_mlip_interface.a "${syslibs[@]}" -L"$cuda_lib" -lcudart -Wl,-rpath,"$cuda_lib" -ldl)
 for src in slae grad; do
     mpicxx "${cflags[@]}" -DTEST_HEADER="\"gpu/${src}_test_gpu.cpp\"" \
         "$SLURM_SUBMIT_DIR/test/gpu/tensor/main.cpp" "${libs[@]}" -o bin/"$src"

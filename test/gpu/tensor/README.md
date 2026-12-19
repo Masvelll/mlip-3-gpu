@@ -175,18 +175,20 @@ g++ -std=c++11 -O3 -Isrc -Iblas/cblas "$T/post_test.cpp" \
 
 ### Slurm runs
 
-The benchmark jobs assume Linux, one GPU per job, Intel MPI with fork
-bootstrap, MKL, CUDA, `taskset` and the scheduler's CPU affinity settings.
-Load the toolchain in the submitting shell and export `SITE=custom`.
-Choose the CPU and GPU partitions and GPU resource request for the cluster.
-The scripts also retain the site presets used to collect these results.
-The second site's `SITE=hse` preset builds with embedded BLAS and supports
-the synthetic quartz kernel comparison.
+The benchmark jobs assume Linux, one GPU per job, MPI, CUDA, `taskset` and
+the scheduler's CPU affinity settings. Load the toolchain in the submitting
+shell (or set `MLIP_ENV_SCRIPT` to a shell snippet that loads your modules),
+and optionally set `MLIP_BLAS` (`mkl` when `MKLROOT` is set, otherwise
+`embedded`). Choose the CPU and GPU partitions and GPU resource request for
+your cluster.
 
 Set `MLIP_FIT_INPUTS` to the absolute path of a directory containing two
 compatible, initialized potentials named `cn16.mtp` and `init.mtp`, small
 and representative training sets named `sub4.cfg` and `sub96.cfg`, and a
 larger file named `train_short.cfg` with at least 16 other configurations.
+For the synthetic quartz kernel comparison (`QUARTZ=1` in `bench.sbatch`),
+set `MLIP_QUARTZ_INPUTS` to the directory containing `sio*.mtp` and
+`quartz_relaxed_2x.data`.
 Use text CFGs with the id, type and three Cartesian positions first in
 `AtomData`. These data are external. The measured inputs are identified
 by SHA-256 in the [manifest](results/manifest.json).
@@ -196,7 +198,6 @@ first. The example uses an sm_80 GPU. Use fresh directories. Set
 `CPU_PARTITION`, `GPU_PARTITION` and `GPU_RESOURCE` in your shell.
 
 ```bash
-export SITE=custom
 T=test/gpu/tensor
 mkdir -p bench/reference bench/candidate
 git archive fcef831 | tar -xf - -C bench/reference

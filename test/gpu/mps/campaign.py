@@ -23,17 +23,8 @@ CASES = dict(c990=(1, 12000), c7920=(2, 1800), c26730=(3, 520),
              quartz18=(6, 420), quartz20=(6, 300), quartz22=(6, 200),
              quartz24=(6, 125), quartz26=(6, 60))
 CARBON_CASES = {"c990", "c7920", "c26730"}
-W = Path.home() / "_Maslov/mlip2paper_bench"
-PAPER = W / "paper_fp32_tables_b9beadb_20261113/inputs"
-CARBON = W / "diamond_l12_rtx_20261113/recommended"
-
-
-if os.environ.get("SITE") == "hse":
-    PAPER = Path.home() / "paper_b9beadb_hse_20261114/inputs"
-    CARBON = Path.cwd() / "bench/carbon"
-
-PAPER = Path(os.environ.get("MLIP_MPS_INPUTS", PAPER)).resolve()
-CARBON = Path(os.environ.get("MLIP_MPS_CARBON", CARBON)).resolve()
+PAPER = Path(os.environ.get("MLIP_MPS_INPUTS", Path.cwd() / "bench/inputs")).resolve()
+CARBON = Path(os.environ.get("MLIP_MPS_CARBON", Path.cwd() / "bench/carbon")).resolve()
 COPPER = Path(os.environ.get("MLIP_MPS_CU", "interface-lammps/example/pot.almtp")).resolve()
 
 

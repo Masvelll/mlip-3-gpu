@@ -11,7 +11,7 @@ umask 077
 cd "$SLURM_SUBMIT_DIR"
 candidate=${1:?candidate}
 reference=${2:?reference}
-if [[ ${SITE:-calc} == calc ]]; then source "$HOME/_Maslov/mlip3_gpu/env.sh"; fi
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then source "$MLIP_ENV_SCRIPT"; fi
 export I_MPI_FABRICS=shm I_MPI_PIN=0 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 nvidia-smi --query-gpu=name,driver_version --format=csv
 sha256sum "$candidate" test/gpu/mps/list_check.py

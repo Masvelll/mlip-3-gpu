@@ -1,30 +1,22 @@
 #!/bin/bash
 #SBATCH --job-name=mlip-mps-build
-#SBATCH --partition=AMD9554-common
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=24G
 #SBATCH --time=00:20:00
 #SBATCH --output=build-%j.out
-# Run from the experiment directory on calc with an isolated source tree as $1.
+# Run from the experiment directory with an isolated source tree as $1.
+# Supply the CPU partition via sbatch and set LAMMPS_MPI to a prebuilt MPI
+# LAMMPS tree (optional: MLIP_ENV_SCRIPT, MLIP_BLAS, MLIP_GPU_ARCH).
 set -eo pipefail
 umask 077
 cd "${SLURM_SUBMIT_DIR:?}"
 S="$PWD/${1:?relative source directory}"
-if [[ ${SITE:-calc} == hse ]]; then
-    module load cuda/12.9 intel/oneAPI_2022
-    module load mpi/2021.7.1
-    C=$(dirname "$(dirname "$(which nvcc)")")
-    L=$HOME/paper_b9beadb_hse_20261114/lammps
-    config=(--blas=embedded --gpu=sm_90)
-    libs=(-lgfortran)
-else
-    source "$HOME/_Maslov/mlip3_gpu/env.sh"
-    L="${LAMMPS_MPI:-$HOME/_Maslov/mlip2paper_bench/lammps_u1_mpi}"
-    C=/opt/modules/nvidia/cuda/12.9
-    test "$(git -C "$L" rev-parse HEAD)" = 26e5f79b4e5aa77b65fc4fbf314b206bf0530b45
-    config=(--blas=mkl --gpu=sm_80,sm_89,sm_90)
-    libs=(-L"$MKLROOT/lib" -lmkl_rt -Wl,-rpath,"$MKLROOT/lib")
+if [[ -n ${MLIP_ENV_SCRIPT:-} ]]; then
+    source "$MLIP_ENV_SCRIPT"
 fi
+L="${LAMMPS_MPI:?set LAMMPS_MPI to a prebuilt MPI LAMMPS source tree}"
+blas="${MLIP_BLAS:-$([[ -n ${MKLROOT:-} ]] && echo mkl || echo embedded)}"
+gpu_arch="${MLIP_GPU_ARCH:-sm_80,sm_89,sm_90}"
 cmp "$S/interface-lammps/LAMMPS/USER-MLIP/pair_MLIP.h" "$L/src/pair_MLIP.h"
 cd "$S"
 mkdir -p build
@@ -32,8 +24,10 @@ date -Is
 sha256sum src/gpu/mtpr_cuda.cu
 nvcc --version
 mpicxx -show
-./configure --compiler=gnu "${config[@]}"
+./configure --compiler=gnu --blas="$blas" --gpu="$gpu_arch"
 grep -Eq '^USE_MPI *= *1' make/config.mk
+read -ra libs <<<"$(sed -n 's/^INTERFACE_SYSLIB *= *//p' make/config.mk | tail -1)"
+cuda_lib=$(sed -n 's/^CUDA_LIBDIR *= *//p' make/config.mk | tail -1)
 make -j"$SLURM_CPUS_PER_TASK" libinterface-gpu >build/make.log 2>&1 || { tail -60 build/make.log; exit 1; }
 nm lib/lib_mlip_interface.a > build/library_symbols.txt
 grep -q ' U MPI_Comm_split_type' build/library_symbols.txt
@@ -45,8 +39,8 @@ for object in "$L"/src/Obj_mpi/*.o; do
     [[ "$object" == */pair_MLIP.o ]] || objects+=("$object")
 done
 mpicxx -O3 -g "${objects[@]}" build/pair_MLIP.o lib/lib_mlip_interface.a \
-    "${libs[@]}" -L"$C/lib64" -lcudart -ldl \
-    -Wl,-rpath,"$C/lib64" -o build/lmp
+    "${libs[@]}" -L"$cuda_lib" -lcudart -ldl \
+    -Wl,-rpath,"$cuda_lib" -o build/lmp
 timeout 60 build/lmp -h > build/help.txt
 ldd build/lmp > build/linkage.txt
 if grep 'not found' build/linkage.txt; then exit 1; fi
