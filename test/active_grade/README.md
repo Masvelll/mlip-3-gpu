@@ -104,7 +104,7 @@ selection and never updates that matrix during fixed-state MD.
   use `MLIP_LAMMPS_DIRECT=0 MLIP_ACTIVE_DIRECT=1`. The default GNU build
   also supports [disabling runtime AVX dispatch](../../INSTALL.md).
   Set `MLIP_GPU_DEVICE_LIST=1` to request GPU-built neighbor lists under the usual
-  standalone atomic pair restrictions. The opt-in fast arithmetic of
+  standalone atomic pair restrictions. The fast arithmetic of
   `MLIP_GPU_INFER_FAST` is disabled during extrapolation control.
 
 ## Verification

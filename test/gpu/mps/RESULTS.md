@@ -1,6 +1,8 @@
 # MLIP on one GPU with CUDA MPS
 
-Measurements from December 2026 on the `perf/mps-chain-layout` branch.
+Measurements from December 2026 (originally run on `perf/mps-chain-layout`,
+now merged into `main`). On `main`, `MLIP_GPU_INFER_FAST=1` is enabled by
+default for FP64 on sm_80+ while FP32 keeps the original kernels by default.
 [Commands, dependencies and controls](README.md) · [Timings](results/performance.csv) ·
 [CPU checks](results/accuracy.csv) · [Frame replay](results/parity.csv) · [NVE energy](results/energy.csv) ·
 [Job arguments and hashes](results/manifest.json) · [Training](../tensor/RESULTS.md) ·
@@ -16,7 +18,7 @@ On 13,824 Si atoms with the level-26 Si–O model, one process at the
 original FP32 precision reached 109.71 steps/s on A100 and 67.68 on
 RTX 4500 Ada. These are **3.28× and 2.85×** the original rates. They
 require `MLIP_GPU_INFER_FAST=1`, which changes floating-point order.
-The branch defaults gave 1.35× and 1.68×. There was little benefit
+The default FP32 kernels gave 1.35× and 1.68×. There was little benefit
 from adding MPS to the original large-model workloads.
 
 **For a batch of short, independent simulations, start with four MPS clients.**
@@ -424,7 +426,7 @@ tables. These checks cover tight memory and one-entry tables.
 
 The `fast8` build (`67f5a00`, job 188870) evaluates angular derivatives
 with Horner's rule and infers lower moments using tensor traces. The
-[implementation guide](README.md#cuda-changes-in-this-branch) gives
+[implementation guide](README.md#cuda-inference-optimizations) gives
 the other changes, including thread counts. These tests use **one
 process without MPS**. Each cell gives median LAMMPS loop steps/s for
 the original (`fcef831`), revised default and `MLIP_GPU_INFER_FAST=1`.
@@ -481,7 +483,7 @@ five repeats of 212, 102 or 51 steps.
 Disabling tiles via `MLIP_GPU_CHAIN_TILE=0` in the revised binary brought
 all six FP32 rates back within 0.3% of the original. On A100 the FP64
 kernel uses tiles too. On Ada FP64 uses longest-first rows with contiguous
-terms. The [implementation notes](README.md#cuda-changes-in-this-branch)
+terms. The [implementation notes](README.md#cuda-inference-optimizations)
 explain the thresholds and opt-outs.
 
 Si here is pure crystalline silicon under the Si–O model. Jobs 188369

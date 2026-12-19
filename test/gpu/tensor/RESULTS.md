@@ -10,7 +10,9 @@ On 320 configurations with the FP64 L24 model on A100, the selected
 build cut training from **304.25 to 150.61 seconds (2.02×)** with identical
 model files in all three repeats. `MLIP_GPU_TRAIN_FAST=1` took **84.94
 seconds (3.58×)**. It changed the fitted file. The largest change in a
-held-out force component was 0.000672 eV/Å. Both modes are opt-in. Check
+held-out force component was 0.000672 eV/Å. Ordered mode is now the default on
+`main` (`MLIP_GPU_TRAIN_FAST=0` restores the original sweeps), while
+`MLIP_GPU_TRAIN_FAST=1` remains opt-in. Check
 the predictions on representative data before adopting the faster arithmetic.
 
 **Tensor Cores helped most during training.** In an earlier matched

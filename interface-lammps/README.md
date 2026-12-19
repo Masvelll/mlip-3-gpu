@@ -77,6 +77,14 @@ pair_coeff * *
   FP32, sums over atoms in FP64). For FP32 relaxations, use `min_style fire`
   (not `min_style cg`); use FP64 for tight relaxations, finite differences, or
   active-learning `extrapolation_control=true`.
+- On compute capability 8.0+, FP64 GPU MD enables the fast kernels by default
+  (`MLIP_GPU_INFER_FAST=0` restores the original kernels), while
+  `precision=fp32` keeps the original kernels by default
+  (`MLIP_GPU_INFER_FAST=1` opts in for large potentials). Set
+  `MLIP_GPU_DEVICE_LIST=1` for GPU-built neighbor lists on standalone atomic
+  systems (see [../test/gpu/README.md](../test/gpu/README.md)).
+- Add `extrapolation_control=true` (FP64) for fused CPU/GPU active grading
+  (see [../test/active_grade/README.md](../test/active_grade/README.md)).
 - For multi-GPU MPI runs, use one MPI rank per GPU.
 
 Ready-to-run CPU, GPU FP64, and GPU FP32 input scripts using a bundled Cu

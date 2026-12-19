@@ -76,7 +76,7 @@ On the tested A100 node, Slurm numbers each physical core with two thread
 IDs and Linux exposes one. The launcher checks the mapped IDs against the
 allowed mask before pinning any worker.
 
-## CUDA changes in this branch
+## CUDA inference optimizations
 
 With tiled rows, the host sorts independent targets by row length within
 each dependency level. It interleaves groups of 16 targets in both
@@ -115,11 +115,12 @@ The defaults use tiles for FP32 on sm_80 and newer from 4,096 product terms
 and FP64 on sm_80 and sm_90 from 32,768 terms. FP64 on sm_89 uses contiguous rows in
 longest-first order from 32,768 terms. Elsewhere the original call-size
 policy applies. These settings affect CUDA inference. The
-[training experiments](../tensor/README.md) use separate opt-in flags.
+[training guide](../tensor/README.md) documents the separate training flags.
 Force accumulation across sites still uses atomics. Results on identical
 coordinates and stability over a trajectory are separate tests.
 
-The optional fast path uses powers of the unit bond vector and factors
+The fast path (`MLIP_GPU_INFER_FAST=1`, default for FP64 on sm_80+ and opt-in
+for FP32) uses powers of the unit bond vector and factors
 the reciprocal distance into the radial and angular derivatives. For
 complete polynomial bases, [Horner's rule](../../../src/gpu/mtpr_horner.h)
 calculates the polynomial and its derivatives together. On larger bases

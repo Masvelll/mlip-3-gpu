@@ -1,7 +1,10 @@
 # Experiments with CUDA training and Tensor Cores
 
-See the [timings and accuracy measurements](RESULTS.md). The new training
-paths are **opt-in**. Run the initial comparison in FP64. Use separate
+See the [timings and accuracy measurements](RESULTS.md). Ordered mode
+(`MLIP_GPU_TRAIN_FAST=ordered`) is the **default** and preserves the original
+arithmetic and reductions (`MLIP_GPU_TRAIN_FAST=0` restores the original
+sweeps); the faster arithmetic and Tensor Core paths (`MLIP_GPU_TRAIN_FAST=1`)
+are **opt-in**. Run the initial comparison in FP64. Use separate
 output files for each fit and compare predictions on configurations that
 represent the intended use of the potential. Changing the arithmetic can
 change the result even when the optimizer reaches the same stopping step.

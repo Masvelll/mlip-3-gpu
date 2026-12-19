@@ -2,11 +2,13 @@
 
 For FP64 MD with extrapolation control, see [active grades and MPI sampling](../active_grade/README.md).
 
-The comparison starts at `fcef831` and uses the MD code in `ab72c52`
-(`final9`) and fitting code in `b84a4e7` (`train10`) on `perf/mps-chain-layout`.
-The latter commit also contains the selected MD code. Rebuild the library,
-LAMMPS pair style and `mlp` from this branch. See [installation](../../INSTALL.md),
-[MD commands](mps/README.md) and [fitting commands](tensor/README.md).
+The benchmarks below compare the `v1.0.0` baseline (`fcef831`) against the MD
+code (`ab72c52`, `final9`) and fitting code (`b84a4e7`, `train10`) now merged
+into `main`. On `main`, `MLIP_GPU_TRAIN_FAST=ordered` and FP64
+`MLIP_GPU_INFER_FAST=1` (on `sm_80+`) are enabled by default. Rebuild the
+library, LAMMPS pair style and `mlp` after updating. See
+[installation](../../INSTALL.md), [MD commands](mps/README.md) and
+[fitting commands](tensor/README.md).
 
 ## Which settings to start with
 
@@ -42,8 +44,10 @@ for individual job IDs, CPU checks, memory, energy and the full timing matrix.
 | H200 NVL, same batch, earlier run | 26.23 s serial | **7.62 s** with MPS | Eight clients on the original code |
 | A100, 3,600 steps, 26,730 C atoms, FP32 | 17.26 s | **7.48 s** | One rank, local CPU cores, fast arithmetic, device list, skin 3.5 → 1 Å |
 | RTX 4500 Ada, same trajectory | 22.49 s | **9.78 s** | One rank and the same skin change |
-| A100, Si–O L26 on 13,824 Si atoms, FP32 | 33.40 steps/s | 45.16 default, **109.71** fast | One rank with the standard neighbor list |
-| RTX 4500 Ada, same Si cell | 23.76 steps/s | 39.85 default, **67.68** fast | Same settings |
+| A100, Si–O L26 on 13,824 Si atoms, FP64 | 22.28 steps/s | **73.78** default *(29.71 with `INFER_FAST=0`)* | One rank, standard neighbor list (`MLIP_GPU_INFER_FAST=1` default for FP64) |
+| RTX 4500 Ada, same Si cell, FP64 | 5.71 steps/s | **18.67** default *(9.60 with `INFER_FAST=0`)* | Same settings |
+| A100, Si–O L26 on 13,824 Si atoms, FP32 | 33.40 steps/s | 45.16 default, **109.71** opt-in fast | One rank with the standard neighbor list |
+| RTX 4500 Ada, same Si cell, FP32 | 23.76 steps/s | 39.85 default, **67.68** opt-in fast | Same settings |
 
 For the larger carbon trajectory, eight ranks with MPS took 7.61 s on
 the local A100 run and 9.95 s on RTX. Another A100 allocation with the
@@ -59,13 +63,13 @@ final report. The last column compares fast and original predictions on
 16 held-out configurations. See the [fitting results](tensor/RESULTS.md)
 for the validation errors against labels and optimizer traces.
 
-| GPU, training set and precision | Original | Ordered | Fast | Max fast force change |
+| GPU, training set and precision | Original | Ordered (default) | Fast (opt-in) | Max fast force change |
 |---|---:|---:|---:|---:|
 | A100, 320 configurations, FP64 | 304.25 s | **150.61 s** | **84.94 s** | 0.000672 eV/Å |
 | A100, 96 configurations, FP64 | 87.52 s | 45.97 s | 27.35 s | 0.00000292 eV/Å |
 | RTX 4500 Ada, 96 configurations, FP32 derivatives | 72.07 s | 41.92 s | 25.75 s | 0.00248 eV/Å |
 
-Ordered mode gave **2.02×** on the larger fit and preserved model files
+Ordered mode (now the default) gave **2.02×** on the larger fit and preserved model files
 and printed loss sequences in all nine ordered runs. Fast mode gave
 **3.58×** on that fit and changed the model. The RTX row
 uses both `--gpu_precision=fp32` and `MLIP_GPU_TRAIN_SLAE_FP32=1`.

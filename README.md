@@ -1,5 +1,10 @@
 # MLIP-3 GPU
 
+[![CI](https://github.com/Masvelll/mlip-3-gpu/actions/workflows/ci.yml/badge.svg)](https://github.com/Masvelll/mlip-3-gpu/actions/workflows/ci.yml)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.03837-b31b1b.svg)](https://arxiv.org/abs/2612.03837)
+[![Release](https://img.shields.io/github/v/release/Masvelll/mlip-3-gpu)](https://github.com/Masvelll/mlip-3-gpu/releases)
+[![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD_2--Clause-blue.svg)](LICENSE)
+
 MLIP-3 GPU adds CUDA acceleration (and optimized CPU fast paths) to **MLIP-3**
 for fitting Moment Tensor Potentials (MTPs) and running molecular dynamics in
 LAMMPS. Use the `mlp` executable to train and evaluate potentials, or build the
@@ -8,16 +13,14 @@ NVIDIA GPU execution in FP64 or opt-in mixed precision (`fp32`).
 
 ## Performance highlights
 
-Summary results from the [MTP-GPU preprint](https://arxiv.org/abs/2612.03837):
-
 | Benchmark | Result | Setup |
 |---|---|---|
-| **GPU MD vs. MTP-Kokkos** | **2–3× faster** | Level-16 metals, A100 / H200 (FP64) |
-| **Mixed-precision MD (`fp32` vs. `fp64`)** | **~1.5× / ~7× faster** | A100 & H200 / RTX 4500 Ada |
-| **MD throughput** | **550 ns/day** *(260 ns/day)* | 1,000 atoms, level 12, 1× H200 *(1× RTX 4500 Ada)* |
-| **Full level-24 training** | **~49× faster** *(3.37 vs. 165.71 min)* | 1× H200 (`fp32`) vs. original MLIP-3 on 64-core EPYC |
+| **GPU MD vs. MTP-Kokkos** | **2–6× faster** | Level-16 metals, A100 / H200 (FP64) |
+| **Mixed-precision MD (`fp32` vs. `fp64`)** | **~1.5× / ~3.5× faster** | A100 & H200 / RTX 4500 Ada |
+| **MD throughput** | **709 ns/day** *(446 ns/day)* | 990 C atoms, level 12, 1× H200 *(1× RTX 4500 Ada)*, `fp32` |
+| **Full level-24 training** | **~162× faster** *(1.02 vs. 165.71 min)* | 1× H200 (`fp32`) vs. original MLIP-3 on 64-core EPYC |
 
-*Numbers from [arXiv:2612.03837](https://arxiv.org/abs/2612.03837); hardware and implementation configurations differ across baselines.*
+*See [arXiv:2612.03837](https://arxiv.org/abs/2612.03837) for paper benchmarks and [test/gpu/README.md](test/gpu/README.md) for settings and additional measurements.*
 
 ## Requirements
 
@@ -58,10 +61,14 @@ Add `--gpu_precision=fp32` for mixed-precision GPU training. Run `make test` to
 verify your build, and see [test/examples/](test/examples/) for more `mlp`
 commands (EFS evaluation, relaxation, active learning).
 
-On this experiment branch, [GPU training options](test/gpu/tensor/README.md)
-include exact reuse of duplicate BFGS evaluations and opt-in Tensor Core
-derivatives. See [training benchmarks](test/gpu/tensor/RESULTS.md) for
-end-to-end times and the effect on fitted potentials.
+GPU training defaults to `MLIP_GPU_TRAIN_FAST=ordered` (exact reuse of
+duplicate BFGS evaluations, cached checkpoint index lists, and packed moment
+chains, matching the original fitted potentials; set `MLIP_GPU_TRAIN_FAST=0`
+to restore the original sweeps). Opt-in `MLIP_GPU_TRAIN_FAST=1` enables faster
+arithmetic and sparse CUDA / Tensor Core linear derivatives. See the
+[GPU training options](test/gpu/tensor/README.md) and
+[training benchmarks](test/gpu/tensor/RESULTS.md) for end-to-end times and the
+effect on fitted potentials.
 
 ### 2. Run molecular dynamics in LAMMPS
 
@@ -83,6 +90,10 @@ pair_coeff * *
 
 Omit `gpu=true` for CPU evaluation, or append `precision=fp32` for
 mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
+On compute capability 8.0+, FP64 GPU MD enables the fast kernels by default
+(`MLIP_GPU_INFER_FAST=0` restores the original kernels), while `precision=fp32`
+keeps the original kernels by default (`MLIP_GPU_INFER_FAST=1` opts in for
+large potentials).
 
 For MD with an active set, add `extrapolation_control=true` in FP64.
 See [CPU and GPU grading](test/active_grade/README.md) for MPI output
@@ -101,7 +112,7 @@ moment-chain optimizations.
 
 ## Documentation
 
-- [One-GPU MD and fitting recommendations](test/gpu/README.md) — settings, measured speedups and limitations of this branch
+- [One-GPU MD and fitting recommendations](test/gpu/README.md) — settings, measured speedups, and limitations
 - [INSTALL.md](INSTALL.md) — full build, compiler, BLAS, MPI, CUDA, and LAMMPS instructions
 - [interface-lammps/README.md](interface-lammps/README.md) — LAMMPS interface options and supported targets
 - [interface-lammps/example/README.md](interface-lammps/example/README.md) — minimal LAMMPS MD examples
