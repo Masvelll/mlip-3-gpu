@@ -158,7 +158,9 @@ def run(scratch):
     for rep in range(1,args.repeats+1):
         for mode in modes if rep%2 else modes[::-1]:
             env = {k:v for k,v in os.environ.items() if not k.startswith("MLIP_")}
-            env.update(MLIP_GPU_TRAIN_TIMING="1", MLIP_TRAIN_TIMING="1")
+            # Ordered is the default of mlp train. Modes that do not name a
+            # setting are the original sweeps.
+            env.update(MLIP_GPU_TRAIN_TIMING="1", MLIP_TRAIN_TIMING="1", MLIP_GPU_TRAIN_FAST="0")
             if mode == "global":
                 env["MLIP_GPU_TRAIN_WS"] = "global"
             if mode in ("fast", "peer", "noreuse", "bfgs", "plain", "control", "sparse", "mma", "angular", "linear"):

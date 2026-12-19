@@ -722,7 +722,8 @@ void MTPR_trainer::NonLinOptimize(std::vector<Configuration>& training_set, int 
     // local contribution. Retain the usual MPI reductions and BFGS updates.
     // The alternate precision diagnostic overwrites both, so opt out then.
     const char* fast_env = std::getenv("MLIP_GPU_TRAIN_FAST");
-    const bool fast = fast_env && (std::strcmp(fast_env, "1") == 0 || std::strcmp(fast_env, "ordered") == 0);
+    // Unset means ordered. See MLIP_GPU_TRAIN_FAST in gpu/mtpr_cuda_train.cu.
+    const bool fast = !fast_env || std::strcmp(fast_env, "1") == 0 || std::strcmp(fast_env, "ordered") == 0;
     const char* reuse_env = std::getenv("MLIP_GPU_TRAIN_REUSE");
     int reuse = use_gpu && (reuse_env ? std::atoi(reuse_env) == 1 : fast) && prec_check <= 0;
 #ifdef MLIP_MPI

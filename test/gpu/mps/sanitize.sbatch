@@ -27,6 +27,8 @@ if [[ ${CHECK_TABLES:-0} == 1 ]]; then
     # may not fit together. Auto mode begins with a shared kernel.
     cases=(si18:fp32 si18:fp64 si24:fp64 si26:fp64 c990:fp32 c990:fp64)
 fi
+# Unset selects the original kernels here, as the expectations below assume.
+export MLIP_GPU_INFER_FAST=${MLIP_GPU_INFER_FAST:-0}
 for test in "${cases[@]}"; do
     model=${test%:*}
     precision=${test#*:}

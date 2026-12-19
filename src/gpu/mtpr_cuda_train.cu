@@ -38,8 +38,9 @@
  *     MLIP_GPU_TRAIN_FAST=1         opt in to precomputed powers, packed chains, Horner evaluation
  *                                   and fast linear fitting. Changes floating-point order.
  *                                   Also caches checkpoint index lists and repeated evaluations.
- *     MLIP_GPU_TRAIN_FAST=ordered  cache the original coordinate powers, keep the original
+ *     MLIP_GPU_TRAIN_FAST=ordered  (default) cache the original coordinate powers, keep the original
  *                                   reduction trees and leave Tensor Cores off by default.
+ *     MLIP_GPU_TRAIN_FAST=0         original sweeps without caches or reuse.
  *     MLIP_GPU_TRAIN_REUSE=0|1      override reuse of identical BFGS points (mtpr_trainer.cpp)
  *     MLIP_GPU_TRAIN_TENSOR=0|1|cuda  regular, MMA or sparse CUDA for linear fitting.
  *                                   0 and cuda also disable fast FP64 MMA moments.
@@ -1585,8 +1586,10 @@ MtprCudaTrain* mtpr_train_create(const MtprFlatPot& Ph, char* why, int why_len, 
         else if (std::sscanf(e, "%d", &a) == 1) T->bps_g = a;
     }
 
+    // Unset selects the ordered mode, which keeps the original reduction
+    // trees. Any value other than "1" or "ordered" restores the original sweeps.
     const char* fast = std::getenv("MLIP_GPU_TRAIN_FAST");
-    T->ordered = fast && std::strcmp(fast, "ordered") == 0;
+    T->ordered = !fast || std::strcmp(fast, "ordered") == 0;
     const bool opt = fast && std::strcmp(fast, "1") == 0;
     const char* tensor = std::getenv("MLIP_GPU_TRAIN_TENSOR");
     const bool columns = tensor && std::strcmp(tensor, "cuda") == 0;

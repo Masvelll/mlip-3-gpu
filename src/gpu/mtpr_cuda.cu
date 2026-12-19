@@ -53,10 +53,11 @@
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
  *     MLIP_GPU_SPLIT3=0|1        stage 3 with one thread per neighbor always | several threads
  *                                per neighbor if they are few (default: 1 except on sm_6x/7x)
- *     MLIP_GPU_INFER_FAST=1      block kernels on sm_80+: normalized coordinate powers,
+ *     MLIP_GPU_INFER_FAST=0|1    block kernels on sm_80+: normalized coordinate powers,
  *                                tensor traces and Horner derivatives on complete bases, warp reductions
  *                                in both tiled graph sweeps and the site energy.
  *                                Changes the order of floating-point operations.
+ *                                Default: 1 for FP64, 0 for FP32. Always off with active grading.
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
  *                                every call (default: longest first for small calls, tiled chains,
@@ -1310,8 +1311,11 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         if (cc_minor == 0) tile = true;
         if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
+    // The fast arithmetic is the default for FP64 on sm_80+. FP32 keeps
+    // the original kernels unless requested, as they win on some models.
     const char* fast = std::getenv("MLIP_GPU_INFER_FAST");
-    P->fast = !sampling && cc_major >= 8 && fast && std::atoi(fast) == 1;
+    const bool want_fast = fast ? std::atoi(fast) == 1 : !P->f32;
+    P->fast = !sampling && cc_major >= 8 && want_fast;
     if (P->fast && Ph.ait_count >= 32768) tile = true;
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;

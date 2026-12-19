@@ -12,11 +12,15 @@ LAMMPS pair style and `mlp` from this branch. See [installation](../../INSTALL.m
 
 | Workload | First choice | When to change it |
 |---|---|---|
-| One MD trajectory | One rank on CPU cores local to the GPU, `gpu=true`, original precision and default kernels | If rebuilding neighbors costs time, try `MLIP_GPU_DEVICE_LIST=1`. For large potentials, benchmark `MLIP_GPU_INFER_FAST=1` separately. |
+| One MD trajectory | One rank on CPU cores local to the GPU, `gpu=true`, original precision and default kernels. FP64 uses the fast arithmetic by default | If rebuilding neighbors costs time, try `MLIP_GPU_DEVICE_LIST=1`. With `precision=fp32` and large potentials, benchmark `MLIP_GPU_INFER_FAST=1` separately. `MLIP_GPU_INFER_FAST=0` restores the original FP64 kernels. |
 | Independent short trajectories | Four MPS clients, one rank and one CPU core per client | Try eight when aggregate throughput matters more than individual latency and there is enough GPU memory. |
-| Reproducing a fit | `MLIP_GPU_TRAIN_FAST=ordered` with the same precision, MPI layout and linear batch plan as the reference | For reuse alone, set `MLIP_GPU_TRAIN_REUSE=1` with the other training flags unset. |
+| Reproducing a fit | The default, `MLIP_GPU_TRAIN_FAST=ordered`, with the same precision, MPI layout and linear batch plan as the reference | For the original sweeps set `MLIP_GPU_TRAIN_FAST=0`. Add `MLIP_GPU_TRAIN_REUSE=1` to that for reuse alone. |
 | Optimizing fitting time | Try `MLIP_GPU_TRAIN_FAST=1` in FP64, starting from the same model | Check the fitted file, loss trace, errors against labels and changes in held-out predictions before adopting it. |
 | Concurrent fits | Give each fit a separate directory and the same `MLIP_GPU_TRAIN_SLAE_MIB` as its serial control | Check the actual GPU memory peak. The budget covers only the linear batches. |
+
+To confirm on your hardware that the default fit writes the same file as the
+original sweeps, run `test/gpu/check_defaults.sh` from the repository root on
+a GPU node.
 
 Keep LAMMPS displacement checks enabled. The device list requires a standalone
 atomic MLIP pair style with direct evaluation. Check the log on each rank for

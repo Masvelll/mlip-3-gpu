@@ -20,8 +20,8 @@ model=test/examples/01.train/06.almtp
 train=test/examples/01.train/train.cfg
 export MLIP_TRAIN_TIMING=1 MLIP_GPU_TRAIN_TIMING=1
 
-bin/mlp train "$model" "$train" --gpu=true --save_to=reference.almtp
-MLIP_GPU_TRAIN_FAST=ordered bin/mlp train "$model" "$train" --gpu=true --save_to=ordered.almtp
+MLIP_GPU_TRAIN_FAST=0 bin/mlp train "$model" "$train" --gpu=true --save_to=reference.almtp
+bin/mlp train "$model" "$train" --gpu=true --save_to=ordered.almtp
 MLIP_GPU_TRAIN_FAST=1 bin/mlp train "$model" "$train" --gpu=true --save_to=fast.almtp
 ```
 
@@ -38,7 +38,8 @@ and the corresponding reference check on the same held-out set.
 | Variable | What it requests |
 |---|---|
 | `MLIP_GPU_TRAIN_REUSE=1` | Reuse the last evaluation when all coefficients match exactly. |
-| `MLIP_GPU_TRAIN_FAST=ordered` | Reuse, checkpoint cache and packed chains with the original powers and reductions. Pack the forward sweeps of the regular linear step. |
+| `MLIP_GPU_TRAIN_FAST=ordered` | Default. Reuse, checkpoint cache and packed chains with the original powers and reductions. Pack the forward sweeps of the regular linear step. |
+| `MLIP_GPU_TRAIN_FAST=0` | The original sweeps without reuse or caches. |
 | `MLIP_GPU_TRAIN_TENSOR=1` | Used alone, request the new least-squares path with matrix instructions on eligible GPUs. |
 | `MLIP_GPU_TRAIN_TENSOR=cuda` | Use ordinary CUDA with one warp per output column of the linear step. Disable matrix instructions for angular moments too. |
 | `MLIP_GPU_TRAIN_FAST=1` | Enable reuse, checkpoint formatting cache, packed CUDA sweeps, fast angular moments and the new least-squares path. |
