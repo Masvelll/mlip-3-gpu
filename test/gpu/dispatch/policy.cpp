@@ -1,0 +1,129 @@
+// Host-only unit tests. No CUDA toolkit or accelerator is required.
+#include "../../../src/gpu/mtpr_graph_dispatch.h"
+#include <cassert>
+#include <limits>
+#include <thread>
+#include <vector>
+
+int main()
+{
+    using namespace mtpr_dispatch;
+    // Both ordinary table variants must keep the release chain even
+    // when selected by the second stage. The L12 table uses split rows.
+    assert(native_table(SharedTable) && native_table(Shared8Table));
+    assert(!native_table(Graph) && !native_table(Basic12) && !native_table(Basic12Table));
+    assert(!native_table(Basic12Table64) && !tiled_threads(Basic12Table64));
+    for (bool fp32 : {true, false}) {
+        for (bool small : {false, true}) {
+            assert(tiled_trial(90, fp32, 6349, 1352, small) == (fp32 && small ? Shared256 : Release));
+            assert(tiled_trial(90, fp32, 36170, 4991, small) == Shared256);
+            assert(tiled_trial(90, fp32, 36170, 8193, small) == Release);
+            const Path large = fp32 ? Shared1024 : small ? Global512 : Release;
+            assert(tiled_trial(90, fp32, 180069, 17366, small) == large);
+            assert(tiled_trial(90, fp32, 180069, 18433, small) == Release);
+            for (int sm : {35, 80, 89, 100}) {
+                assert(tiled_trial(sm, fp32, 36170, 4991, small) == Release);
+                assert(tiled_trial(sm, fp32, 180069, 17366, small) == Release);
+            }
+        }
+    }
+    assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared1024) == 1024);
+    assert(tiled_threads(Global512) == 512);
+    for (Path trial : {Shared256, Shared1024, Global512}) {
+        assert(minimum_sample(132, trial) == 1024/8);
+        assert(minimum_sample(108, trial) == 108);
+    }
+    assert(minimum_sample(132, Release) == 132);
+    assert(minimum_sample(108, Release) == 108);
+    assert(!tiled_threads(Shared8Table) && !tiled_threads(Release) && !tiled_threads(Graph));
+    const Times base{{100, 100, 100, 100, 100}};
+    assert(!wins(base, base));
+    assert(!wins(base, Times{{90, 90, 90, 101, 101}}));
+    assert(!wins(base, Times{{90, 90, 96, 96, 96}}));
+    assert(wins(base, Times{{90, 90, 95, 96, 101}}));
+    assert(!wins(base, Times{{0, 90, 90, 90, 90}}));
+    assert(!wins(base, Times{{NAN, 90, 90, 90, 90}}));
+    assert(!wins(Times{{INFINITY, 100, 100, 100, 100}}, Times{{10, 10, 10, 10, 10}}));
+    const double r[] = {0, 2, -500};
+    double t[] = {1e-10, 2, -500};
+    assert(agrees(r, t, 3, false));
+    t[2] += 0.001;
+    std::size_t bad = 0;
+    assert(!agrees(r, t, 3, false, &bad) && bad == 2);
+    assert(agrees(r, t, 3, true));
+    t[0] = 0.001;
+    assert(!agrees(r, t, 3, true));
+    t[0] = std::numeric_limits<double>::quiet_NaN();
+    assert(!agrees(t, t, 3, true));
+    assert(!agrees(t, r, 3, true));
+    assert(!agrees(r, t, 3, true));
+    Cache cache;
+    Key k{42, 0, 128, 1, 4, 8, 3, true, true, false, false, false};
+    const auto revision = cache.revision();
+    Path value = Release;
+    assert(!cache.find(k, value));
+    cache.save(k, Basic12);
+    assert(cache.find(k, value) && value == Basic12);
+    for (Path path : {SharedTable, Shared8Table, Shared256, Shared1024, Global512, Basic12Table64}) {
+        cache.save(k, path);
+        assert(cache.find(k, value) && value == path);
+    }
+    cache.save(k, Release);
+    assert(cache.find(k, value) && value == Release);
+    for (int bit = 0; bit < 12; ++bit) {
+        Key q = k;
+        switch (bit) {
+        case 0: ++q.model; break;
+        case 1: ++q.device; break;
+        case 2: ++q.threads; break;
+        case 3: ++q.kernel; break;
+        case 4: ++q.sites; break;
+        case 5: ++q.chunk; break;
+        case 6: ++q.neighbors; break;
+        case 7: q.fp32 = !q.fp32; break;
+        case 8: q.raw = !q.raw; break;
+        case 9: q.device_list = !q.device_list; break;
+        case 10: q.forces_only = !q.forces_only; break;
+        case 11: q.sorted = !q.sorted; break;
+        }
+        assert(!cache.find(q, value));
+    }
+    Key q = k;
+    for (int i = 0; i < 64; ++i) {
+        q.model++;
+        cache.save(q, Graph);
+    }
+    assert(!cache.find(k, value));
+    assert(cache.find(q, value) && value == Graph);
+    Key full = q;
+    full.forces_only = true;
+    cache.save(full, Basic12Table);
+    assert(cache.revision() == revision);
+    cache.reject(q);
+    assert(cache.revision() != revision);
+    assert(cache.find(q, value) && value == Release);
+    assert(cache.find(full, value) && value == Release);
+    full.sites++;
+    cache.save(full, Graph);
+    assert(cache.find(full, value) && value == Release);
+    full.fp32 = !full.fp32;
+    assert(!cache.find(full, value));
+    full = q;
+    full.device++;
+    assert(!cache.find(full, value));
+    full = q;
+    full.model--;
+    assert(cache.find(full, value) && value == Graph);
+    std::vector<std::thread> threads;
+    for (unsigned i = 1; i < 8; ++i)
+        threads.emplace_back([&, i]() {
+            Key key = k;
+            key.device = i;
+            Path result;
+            for (int j = 0; j < 256; ++j) {
+                cache.save(key, Basic12Table);
+                assert(cache.find(key, result) && result == Basic12Table);
+            }
+        });
+    for (auto& t : threads) t.join();
+}

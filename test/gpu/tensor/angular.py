@@ -106,9 +106,21 @@ def inference(source, chain, mode):
     if mode not in MODES[1:] or chain.count("    MtprTrace trace;") != 1:
         raise ValueError(mode)
     chain = chain.replace("    MtprTrace trace;", "    MtprTrace trace;\n    const int* tiles=nullptr;")
-    replace('            int*& d = extra ?', '''            const size_t ang = horner ? plan.append_tiles(cbuf) : 0;
+    if "struct ChainUpload" in source:
+        # A sorted schedule can be bound after setup. Carry the offset
+        # along with the host data until the device pointer is available.
+        replace('    size_t poly_offset = 0, trace_offset = 0;',
+                '    size_t poly_offset = 0, trace_offset = 0, tile_offset = 0;')
+        replace('            if (trace) upload.trace_offset',
+                '            if (horner) upload.tile_offset = plan.append_tiles(cbuf);\n'
+                '            if (trace) upload.trace_offset')
+        replace('    if (c.trace.levels) c.trace.ids',
+                '    if (tile_offset) c.tiles = device + tile_offset;\n'
+                '    if (c.trace.levels) c.trace.ids')
+    else:
+        replace('            int*& d = extra ?', '''            const size_t ang = horner ? plan.append_tiles(cbuf) : 0;
             int*& d = extra ?''')
-    replace('            if (c.trace.levels) c.trace.ids', '''            if (horner) c.tiles = d+ang;
+        replace('            if (c.trace.levels) c.trace.ids', '''            if (horner) c.tiles = d+ang;
             if (c.trace.levels) c.trace.ids''')
 
     code = INFERENCE
@@ -125,9 +137,14 @@ def inference(source, chain, mode):
 
     marker = "// A warp reads one column of 32 products"
     replace(marker, code + marker)
-    replace('    for (int u = tid; u < direct; u += nt) {', '''    const bool mma = FAST && sizeof(T)==8 && CS.tiles && tab;
+    # Insert ahead of the complete direct-moment dispatch. The branch
+    # also supports sources with a canonical one-pass path before the loop.
+    direct = '    if (BasicK && !ids && !tab) {'
+    if direct not in source:
+        direct = '    for (int u = tid; u < direct; u += nt) {'
+    replace(direct, '''    const bool mma = FAST && sizeof(T)==8 && CS.tiles && tab;
     if(mma) mom_mma(cnt,MP,cap,tcap,CS.tiles,rv,cxw,cyw,czw,mom);
-    else for (int u = tid; u < direct; u += nt) {''')
+    else ''' + direct.lstrip())
     if mode == "infer-tf32":
         replace('sizeof(T)==8 && CS.tiles', 'sizeof(T)==4 && CS.tiles')
     replace('    if (FAST) mtpr_take_traces(CS.trace, mom);',

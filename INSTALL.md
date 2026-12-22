@@ -284,14 +284,56 @@ for precision controls and validation.
 FP64 GPU inference on compute capability 8.0 and newer uses normalized
 coordinate powers and warp reductions by default. This changes the order of
 floating-point operations. Set `MLIP_GPU_INFER_FAST=0` for the original
-kernels. With `precision=fp32` the original kernels remain the default,
-since the fast ones are slower for some models and GPUs. Set
-`MLIP_GPU_INFER_FAST=1` to try them. Runs with extrapolation control always
-use the original kernels.
+kernels. With `precision=fp32` the original radial arithmetic remains the
+default. Set `MLIP_GPU_INFER_FAST=1` to try the fast arithmetic. Runs with
+extrapolation control always use the original kernels.
 
 The [one-GPU recommendations](test/gpu/README.md) cover settings, performance
 and limitations for both MD and fitting. For LAMMPS benchmarks with several
 processes, see the [MPS launcher and controls](test/gpu/mps/README.md).
+
+### Automatic GPU kernel selection
+
+The default `MLIP_GPU_GRAPH=auto` first uses the v1.1.0 block tuner.
+After eight comparable calls, eligible models on sm_80+ can try
+cooperative graph sums, specialized L12 FP32 moment kernels, L16
+power tables or larger blocks on sm_90. Fast FP32 candidates require
+`MLIP_GPU_INFER_FAST=1`. There are no additional build requirements.
+The CPU model registry is independent of GPU selection.
+
+The tuner replays up to 2,048 sites of the first chunk. It compares
+energies, per-site virials and scattered forces for up to 8,192
+atoms against the release kernel at the same coordinates. A nonfinite
+value or a component error above `epsilon * (1 + abs(reference))`
+disables the extra paths for that model, GPU and precision. Epsilon
+is 1e-9 in FP64 and 5e-5 in FP32. These checks cover the sampled
+frame. Reduction order can change, so later frames can diverge.
+
+The calibration step returns the release result. A candidate needs
+four wins in five rotated trials and at least 5% lower median kernel
+time. Otherwise the release choice stays active. The tuner caches
+up to 64 decisions per process, keyed by model, GPU, precision,
+release kernel, output mode and workload. The `mtpr_cuda: adaptive`
+log lines report trials and reuse. Data movement, list processing and
+calibration costs can dominate short runs.
+
+* Set `MLIP_GPU_GRAPH=0` and leave `MLIP_GPU_VARIANT` unset to use
+  the v1.1.0 dispatch policy. Keep the same precision, arithmetic and
+  neighbor options when comparing loop times.
+* `MLIP_GPU_GRAPH=1` forces cooperative contractions where supported.
+  This diagnostic mode skips the automatic numerical and timing checks.
+* Explicit kernel and layout overrides take precedence. Setting
+  `MLIP_GPU_INFER_FAST=0` also disables the additional automatic trials.
+* Training, grading, repulsive models and older GPUs keep their
+  existing execution paths.
+
+Run `make -f test/gpu/dispatch/Makefile policy` for the CPU-only
+policy tests. On an sm_80+ GPU with a CUDA-configured checkout, run
+`make -j4 -f test/gpu/dispatch/Makefile check`. The latter builds
+the CUDA interface and compares serial or single-rank MPI inference
+against general FP64 CPU evaluation. It uses synthetic coefficients
+on the bundled L12, L16, L20 and L24 templates and requires Python 3.7+.
+For older GPUs append `CHECK_ARGS=--legacy` to check the fallback.
 
 ## LAMMPS interface
 

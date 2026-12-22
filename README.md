@@ -11,6 +11,11 @@ LAMMPS. Use the `mlp` executable to train and evaluate potentials, or build the
 bundled LAMMPS pair style to run MD simulations. Both workflows support CPU and
 NVIDIA GPU execution in FP64 or opt-in mixed precision (`fp32`).
 
+For repeated inference, MLIP can compare [registered CPU kernels](INSTALL.md#automatic-cpu-kernel-selection)
+and [eligible GPU kernels](INSTALL.md#automatic-gpu-kernel-selection)
+with the native implementations at setup and during warmup. Each MPI
+process caches its choices. The measurements below are from v1.1.0.
+
 ## Performance highlights
 
 | Benchmark | Result | Setup |
@@ -90,10 +95,10 @@ pair_coeff * *
 
 Omit `gpu=true` for CPU evaluation, or append `precision=fp32` for
 mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
-On compute capability 8.0+, FP64 GPU MD enables the fast kernels by default
-(`MLIP_GPU_INFER_FAST=0` restores the original kernels), while `precision=fp32`
-keeps the original kernels by default (`MLIP_GPU_INFER_FAST=1` opts in for
-large potentials).
+On compute capability 8.0+, FP64 GPU MD uses fast radial arithmetic by default.
+FP32 requires `MLIP_GPU_INFER_FAST=1` to opt in. MLIP times eligible
+graph kernels against the release choice at the requested precision.
+Set `MLIP_GPU_GRAPH=0` to keep release dispatch, including its fast paths.
 
 For repeated CPU runs with known FP64 models, the [optional CPU registry](INSTALL.md#automatic-cpu-kernel-selection)
 lets one binary select between native, generated C++ and optional Rattle
