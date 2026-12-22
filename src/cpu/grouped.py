@@ -85,7 +85,7 @@ def radial_blocks(forward, backward, *, paired=True):
     # The paired plan stores both groups' rows. The straight-line plan
     # reuses one four-lane buffer and finishes that group before the next.
     fw = 12 if paired else 24
-    rows = 'rows.get()+start, size' if paired else 'rows.get(), n'
+    rows = 'rows+start, size' if paired else 'rows, n'
     moments, gradients = ('basic', 'grad') if paired else ('m', 'g')
     functions, accumulate, derivatives = [], [], []
     # Each basic moment contributes four lines to the derivative pass.

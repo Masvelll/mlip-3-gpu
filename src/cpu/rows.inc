@@ -11,6 +11,21 @@ struct Row {
 };
 using Moments = V[@MOMENTS@];
 
+// Keep one growing buffer per thread. With a new allocation per batch,
+// glibc can return the pages after each call (from L22 upward) and every
+// batch then faults them in again.
+template<class T> static T* workspace(size_t n) {
+    static thread_local std::unique_ptr<T[]> data;
+    static thread_local size_t size = 0;
+    if (n > size) {
+        data.reset();
+        size = 0;
+        data.reset(new T[n]);
+        size = n;
+    }
+    return data.get();
+}
+
 static V splat(double x) { return V{x,x,x,x}; }
 static V load(const double* p) { V x; std::memcpy(&x,p,sizeof(x)); return x; }
 static V pair(const double* c, const size_t* ids, size_t i) {

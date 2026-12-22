@@ -23,9 +23,9 @@ extern "C" void cpp_frame(
     const double* p, size_t, const double* c, size_t, const size_t* offsets, size_t count,
     const size_t* ids, size_t, const double* pos, size_t, double* energies, size_t,
     double* result, size_t, size_t max_neighbors) {
-    // prepare() assigns every slot before use. Default-initialize the
-    // storage without clearing it and keep ownership local to this call.
-    std::unique_ptr<Row[]> rows(new Row[max_neighbors]);
+    // prepare() assigns every slot before use, so the reused rows need
+    // no clearing.
+    Row* const rows = workspace<Row>(max_neighbors);
     for (size_t group = 0; group+1 < count; ++group) {
         const size_t start = offsets[group], n = offsets[group+1] - start;
         Moments m = {};

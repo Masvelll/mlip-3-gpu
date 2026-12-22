@@ -46,9 +46,8 @@ extern "C" void cpp_frame(
     double* result, size_t, size_t) {
     // The host offers only complete batches of eight eligible sites.
     if (count != 3) return;
-    std::unique_ptr<Row[]> rows(new Row[offsets[2]]);
-    std::unique_ptr<Pair[]> scratch(new Pair[2*@TOTAL@]);
-    Pair* m = scratch.get();
+    Row* const rows = workspace<Row>(offsets[2]);
+    Pair* m = workspace<Pair>(2*@TOTAL@);
     Pair* g = m + @TOTAL@;
     // Unused indices in sparse graphs and all unseeded adjoints start at zero.
     std::memset(m+@MOMENTS@, 0, (@TOTAL@-@MOMENTS@)*sizeof(Pair));
