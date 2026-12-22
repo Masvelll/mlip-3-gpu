@@ -38,12 +38,26 @@ inline Path tiled_trial(int sm, bool fp32, int products, int moments, bool small
     return Release;
 }
 
-// Largest call to try a shape on. Wider L22 FP32 blocks won on cells of
-// up to 1,944 atoms, whose automatic chunks hold at most 128 sites. On
-// 4,608 atoms a replay of one 288-site chunk chose them, and the run lost 2%.
-inline int tiled_max_sites(bool fp32, int products)
+// Largest call to try a shape on. Wider L20 and L22 FP32 blocks won on
+// cells of up to 1,944 atoms, whose automatic chunks hold at most 128
+// sites. With 4,608 atoms a replay of one 288-site chunk still chose
+// them, and the run lost 2% at L22 and 17% to warp sums at L20. Default
+// FP32 at L26 won with 4,608 atoms but lost 3% with 9,000.
+inline int tiled_max_sites(bool fp32, bool plain, int products)
 {
-    return fp32 && products >= 12288 && products < 32768 ? 2048 : std::numeric_limits<int>::max();
+    if (fp32 && products >= 4096 && products < 32768) return 2048;
+    if (plain && products > 65536 && products < 131072) return 4608;
+    return std::numeric_limits<int>::max();
+}
+
+// Default FP32 trials use the kernels with power tables. With those,
+// 256 threads also won at L20 on H200, for calls of up to 2,048 sites.
+// Not measured beyond L26.
+inline Path plain_trial(int sm, int products, int moments)
+{
+    if (products >= 131072) return Release;
+    if (sm == 90 && products >= 4096 && products < 12288 && moments <= 2048) return Shared256;
+    return tiled_trial(sm, true, products, moments, false);
 }
 
 inline int tiled_threads(Path path)

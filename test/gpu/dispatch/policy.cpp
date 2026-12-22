@@ -35,11 +35,22 @@ int main()
             }
         }
     }
+    assert(plain_trial(90, 6349, 1352) == Shared256 && plain_trial(90, 6349, 2049) == Release);
+    assert(plain_trial(90, 969, 350) == Release && plain_trial(90, 2634, 718) == Release);
+    assert(plain_trial(90, 15431, 2621) == Shared256 && plain_trial(90, 36170, 4991) == Shared256);
+    assert(plain_trial(90, 82520, 9396) == Shared512 && plain_trial(90, 180069, 17366) == Release);
+    for (int sm : {35, 80, 89, 100})
+        for (int products : {6349, 15431, 36170, 82520})
+            assert(plain_trial(sm, products, 1352) == Release);
     const int any = std::numeric_limits<int>::max();
     for (bool fp32 : {true, false}) {
-        assert(tiled_max_sites(fp32, 15431) == (fp32 ? 2048 : any));
-        for (int products : {6349, 36170, 82520, 180069})
-            assert(tiled_max_sites(fp32, products) == any);
+        for (bool plain : {true, false}) {
+            for (int products : {6349, 15431})
+                assert(tiled_max_sites(fp32, plain, products) == (fp32 ? 2048 : any));
+            assert(tiled_max_sites(fp32, plain, 82520) == (plain ? 4608 : any));
+            for (int products : {2634, 36170, 180069})
+                assert(tiled_max_sites(fp32, plain, products) == any);
+        }
     }
     assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared512) == 512);
     assert(tiled_threads(Shared1024) == 1024 && tiled_threads(Global512) == 512);

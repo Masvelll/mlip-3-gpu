@@ -354,6 +354,7 @@ struct MtprCudaPot
     double bk_tsum = 0.0;
     long   bk_sites = 0;
     bool graph_auto = false, graph_basic12 = false, retry_tables = false;
+    bool plain_warp = false;  // default FP32 may also try warp sums
     bool basic12_64 = false;
     mtpr_dispatch::Path tiled_trial = mtpr_dispatch::Release;
     bool small_tiled_only = false;
@@ -1535,7 +1536,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // virial tolerance on later frames even after passing calibration.
     if (automatic && !fast && P->f32 && tiled && P->chain.parallel_seeds &&
         Ph.ait_count <= 65536 && Ph.alpha_moments_count <= 8192)
-        P->graph_auto = true;
+        P->graph_auto = P->plain_warp = true;
     // At L16 the first few whole-frame timings can leave a non-table
     // variant ahead even when power tables win on resident chunks. Keep
     // native row order and arithmetic for this second measurement.
@@ -1543,17 +1544,20 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         P->chain.parallel_seeds && matches_basic<4>(Ph))
         P->graph_auto = P->retry_tables = true;
     // Keep the entire release sweep at its original block size. Once it
-    // finishes, time a larger block on the same fast tiled schedule.
-    if (automatic && P->fast && tiled && P->chain.parallel_seeds) {
+    // finishes, time a larger block on the same tiled schedule. Up to L26
+    // the block size changed default FP32 results only by rounding. Its
+    // warp sums stay a candidate.
+    const bool plain = !fast && P->f32;
+    if (automatic && (P->fast || plain) && tiled && P->chain.parallel_seeds) {
         const int sm = 10*cc_major + cc_minor;
         auto trial = [&](bool small) {
             return mtpr_dispatch::tiled_trial(sm, P->f32, Ph.ait_count, Ph.alpha_moments_count, small);
         };
-        P->tiled_trial = trial(true);
+        P->tiled_trial = P->fast ? trial(true) : mtpr_dispatch::plain_trial(sm, Ph.ait_count, Ph.alpha_moments_count);
         if (P->tiled_trial != mtpr_dispatch::Release) {
             P->graph_auto = true;
-            P->small_tiled_only = trial(false) == mtpr_dispatch::Release;
-            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(P->f32, Ph.ait_count);
+            P->small_tiled_only = P->fast && trial(false) == mtpr_dispatch::Release;
+            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(P->f32, plain, Ph.ait_count);
         }
     }
     // FP64 reciprocal powers are expensive. On Ampere, favor occupancy
@@ -2154,21 +2158,27 @@ static bool graph_candidate(MtprCudaPot* P, mtpr_dispatch::Path path, BkCand& ou
         // bound. Only use global scratch if the release already uses it.
         const bool global = path == Global512;
         if (global && !P->bk[P->bk_cur].v->wsg) return false;
-        for (const auto& c : P->bk) {
-            if (c.v->wsg != global || c.v->minb || c.v->tab || !c.fits) continue;
-            cudaFuncAttributes fa;
-            int blocks = 0;
-            const size_t sh = global ? block_shmem_bytes(P->Pd, 128, true, sizeof(double), 0, true, false) : 0;
-            if (!graph_resource(cudaFuncGetAttributes(&fa, c.fn)) ||
-                threads > fa.maxThreadsPerBlock ||
-                !graph_resource(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, c.fn, threads, sh)) ||
-                !blocks) return false;
-            out = c;
-            out.path = path;
-            // G slots belong to each compute stream. Keep the existing
-            // allocation and use at most one slot per resident block.
-            if (global) out.G = std::min(c.G, P->bk_nsm * blocks);
-            return true;
+        // Default FP32 kernels with power tables ran 1.4 to 2.1 times as
+        // fast as those without at 256 and 512 threads on H200. The fast
+        // arithmetic, and any table kernel that cannot launch, use the other.
+        for (const bool tab : {!P->fast, false}) {
+            for (const auto& c : P->bk) {
+                if (c.v->wsg != global || c.v->minb || c.v->tab != tab || !c.fits) continue;
+                cudaFuncAttributes fa;
+                int blocks = 0;
+                const size_t sh = global ? block_shmem_bytes(P->Pd, 128, true, sizeof(double), 0, true, false) : 0;
+                if (!graph_resource(cudaFuncGetAttributes(&fa, c.fn)) ||
+                    threads > fa.maxThreadsPerBlock ||
+                    !graph_resource(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, c.fn, threads, sh)) ||
+                    !blocks) break;
+                out = c;
+                out.path = path;
+                // G slots belong to each compute stream. Keep the existing
+                // allocation and use at most one slot per resident block.
+                if (global) out.G = std::min(c.G, P->bk_nsm * blocks);
+                return true;
+            }
+            if (!tab) break;
         }
         return false;
     }
@@ -2218,7 +2228,8 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
         !P->bk[P->bk_cur].fits || P->grade.result) return;
     const BkVariant* base = P->bk[P->bk_cur].v;
     if (P->retry_tables && (ns < P->bk_min_sites || base->tab || base->wsg)) return;
-    if ((P->small_tiled_only && ns >= P->bk_min_sites) || ns > P->tiled_max_sites) return;
+    if ((P->small_tiled_only && ns >= P->bk_min_sites) || (ns > P->tiled_max_sites && !P->plain_warp))
+        return;
     const int avg = (off[first] - off[0]) / first;
     const Key key{P->bk_key, P->device, P->tpb, P->bk_cur, (ns-1)/256, (first-1)/64,
                   int((avg+16LL)/32),
@@ -2292,7 +2303,9 @@ static void graph_measure(MtprCudaPot* P, GraphChoice& slot)
     slot.ready = true;
     if (!add(Release)) return;
     if (P->tiled_trial != Release) {
-        add(P->tiled_trial);
+        if (L.nsites <= P->tiled_max_sites) add(P->tiled_trial);
+        // Default FP32 warp sums keep their own minimum sample.
+        if (P->plain_warp && n >= P->bk_nsm) add(Graph);
     } else if (P->retry_tables) {
         add(SharedTable);
         add(Shared8Table);
