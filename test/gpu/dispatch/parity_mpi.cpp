@@ -8,7 +8,12 @@ int main(int argc, char** argv)
 {
     MPI_Init(&argc, &argv);
     mpi.InitComm(MPI_COMM_WORLD);
-    int status = parity_main(argc, argv);
+    int status = 1;
+    try {
+        status = parity_main(argc, argv);
+    } catch (const MlipException& error) {
+        std::fprintf(stderr, "Parity test error: %s\n", error.What());
+    }
     MPI_Finalize();
     return status;
 }

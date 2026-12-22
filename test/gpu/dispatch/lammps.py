@@ -9,9 +9,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 
-from check import potential
+from check import potential, scratch
 
 
 STEPS = (79, 80, 81, 99, 100, 101, 119, 120, 121)
@@ -104,7 +103,7 @@ def main():
     parser.add_argument("--mpi", action="store_true")
     parser.add_argument("--style", choices=("mlip", "mlip/gpu-test"), default="mlip")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp:
+    with scratch(args.mpi) as tmp:
         root = Path(tmp)
         potential(12, root / "model.mtp")
         cpu = run(args, root, "cpu")

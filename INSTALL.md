@@ -333,13 +333,20 @@ policy tests. On an sm_80+ GPU with a CUDA-configured checkout, run
 the CUDA interface and compares serial or single-rank MPI inference
 against general FP64 CPU evaluation. It uses synthetic coefficients
 on the bundled L12, L16, L20 and L24 templates and requires Python 3.7+.
-For older GPUs append `CHECK_ARGS=--legacy` to check the fallback.
+The tests also check overrides, repulsion and reordered basic moments.
+On an H200 append `CHECK_ARGS=--sm90` to check the extra launch shapes
+through L28. For older GPUs append `CHECK_ARGS=--legacy` to check
+the fallback.
 
 On sm_80+ with a CUDA-enabled LAMMPS build, check the device neighbor
 list and force-only calls before, during and after three list rebuilds.
 The test uses prescribed motion and compares with CPU FP64 at identical
 positions. It also checks the disabled path. The release executable is
 optional. Append `--mpi` to launch a single process through mpiexec.
+Run both MPI tests from a writable working directory visible to the
+rank. They create a private temporary directory there so the inputs
+survive separate MPI launches on clusters that clear local scratch
+between steps.
 
 ```bash
 python3 -B test/gpu/dispatch/lammps.py /path/to/new/lmp --reference /path/to/release/lmp

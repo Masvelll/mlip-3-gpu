@@ -17,6 +17,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def scratch(mpi):
+    # Some Slurm installations clear TMPDIR after *each* MPI step. These
+    # inputs and reference frames must survive several launches in one job.
+    return tempfile.TemporaryDirectory(prefix=".mlip-dispatch-", dir=str(Path.cwd()) if mpi else None)
+
+
 def potential(level, output):
     template = (ROOT / "MTP_templates" / f"{level}.almtp").read_text()
     rng = random.Random(8041 + level)
@@ -69,6 +75,8 @@ def check(args, base, label, level, fp32, trial, **settings):
     # Each repeated input has both direct CalcEFS and raw LAMMPS lists.
     valid = (len(chosen) == 2 and all(trial in details for _, details in chosen)
              if trial else "mtpr_cuda: adaptive" not in out)
+    if settings.get("VARIANT") == "basic12f":
+        valid = valid and "basic12f requires the canonical" in out
     if (result.returncode or "GPU PARITY PASS" not in out or "using the CPU" in out or
             "adaptive validation failed" in out or not valid):
         raise RuntimeError(f"{label} failed, expected trial {trial!r}\n{out}")
@@ -80,15 +88,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parity", type=Path)
     parser.add_argument("--mpi", action="store_true")
-    parser.add_argument("--legacy", action="store_true", help="require bypass on a pre-sm_80 GPU")
+    hardware = parser.add_mutually_exclusive_group()
+    hardware.add_argument("--legacy", action="store_true", help="require bypass on a pre-sm_80 GPU")
+    hardware.add_argument("--sm90", action="store_true", help="also check the extra sm_90 launch shapes")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp:
+    with scratch(args.mpi) as tmp:
         base = Path(tmp)
         frames(base / "frames.cfg")
         for level in (12, 16, 20, 24):
             potential(level, base / f"{level}.mtp")
         graph = None if args.legacy else "graph="
-        basic = None if args.legacy else "basic12tf+graph="
+        basic = None if args.legacy else ("basic12tf-64+graph=" if args.sm90 else "basic12tf+graph=")
         check(args, base, "basic", 12, True, basic, INFER_FAST="1")
         check(args, base, "hybrid", 20, False, graph)
         check(args, base, "warp", 24, True, graph)
@@ -97,6 +107,27 @@ def main():
         check(args, base, "layout-override", 20, False, None, CHAIN_SORT="1")
         check(args, base, "disabled", 20, False, None, GRAPH="0")
         check(args, base, "tiny-chunks", 20, False, None, CHUNKS="16")
+        # A graph with unchanged dimensions but reordered basis tuples
+        # must never enter a canonical specialization, even when requested.
+        original = (base / "12.mtp").read_text()
+        xy = "{0, 1, 0, 0}, {0, 0, 1, 0}"
+        if original.count(xy) != 1:
+            raise ValueError("Unexpected L12 basic moment layout")
+        (base / "permuted.mtp").write_text(original.replace(xy, "{0, 0, 1, 0}, {0, 1, 0, 0}"))
+        (base / "repulsive.mtp").write_text(original.replace("RBChebyshev", "RBChebyshev_repuls", 1))
+        check(args, base, "permuted", "permuted", True, None, INFER_FAST="1")
+        check(args, base, "forced-permuted", "permuted", True, None, INFER_FAST="1", VARIANT="basic12f")
+        check(args, base, "repulsive", "repulsive", True, None, INFER_FAST="1")
+        check(args, base, "arithmetic-override", 24, True, None, INFER_FAST="0")
+        check(args, base, "block-override", 12, True, None, TPB="128", INFER_FAST="1")
+        if args.sm90:
+            potential(28, base / "28.mtp")
+            check(args, base, "small-tiled", 20, True, "shared-256=", INFER_FAST="1")
+            check(args, base, "tiled-single", 24, True, "shared-256=", INFER_FAST="1")
+            check(args, base, "tiled-double", 24, False, "shared-256=")
+            check(args, base, "wide-tiled", 28, True, "shared-1024=", INFER_FAST="1")
+            check(args, base, "global-tiled", 28, False, "global-512=")
+            check(args, base, "large-fp32", 28, True, None)
 
 
 if __name__ == "__main__":
