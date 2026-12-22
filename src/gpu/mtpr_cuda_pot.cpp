@@ -76,6 +76,7 @@ void MLMTPR_cuda::Load(const std::string& filename)
     dev_ = nullptr;
     flat_ = {};
     ltype_map_.clear();
+    raw_types_.clear();
     MLMTPR::Load(filename);
     UploadModel();
 }
@@ -187,6 +188,7 @@ bool MLMTPR_cuda::CalcEFS_positions(Configuration& cfg)
     if (natoms > 0)
         std::memcpy(H.pos, &cfg.pos(0, 0), sizeof(double) * 3 * natoms);
     atype_.resize(natoms);
+    raw_types_.clear();
     for (int i = 0; i < natoms; i++) {
         int t = -1;
         for (int k = 0; k < species_count; k++)
@@ -317,8 +319,11 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
 
     // relative types of all local + ghost atoms (LAMMPS types are 1-based)
     std::vector<int>& at = atype_;
+    const bool same_types = nall > 0 && (int)at.size() == nall && (int)raw_types_.size() == nall &&
+                            std::memcmp(raw_types_.data(), types, sizeof(int) * nall) == 0;
+    if (!same_types) raw_types_.clear();
     at.resize(nall);
-    for (int i = 0; i < nall; i++) {
+    for (int i = 0; i < nall && !same_types; i++) {
         const int t = types[i] - 1;
         if (t < 0) return false;
         if (t >= (int)ltype_map_.size()) {
@@ -332,6 +337,8 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
         }
         if ((at[i] = ltype_map_[t]) < 0) return false;
     }
+
+    if (!same_types) raw_types_.assign(types, types + nall);
 
     long total = 0;
     if (site_en) forces_only = false;
@@ -384,9 +391,17 @@ bool MLMTPR_cuda::CalcLammpsGpu(int inum, int nall, const int* ilist, const int*
         for (int ii = 0; ii < inum; ii++) en += H.site_e[ii];
     if (site_en != nullptr)
         for (int ii = 0; ii < inum; ii++) site_en[device_list ? ii : ilist[ii]] = H.site_e[ii];
-    for (int i = 0; i < nall; i++)
-        for (int a = 0; a < 3; a++)
-            f[i][a] += H.force[3*i + a];
+    // LAMMPS stores per-atom vectors in one block, as the copy of x[0]
+    // above already assumes. Add rows one by one for any other layout.
+    if (nall > 0 && f[nall-1] == f[0] + 3*(size_t)(nall-1)) {
+        double* __restrict__ sum = f[0];
+        const double* __restrict__ add = H.force;
+        for (size_t i = 0; i < 3*(size_t)nall; i++) sum[i] += add[i];
+    } else {
+        for (int i = 0; i < nall; i++)
+            for (int a = 0; a < 3; a++)
+                f[i][a] += H.force[3*i + a];
+    }
     if (!forces_only)
         for (int k = 0; k < 9; k++) stresses[k] = H.virial[k];
 

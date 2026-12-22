@@ -79,6 +79,7 @@ private:
     MtprFlatPot flat_{};
     std::vector<int> flat_aib_, flat_ait_, flat_amm_;
     std::vector<int> atype_;        // relative type per atom, -1 if not in the potential
+    std::vector<int> raw_types_;    // LAMMPS types that atype_ was mapped from
     std::vector<int> ltype_map_;    // LAMMPS type - 1 -> relative type (-1 if absent)
     bool warned_explicit_ = false;
     int  chunks_ = 0;               // pipeline chunks per call; 0 = automatic

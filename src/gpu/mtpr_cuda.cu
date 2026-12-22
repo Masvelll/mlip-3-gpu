@@ -2411,20 +2411,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         }
         // the forces and, behind them, the kept-count slot
         CUDA_CHECK(cudaMemsetAsync(d_out + L.force, 0, sizeof(double) * (3 * (size_t)L.natoms + 1), P->ks[0]));
-        CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
-        for (int k = 1; k < MtprCudaPot::NKS; k++)
-            CUDA_CHECK(cudaStreamWaitEvent(P->ks[k], P->ev_zero, 0));
+        if (e < L.nsites) CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
         // A retained device list needs just types and positions. They
         // occupy the tail of the pinned slab with at most one int of
         // alignment padding. One DMA avoids a second small transfer.
-        if (P->selected == c && P->graph_basic12 && b == 0 && e == L.nsites &&
-            P->forces_only && P->list_kept && P->build_cutoff_sq > 0.0) {
+        if (P->build_cutoff_sq == 0.0 || P->list_kept)
             copy(L.atype, 1, 0, L.in_bytes - L.atype);
-        } else {
+        else
             copy(L.atype, sizeof(int), 0, L.natoms);
-            if (P->build_cutoff_sq == 0.0 || P->list_kept)
-                copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
-        }
     }
     if (!P->list_kept && P->build_cutoff_sq == 0.0) {
         const size_t nb0 = off[b], nn = off[e] - off[b];
@@ -2442,6 +2436,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     CUDA_CHECK(cudaEventRecord(P->ev[P->nsub], P->cs));
     cudaStream_t ks = P->ks[P->nsub % MtprCudaPot::NKS];
     CUDA_CHECK(cudaStreamWaitEvent(ks, P->ev[P->nsub], 0));
+    if (P->nsub > 0 && P->nsub < MtprCudaPot::NKS)       // first chunk on this stream
+        CUDA_CHECK(cudaStreamWaitEvent(ks, P->ev_zero, 0));
     P->nsub++;
 
     SiteBatch B = position_batch(P, tcap);
@@ -2682,7 +2678,7 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     } else {
         char* d_out = static_cast<char*>(P->d_out.p);
         double* vir_site = static_cast<double*>(P->vir_site.p);
-        for (int k = 1; k < MtprCudaPot::NKS; k++) {
+        for (int k = 1; k < std::min(MtprCudaPot::NKS + 0, P->nsub); k++) {
             CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
             CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
         }
