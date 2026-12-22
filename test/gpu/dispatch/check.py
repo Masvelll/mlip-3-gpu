@@ -91,6 +91,8 @@ def main():
     hardware = parser.add_mutually_exclusive_group()
     hardware.add_argument("--legacy", action="store_true", help="require bypass on a pre-sm_80 GPU")
     hardware.add_argument("--sm90", action="store_true", help="also check the extra sm_90 launch shapes")
+    hardware.add_argument("--sm80", action="store_true", help="also check the extra sm_80 launch shapes")
+    hardware.add_argument("--sm89", action="store_true", help="also check the extra sm_89 launch shapes")
     args = parser.parse_args()
     with scratch(args.mpi) as tmp:
         base = Path(tmp)
@@ -135,6 +137,19 @@ def main():
             check(args, base, "wide-tiled", 28, True, "shared-1024=", INFER_FAST="1")
             check(args, base, "global-tiled", 28, False, "global-512=")
             check(args, base, "large-fp32", 28, True, None)
+        if args.sm80 or args.sm89:
+            for level in (22, 26):
+                potential(level, base / f"{level}.mtp")
+        if args.sm80:
+            check(args, base, "plain-mid", 22, True, "shared-256=")
+            check(args, base, "plain-wide", 24, True, "shared-512=")
+            check(args, base, "plain-global", 26, True, "global-384=")
+            check(args, base, "fast-unchanged", 26, True, None, INFER_FAST="1")
+        if args.sm89:
+            check(args, base, "plain-small", 20, True, "shared-384=")
+            check(args, base, "plain-mid", 22, True, "shared-512=")
+            check(args, base, "plain-global", 26, True, "global-384=")
+            check(args, base, "fast-unchanged", 26, True, None, INFER_FAST="1")
 
 
 if __name__ == "__main__":

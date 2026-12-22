@@ -39,22 +39,32 @@ int main()
     assert(plain_trial(90, 969, 350) == Release && plain_trial(90, 2634, 718) == Release);
     assert(plain_trial(90, 15431, 2621) == Shared256 && plain_trial(90, 36170, 4991) == Shared256);
     assert(plain_trial(90, 82520, 9396) == Shared512 && plain_trial(90, 180069, 17366) == Release);
-    for (int sm : {35, 80, 89, 100})
+    assert(plain_trial(80, 6349, 1352) == Release && plain_trial(80, 15431, 2621) == Shared256);
+    assert(plain_trial(80, 36170, 4991) == Shared512 && plain_trial(80, 82520, 9396) == Global384);
+    assert(plain_trial(80, 82520, 12289) == Release && plain_trial(80, 180069, 17366) == Release);
+    assert(plain_trial(89, 6349, 1352) == Shared384 && plain_trial(89, 15431, 2621) == Shared512);
+    assert(plain_trial(89, 15431, 4097) == Release && plain_trial(89, 36170, 4991) == Release);
+    assert(plain_trial(89, 82520, 9396) == Global384 && plain_trial(89, 82520, 12289) == Release);
+    assert(plain_trial(89, 180069, 17366) == Release && plain_trial(89, 2634, 718) == Release);
+    for (int sm : {35, 75, 86, 100})
         for (int products : {6349, 15431, 36170, 82520})
             assert(plain_trial(sm, products, 1352) == Release);
     const int any = std::numeric_limits<int>::max();
-    for (bool fp32 : {true, false}) {
-        for (bool plain : {true, false}) {
-            for (int products : {6349, 15431})
-                assert(tiled_max_sites(fp32, plain, products) == (fp32 ? 2048 : any));
-            assert(tiled_max_sites(fp32, plain, 82520) == (plain ? 4608 : any));
-            for (int products : {2634, 36170, 180069})
-                assert(tiled_max_sites(fp32, plain, products) == any);
+    for (int sm : {80, 89, 90}) {
+        for (bool fp32 : {true, false}) {
+            for (bool plain : {true, false}) {
+                for (int products : {6349, 15431})
+                    assert(tiled_max_sites(sm, fp32, plain, products) == (fp32 && !(sm == 89 && plain) ? 2048 : any));
+                assert(tiled_max_sites(sm, fp32, plain, 82520) == (plain ? (sm == 80 ? 2048 : sm == 89 ? any : 4608) : any));
+                for (int products : {2634, 36170, 180069})
+                    assert(tiled_max_sites(sm, fp32, plain, products) == any);
+            }
         }
     }
     assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared512) == 512);
     assert(tiled_threads(Shared1024) == 1024 && tiled_threads(Global512) == 512);
-    for (Path trial : {Shared256, Shared512, Shared1024, Global512}) {
+    assert(tiled_threads(Shared384) == 384 && tiled_threads(Global384) == 384);
+    for (Path trial : {Shared256, Shared384, Shared512, Shared1024, Global384, Global512}) {
         // The first automatic chunk of any cell above 128 sites.
         assert(minimum_sample(132, trial) == 129/2);
         assert(minimum_sample(108, trial) == 64 && minimum_sample(48, trial) == 48);

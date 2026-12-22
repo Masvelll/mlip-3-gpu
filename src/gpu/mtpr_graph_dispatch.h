@@ -18,7 +18,7 @@
 namespace mtpr_dispatch {
 
 enum Path { Release, Graph, Basic12, Basic12Table, Basic12Table64, SharedTable, Shared8Table,
-            Shared256, Shared512, Shared1024, Global512 };
+            Shared256, Shared512, Shared1024, Global512, Shared384, Global384 };
 
 // H200 measurements on the existing fast tiled kernels. Only offer a
 // second launch shape where the release sweep showed room to improve.
@@ -42,28 +42,44 @@ inline Path tiled_trial(int sm, bool fp32, int products, int moments, bool small
 // cells of up to 1,944 atoms, whose automatic chunks hold at most 128
 // sites. With 4,608 atoms a replay of one 288-site chunk still chose
 // them, and the run lost 2% at L22 and 17% to warp sums at L20. Default
-// FP32 at L26 won with 4,608 atoms but lost 3% with 9,000.
-inline int tiled_max_sites(bool fp32, bool plain, int products)
+// FP32 at L26 won with 4,608 atoms but lost 3% with 9,000; on A100 it
+// won with 1,944 atoms but ran 12% slower than the release with 4,608.
+// RTX 4500 Ada needs no cap for default FP32: with 4,608 and 9,000
+// atoms wider blocks still beat the warp sums at L20 and L22, and at
+// L26 the replay kept the release.
+inline int tiled_max_sites(int sm, bool fp32, bool plain, int products)
 {
+    const int any = std::numeric_limits<int>::max();
+    if (sm == 89 && plain) return any;
     if (fp32 && products >= 4096 && products < 32768) return 2048;
-    if (plain && products > 65536 && products < 131072) return 4608;
-    return std::numeric_limits<int>::max();
+    if (plain && products > 65536 && products < 131072) return sm == 80 ? 2048 : 4608;
+    return any;
 }
 
 // Default FP32 trials use the kernels with power tables. With those,
 // 256 threads also won at L20 on H200, for calls of up to 2,048 sites.
-// Not measured beyond L26.
+// Not measured beyond L26. The release keeps 128 threads for this
+// arithmetic on A100 and RTX 4500 Ada too. Wider blocks won there at
+// L22 to L26 on A100 and at L20, L22 and L26 on RTX, with global
+// scratch at L26. They lost to the warp sums at L20 on A100, and to the
+// release at L24 on RTX.
 inline Path plain_trial(int sm, int products, int moments)
 {
     if (products >= 131072) return Release;
-    if (sm == 90 && products >= 4096 && products < 12288 && moments <= 2048) return Shared256;
+    const bool l20 = products >= 4096 && products < 12288 && moments <= 2048;
+    const bool l22 = products >= 12288 && products < 32768 && moments <= 4096;
+    const bool l24 = products >= 32768 && products <= 65536 && moments <= 8192;
+    const bool l26 = products > 65536 && moments <= 12288;
+    if (sm == 80) return l22 ? Shared256 : l24 ? Shared512 : l26 ? Global384 : Release;
+    if (sm == 89) return l20 ? Shared384 : l22 ? Shared512 : l26 ? Global384 : Release;
+    if (sm == 90 && l20) return Shared256;
     return tiled_trial(sm, true, products, moments, false);
 }
 
 inline int tiled_threads(Path path)
 {
-    return path == Shared256 ? 256 : path == Shared512 || path == Global512 ? 512 :
-           path == Shared1024 ? 1024 : 0;
+    return path == Shared256 ? 256 : path == Shared384 || path == Global384 ? 384 :
+           path == Shared512 || path == Global512 ? 512 : path == Shared1024 ? 1024 : 0;
 }
 
 // LAMMPS cells of n <= 2,048 sites run in ceil(n/128) chunks of more
@@ -90,8 +106,10 @@ inline const char* name(Path path)
     case SharedTable: return "sharedtf";
     case Shared8Table: return "shared8tf";
     case Shared256: return "shared-256";
+    case Shared384: return "shared-384";
     case Shared512: return "shared-512";
     case Shared1024: return "shared-1024";
+    case Global384: return "global-384";
     case Global512: return "global-512";
     default: return "release";
     }

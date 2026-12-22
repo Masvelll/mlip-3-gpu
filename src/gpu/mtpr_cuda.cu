@@ -1557,7 +1557,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         if (P->tiled_trial != mtpr_dispatch::Release) {
             P->graph_auto = true;
             P->small_tiled_only = P->fast && trial(false) == mtpr_dispatch::Release;
-            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(P->f32, plain, Ph.ait_count);
+            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(sm, P->f32, plain, Ph.ait_count);
         }
     }
     // FP64 reciprocal powers are expensive. On Ampere, favor occupancy
@@ -2156,7 +2156,7 @@ static bool graph_candidate(MtprCudaPot* P, mtpr_dispatch::Path path, BkCand& ou
         if (path != P->tiled_trial) return false;
         // Never exceed a register-capped variant's 128-thread launch
         // bound. Only use global scratch if the release already uses it.
-        const bool global = path == Global512;
+        const bool global = path == Global512 || path == Global384;
         if (global && !P->bk[P->bk_cur].v->wsg) return false;
         // Default FP32 kernels with power tables ran 1.4 to 2.1 times as
         // fast as those without at 256 and 512 threads on H200. The fast
