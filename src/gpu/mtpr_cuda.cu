@@ -2211,8 +2211,8 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
 {
     using namespace mtpr_dispatch;
     const int ns = P->L.nsites;
-    // A100 still benefits at 108 sites/chunk for L20 and H200 at
-    // 128 sites/chunk for tiled kernels. Avoid very small samples.
+    // A100 still benefits at 108 sites/chunk for L20, and H200 tiled
+    // kernels at 115 to 128 sites/chunk. Avoid very small samples.
     if ((P->bk_tuning && ns >= P->bk_min_sites) || P->bk_t0 ||
         first < minimum_sample(P->bk_nsm, P->tiled_trial) ||
         !P->bk[P->bk_cur].fits || P->grade.result) return;

@@ -44,8 +44,9 @@ int main()
     assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared512) == 512);
     assert(tiled_threads(Shared1024) == 1024 && tiled_threads(Global512) == 512);
     for (Path trial : {Shared256, Shared512, Shared1024, Global512}) {
-        assert(minimum_sample(132, trial) == 1024/8);
-        assert(minimum_sample(108, trial) == 108);
+        // The first automatic chunk of any cell above 128 sites.
+        assert(minimum_sample(132, trial) == 129/2);
+        assert(minimum_sample(108, trial) == 64 && minimum_sample(48, trial) == 48);
     }
     assert(minimum_sample(132, Release) == 132);
     assert(minimum_sample(108, Release) == 108);

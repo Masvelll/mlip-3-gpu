@@ -52,11 +52,13 @@ inline int tiled_threads(Path path)
            path == Shared1024 ? 1024 : 0;
 }
 
-// The release splits a 1,024-site cell into eight 128-site chunks.
-// Those fill almost all 132 SMs on H200 and benefit from wider blocks.
+// LAMMPS cells of n <= 2,048 sites run in ceil(n/128) chunks of more
+// than 64 sites, fewer than 128 unless n is a multiple of 128. Wider
+// H200 blocks also won with the 115- to 123-site chunks of 576 to
+// 1,944 atoms.
 inline int minimum_sample(int sms, Path tiled)
 {
-    return tiled_threads(tiled) ? std::min(sms, 128) : sms;
+    return tiled_threads(tiled) ? std::min(sms, 64) : sms;
 }
 
 inline bool native_table(Path path)
