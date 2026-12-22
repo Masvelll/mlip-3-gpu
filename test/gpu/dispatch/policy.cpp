@@ -70,6 +70,9 @@ int main()
     }
     cache.save(k, Release);
     assert(cache.find(k, value) && value == Release);
+    // The tuner names a new choice when it makes it.
+    bool first = true;
+    assert(cache.find(k, value, &first) && !first);
     for (int bit = 0; bit < 12; ++bit) {
         Key q = k;
         switch (bit) {
@@ -102,6 +105,9 @@ int main()
     cache.reject(q);
     assert(cache.revision() != revision);
     assert(cache.find(q, value) && value == Release);
+    // Name a revoked decision once, whichever bucket finds it first.
+    assert(cache.find(full, value, &first) && value == Release && first);
+    assert(cache.find(q, value, &first) && !first);
     assert(cache.find(full, value) && value == Release);
     full.sites++;
     cache.save(full, Graph);

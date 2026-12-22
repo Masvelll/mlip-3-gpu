@@ -2229,12 +2229,16 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
         slot.key = key;
         slot.revision = revision;
         Path path;
-        if (graph_cache.find(key, path)) {
+        bool first = false;
+        if (graph_cache.find(key, path, &first)) {
             if (path != Release && !graph_candidate(P, path, slot.winner)) slot.winner = BkCand{};
             slot.ready = true;
-            std::fprintf(stderr, "mtpr_cuda: adaptive %s cached, %s, %d sites, %s\n",
-                         name(slot.winner.path), P->bk[P->bk_cur].v->name, ns,
-                         P->forces_only ? "forces" : "full");
+            // Workloads near a bucket boundary switch keys often. Name each
+            // decision once per process.
+            if (first)
+                std::fprintf(stderr, "mtpr_cuda: adaptive %s cached, %s, %d sites, %s\n",
+                             name(slot.winner.path), P->bk[P->bk_cur].v->name, ns,
+                             P->forces_only ? "forces" : "full");
         }
     }
     if (slot.ready) {

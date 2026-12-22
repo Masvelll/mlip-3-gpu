@@ -95,6 +95,7 @@ class Cache {
         Key key;
         Path path;
         bool rejected;
+        bool reported;  // A log line has named this decision.
         bool matches(const Key& k) const { return rejected ? key.same_model(k) : key == k; }
     };
     std::array<Entry, 64> entries;
@@ -111,11 +112,19 @@ public:
     // Other live instances can hold a local copy of a revoked decision.
     // They only need a fresh lookup after a numerical failure.
     unsigned revision() const { return rejections.load(std::memory_order_acquire); }
-    bool find(const Key& key, Path& path)
+    // Sets *first on the first lookup of a decision that no log line named.
+    bool find(const Key& key, Path& path, bool* first = nullptr)
     {
         std::lock_guard<std::mutex> guard(mutex);
-        for (std::size_t i = 0; i < count; ++i)
-            if (entries[i].matches(key)) { path = entries[i].path; return true; }
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!entries[i].matches(key)) continue;
+            path = entries[i].path;
+            if (first) {
+                *first = !entries[i].reported;
+                entries[i].reported = true;
+            }
+            return true;
+        }
         return false;
     }
     void save(const Key& key, Path path)
@@ -126,7 +135,7 @@ public:
             if (!entries[i].rejected) entries[i].path = path;
             return;
         }
-        insert({key, path, false});
+        insert({key, path, false, true});  // The caller reports a new choice.
     }
     // A numerical failure invalidates earlier wins in other workload
     // buckets, including force-only calls on the same model and device.
@@ -134,8 +143,8 @@ public:
     {
         std::lock_guard<std::mutex> guard(mutex);
         for (std::size_t i = 0; i < count; ++i)
-            if (entries[i].key.same_model(key)) entries[i] = {key, Release, true};
-        insert({key, Release, true});
+            if (entries[i].key.same_model(key)) entries[i] = {key, Release, true, false};
+        insert({key, Release, true, false});
         rejections.fetch_add(1, std::memory_order_release);
     }
 };
