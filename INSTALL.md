@@ -335,6 +335,16 @@ against general FP64 CPU evaluation. It uses synthetic coefficients
 on the bundled L12, L16, L20 and L24 templates and requires Python 3.7+.
 For older GPUs append `CHECK_ARGS=--legacy` to check the fallback.
 
+On sm_80+ with a CUDA-enabled LAMMPS build, check the device neighbor
+list and force-only calls before, during and after three list rebuilds.
+The test uses prescribed motion and compares with CPU FP64 at identical
+positions. It also checks the disabled path. The release executable is
+optional. Append `--mpi` to launch a single process through mpiexec.
+
+```bash
+python3 -B test/gpu/dispatch/lammps.py /path/to/new/lmp --reference /path/to/release/lmp
+```
+
 ## LAMMPS interface
 
 Build `lib/lib_mlip_interface.a` with `make -j 4 libinterface` after CPU
