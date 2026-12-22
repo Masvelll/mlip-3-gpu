@@ -50,11 +50,11 @@ static void replay(const double* p, size_t np, const double* coeff, size_t nc,
 }
 
 const Graph graphs[] = {
-    {8,2,8,1,5,5,5, fixture::basic, fixture::terms, fixture::mapping,
+    {8,2,8,5,5,5, fixture::basic, fixture::terms, fixture::mapping,
      replay, "/nonexistent/fixture.so", "missing", false},
     // Identical computations with enough unused indices to trip the
     // automatic size guard. This registry supplies no grouped C++ plan.
-    {8193,2,8,1,5,5,5, fixture::basic, fixture::terms, fixture::mapping,
+    {8193,2,8,5,5,5, fixture::basic, fixture::terms, fixture::mapping,
      replay, "/nonexistent/fixture.so", "missing", false}
 };
 const size_t graph_count = 2;

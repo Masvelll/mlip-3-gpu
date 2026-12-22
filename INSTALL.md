@@ -86,13 +86,22 @@ the same command.
 
 ## Automatic CPU kernel selection
 
-This optional build targets repeated FP64 inference on known plain
-`RBChebyshev` MTPs. Standard builds require no registry or Rattle tooling.
-Use GNU C++ with C++17 support, GNU Make and Python 3.7+ on x86-64 Linux.
+Repeated FP64 inference with plain `RBChebyshev` MTPs can use generated
+AVX2 kernels. GNU builds on x86-64 Linux include them by default when the
+C++ compiler supports C++17 and Python 3.7+ is available to the build.
+Configure reports whether it included them. The default kernels cover the
+graphs of the bundled `MTP_templates`. They serve every potential trained
+from one of these templates, with any number of species, if it keeps the
+template's `radial_basis_size` and `radial_funcs_count`. Other potentials,
+training and grading use the release evaluator. The kernels take about
+30 CPU seconds to compile and add 14 MB to the interface library.
+Configure with `--no-cpu-kernels` to omit them. Rattle remains optional.
 
 When upgrading from v1.1.0, recompile C++ clients that use `MLMTPR`.
 The new cache changes the class layout in all builds. Relink LAMMPS
 with the rebuilt interface library after changing the registry.
+
+To generate kernels for other graphs as well, list their potentials:
 
 ```bash
 printf '%s\n' test/examples/03.calculate_efs/pot.almtp test/self-test/learned.mtp > cpu.models
@@ -113,7 +122,8 @@ the list. Blank lines and lines beginning with `#` are ignored. Use simple
 paths without whitespace or shell metacharacters. The generator expects
 one-line integer index tables as written by MLIP. It reports unsupported
 entries at build time. Other potentials remain usable normally at runtime.
-Identical graphs share a kernel, including when coefficients differ.
+Identical graphs share a kernel, including when coefficients or species
+counts differ.
 When changing or renaming models, update the list and run make again.
 Changes to listed files also regenerate the registry. Run
 `python3 -B test/cpu/registry.py` to check incremental rebuilds.

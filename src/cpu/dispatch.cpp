@@ -32,8 +32,8 @@ const Graph* lookup(const MtprFlatPot& p)
 {
     for (size_t i = 0; i < graph_count; ++i) {
         const auto& g = graphs[i];
-        if (p.alpha_moments_count == g.moments && p.C == g.species &&
-            p.R == g.basis && p.K == g.radial && p.aib_count == g.basic_count &&
+        if (p.alpha_moments_count == g.moments && p.R == g.basis &&
+            p.K == g.radial && p.aib_count == g.basic_count &&
             p.ait_count == g.term_count && p.alpha_scalar_moments == g.scalar_count &&
             std::equal(g.basic, g.basic + 4*g.basic_count, p.aib) &&
             std::equal(g.terms, g.terms + 4*g.term_count, p.ait) &&
@@ -462,7 +462,7 @@ bool MLMTPR::TryGeneratedCPU(const MtprFlatPot& p, const Neighborhood* sites, Si
     }
     auto& dispatch = *cache;
     const auto* g = dispatch.graph;
-    if (!g || p.C != g->species || p.R != g->basis || p.K != g->radial ||
+    if (!g || p.R != g->basis || p.K != g->radial ||
         CoeffCount() != p.Rsize+p.C+g->scalar_count) return false;
 
     // Cache comparable workloads. Avoid pathological padding and tiny/empty

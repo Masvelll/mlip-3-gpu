@@ -6,10 +6,12 @@
 MKFILE=make/config.mk
 TMPMKFILE=""
 PROBEDIR=""
+CPUPROBEDIR=""
 
 Cleanup() {
   [ -n "${TMPMKFILE}" ] && rm -f "${TMPMKFILE}"
   [ -n "${PROBEDIR}" ] && rm -rf "${PROBEDIR}"
+  [ -n "${CPUPROBEDIR}" ] && rm -rf "${CPUPROBEDIR}"
 }
 trap Cleanup EXIT
 
@@ -56,6 +58,7 @@ gpu_arch=sm_80
 avx=0
 cpu_models=
 cpu_rattle=
+cpu_kernels=auto
 
 # halt
 Halt() { echo -e "Error: $*" 1>&2; exit 1; }
@@ -81,9 +84,11 @@ Options:
                                sm_80 (A100); accepts sm_80, 80, 8.0, comma-separated lists
                                (e.g. --gpu=sm_80,sm_90), or auto (query nvidia-smi); also
                                embeds PTX for the highest target arch for forward compatibility
-  --cpu-models=<file>          generate AVX2 CPU candidates for models listed in file
-                               (GNU C++17, Python 3, x86-64 Linux)
-  --rattle=<kit>               also build Rattle candidates for --cpu-models
+  --cpu-models=<file>          also generate AVX2 CPU candidates for the models listed
+                               in file, beyond the bundled MTP templates
+  --rattle=<kit>               also build Rattle candidates for the generated kernels
+  --no-cpu-kernels             omit the generated AVX2 CPU kernels, which GNU builds on
+                               x86-64 Linux include by default (needs C++17, Python 3.7+)
   --avx                        compile C++ with -mavx (x86-64 only); binaries then require
                                AVX on every CPU that runs them
   --blas=NAME                  BLAS library [autodetect]
@@ -134,13 +139,17 @@ for arg in "$@"; do
         gpu_arch="${arg#--gpu=}"
         [ -n "${gpu_arch}" ] || Halt "--gpu= requires an architecture (e.g. --gpu=sm_80, --gpu=8.0, --gpu=sm_80,sm_90, or --gpu=auto)." ;;
     --cpu-models=* )
+        cpu_kernels=yes
         cpu_models="${arg#--cpu-models=}"
         [ -f "$cpu_models" ] || Halt "--cpu-models requires a readable model list"
         [[ "$cpu_models" =~ ^[a-zA-Z0-9._/+\-]+$ ]] || Halt "unsupported model list path" ;;
     --rattle=* )
+        cpu_kernels=yes
         cpu_rattle="${arg#--rattle=}"
         [ -n "$cpu_rattle" ] && [ -x "$cpu_rattle/bin/rattle" ] || Halt "--rattle requires a kit containing bin/rattle"
         [[ "$cpu_rattle" =~ ^[a-zA-Z0-9._/+\-]+$ ]] || Halt "unsupported Rattle kit path" ;;
+    --no-cpu-kernels )
+        cpu_kernels=no ;;
     --avx )
         avx=1 ;;
     --help|-h )
@@ -167,6 +176,9 @@ for arg in "$@"; do
     * ) Halt "unknown option - \"$arg\"." ;;
     esac
 done
+if [ "${cpu_kernels}" = no ] && [ -n "${cpu_models}${cpu_rattle}" ]; then
+    Halt "--no-cpu-kernels conflicts with --cpu-models and --rattle."
+fi
 
 # Autodetect compiler preset if not explicitly chosen
 if [ "${compiler_explicit}" = 0 ]; then
@@ -637,6 +649,37 @@ if [ "${gpu}" = 1 ]; then
 fi
 
 # All validations passed; write atomically via a temporary file
+# Generated AVX2 CPU kernels for the bundled templates (and --cpu-models).
+# Without the tools, a default build keeps the release CPU evaluator.
+cpu_reason=""
+if [ "${cpu_kernels}" != no ]; then
+    if [ "${compiler}" != gnu ] || [ "${arch}" != x86_64 ] || [ "$(uname -s)" != Linux ]; then
+        cpu_reason="they require GNU C++ on x86-64 Linux"
+    elif ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 7))' >/dev/null 2>&1; then
+        cpu_reason="they require Python 3.7 or later"
+    else
+        CPUPROBEDIR=$(mktemp -d "${TMPDIR:-/tmp}/mlip_cpu_probe.XXXXXX") \
+            || Halt "failed to create temporary directory for compiler probe."
+        cat > "${CPUPROBEDIR}/probe.cpp" <<'CEOF'
+#include <immintrin.h>
+#include <memory>
+using V = double __attribute__((vector_size(32)));
+template<bool S> static V load(const double* c) { return S ? V{c[0],c[0],c[0],c[0]} : (V)_mm256_loadu_pd(c); }
+static thread_local std::unique_ptr<V[]> rows;
+V probe(const double* c) { return load<true>(c) * load<false>(c); }
+CEOF
+        ${cfg_cxx} ${user_cppflags} ${user_cxxflags} -O3 -std=c++17 -mavx2 -ffp-contract=off \
+            -c "${CPUPROBEDIR}/probe.cpp" -o "${CPUPROBEDIR}/probe.o" >/dev/null 2>&1 \
+            || cpu_reason="'${cfg_cxx}' cannot compile C++17 with -mavx2"
+    fi
+    if [ -n "${cpu_reason}" ]; then
+        [ "${cpu_kernels}" = yes ] && Halt "generated CPU kernels (--cpu-models, --rattle) are unavailable: ${cpu_reason}."
+        cpu_kernels=no
+    else
+        cpu_kernels=yes
+    fi
+fi
+
 echo 'Generating makefile configuration ...'
 mkdir -p "$(dirname "${MKFILE}")" || Halt "failed to create directory for ${MKFILE}."
 TMPMKFILE="${MKFILE}.tmp.$$"
@@ -745,11 +788,8 @@ case "${blas}" in
         echo "CPPFLAGS += -DMLIP_NOBLAS" >> "${TMPMKFILE}"
         ;;
 esac
-if [ -n "$cpu_models" ]; then
-    [ "$compiler" = gnu ] && [ "$arch" = x86_64 ] && [ "$(uname -s)" = Linux ] ||
-        Halt "--cpu-models requires GNU C++ on x86-64 Linux"
-    Check python3 >/dev/null || Halt "--cpu-models requires Python 3"
-    echo "CPU_MODELS = $cpu_models" >> "${TMPMKFILE}"
+if [ "${cpu_kernels}" = yes ]; then
+    echo "CPU_MODELS = src/cpu/templates.list${cpu_models:+ $cpu_models}" >> "${TMPMKFILE}"
     echo "CPPFLAGS += -DMLIP_GENERATED_CPU" >> "${TMPMKFILE}"
     if [ -n "$cpu_rattle" ]; then
         echo "CPU_RATTLE = $cpu_rattle" >> "${TMPMKFILE}"
@@ -757,8 +797,6 @@ if [ -n "$cpu_models" ]; then
         echo "LDLIBS += -ldl" >> "${TMPMKFILE}"
         interface_syslib="$interface_syslib -ldl"
     fi
-elif [ -n "$cpu_rattle" ]; then
-    Halt "--rattle requires --cpu-models"
 fi
 
 if [ -n "${interface_syslib}" ]; then
@@ -806,5 +844,10 @@ if [ "${mpi}" = 1 ]; then
     fi
 else
     echo "Configured MLIP: compiler=${compiler} (CXX=${cfg_cxx}), MPI=no, BLAS=${blas}"
+fi
+if [ "${cpu_kernels}" = yes ]; then
+    echo "Configured generated CPU kernels: bundled templates${cpu_models:+ and ${cpu_models}}${cpu_rattle:+, with Rattle}"
+elif [ -n "${cpu_reason}" ]; then
+    echo "Note: generated CPU kernels are off because ${cpu_reason} (see INSTALL.md)."
 fi
 echo 'Configuration complete.'

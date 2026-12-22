@@ -1,5 +1,6 @@
 """Generate one portable graph registry and independent AVX2 kernel sources."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import sys
@@ -8,30 +9,32 @@ from generate import generate, load
 import grouped
 
 
-def entries(manifest):
-    for line in manifest.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith('#'):
-            continue
-        model = (manifest.parent / line).absolute()
-        if not re.fullmatch(r'[a-zA-Z0-9._/+\-]+', str(model)):
-            raise ValueError(f'Unsupported make dependency path: {model}')
-        yield model
+def entries(manifests):
+    for manifest in manifests:
+        for line in manifest.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            model = Path(os.path.normpath((manifest.parent / line).absolute()))
+            if not re.fullmatch(r'[a-zA-Z0-9._/+\-]+', str(model)):
+                raise ValueError(f'Unsupported make dependency path: {model}')
+            yield model
 
 
-def registry(manifest, directory, rattle):
+def registry(manifests, directory, rattle):
     directory.mkdir(parents=True, exist_ok=True)
-    sources = list(entries(manifest))
+    sources = list(entries(manifests))
     if not sources:
         raise ValueError('CPU model list is empty')
     declarations = ['#include "registry.h"', 'namespace mlip_cpu {']
     rows = {}
     for model in sources:
         graph = load(model)
-        basic, terms, mapping, n, k, r, species = graph
+        basic, terms, mapping, n, k, r, _ = graph
         # The suffix disambiguates C symbols. At runtime compare complete index
         # tables, including order and integer coefficients, never just a hash.
-        name = hashlib.sha256(repr(graph).encode()).hexdigest()[:32]
+        # One kernel serves every species count of a graph.
+        name = hashlib.sha256(repr(graph[:-1]).encode()).hexdigest()[:32]
         if name in rows:
             continue
         out = directory / name
@@ -45,7 +48,7 @@ def registry(manifest, directory, rattle):
             if not re.fullmatch(r'[a-zA-Z0-9._/+\-]+', str(path)):
                 raise ValueError(f'Unsupported Rattle module path: {path}')
             module = f'"{path}", "rattle_frame_{name}"'
-        rows[name] = (f'    {{{n},{k},{r},{species},{len(basic)},{len(terms)},{len(mapping)},'
+        rows[name] = (f'    {{{n},{k},{r},{len(basic)},{len(terms)},{len(mapping)},'
                       f'g{name}::basic,g{name}::terms,g{name}::mapping,cpp_frame_{name},{module},{str(grouped.eligible(graph)).lower()}}},')
         print(f'CPU graph {name} for {model} ({n} moments)')
     declarations += ['const Graph graphs[] = {', *rows.values(), '};',
@@ -64,4 +67,5 @@ def registry(manifest, directory, rattle):
 
 
 if __name__ == '__main__':
-    registry(Path(sys.argv[1]), Path(sys.argv[2]), bool(sys.argv[3]))
+    # The first argument lists one or more model lists.
+    registry([Path(m) for m in sys.argv[1].split()], Path(sys.argv[2]), bool(sys.argv[3]))

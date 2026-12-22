@@ -45,6 +45,7 @@ pub extern "C" fn rattle_frame(
     energies: &mut [f64], result: &mut [f64], max_neighbors: usize,
 ) {
     let zero = splat(0.0);
+    let nc = c.len();
     let mut rows = vec![[zero; @SLOTS@]; max_neighbors];
     for group in 0..offsets.len()-1 {
         let start = offsets[group];

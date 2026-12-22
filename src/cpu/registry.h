@@ -9,7 +9,7 @@ using Kernel = void(const double*, size_t, const double*, size_t, const size_t*,
                     double*, size_t, size_t);
 
 struct Graph {
-    int moments, radial, basis, species, basic_count, term_count, scalar_count;
+    int moments, radial, basis, basic_count, term_count, scalar_count;
     const int *basic, *terms, *mapping;
     Kernel* cpp;
     const char *rattle_path, *rattle_symbol;

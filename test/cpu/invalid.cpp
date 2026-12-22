@@ -15,7 +15,7 @@ const int basic[] = {0,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1, 1,0,0,0};
 const int terms[] = {0,0,1,5, 1,1,1,6, 2,2,1,6, 3,3,1,6, 0,5,1,7};
 const int mapping[] = {0,4,5,6,7};
 const Graph graphs[] = {
-    {8,2,8,1,5,5,5, basic, terms, mapping, wrong, "/nonexistent/fixture.so", "missing", false}
+    {8,2,8,5,5,5, basic, terms, mapping, wrong, "/nonexistent/fixture.so", "missing", false}
 };
 const size_t graph_count = 1;
 }

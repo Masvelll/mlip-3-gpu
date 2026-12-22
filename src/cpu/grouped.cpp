@@ -41,7 +41,7 @@ static void evaluate(Pair* dst, const Pair* m, const Group (&plan)[Count], const
 
 using std::size_t;
 extern "C" void cpp_frame(
-    const double* p, size_t, const double* c, size_t, const size_t* offsets, size_t count,
+    const double* p, size_t, const double* c, size_t nc, const size_t* offsets, size_t count,
     const size_t* ids, size_t, const double* pos, size_t, double* energies, size_t,
     double* result, size_t, size_t) {
     // The host offers only complete batches of eight eligible sites.
@@ -49,13 +49,16 @@ extern "C" void cpp_frame(
     Row* const rows = workspace<Row>(offsets[2]);
     Pair* m = workspace<Pair>(2*@TOTAL@);
     Pair* g = m + @TOTAL@;
+    const bool single = nc == @SINGLE@;  // Coefficients of one species.
     // Unused indices in sparse graphs and all unseeded adjoints start at zero.
     std::memset(m+@MOMENTS@, 0, (@TOTAL@-@MOMENTS@)*sizeof(Pair));
     for (size_t group = 0; group < 2; ++group) {
         const size_t start = offsets[group], size = offsets[group+1]-start;
         Moments basic = {};
-        for (size_t j = start; j < start+size; ++j)
-            prepare(rows[j], c, ids+4*j, p, pos+16*j);
+        for (size_t j = start; j < start+size; ++j) {
+            if (single) prepare<true>(rows[j], c, ids+4*j, p, pos+16*j);
+            else prepare<false>(rows[j], c, ids+4*j, p, pos+16*j);
+        }
         @ACCUMULATE@
         for (int i = 0; i < @MOMENTS@; ++i) (group ? m[i].hi : m[i].lo) = basic[i];
     }
@@ -64,7 +67,7 @@ extern "C" void cpp_frame(
     V lo = load(energies), hi = load(energies+4);
     for (size_t i = 0; i < sizeof(mapping)/sizeof(int); ++i) {
         const int idx = mapping[i];
-        const V weight = splat(c[@LINEAR@+i]);
+        const V weight = splat(c[nc-sizeof(mapping)/sizeof(int)+i]);
         g[idx] = {weight, weight};
         lo += weight * m[idx].lo;
         hi += weight * m[idx].hi;

@@ -62,13 +62,30 @@ def groups(terms):
             yield name, dest, products
 
 
+def expand(lines, rt):
+    # Spell out the coefficient loads for one target language.
+    for line in lines:
+        if isinstance(line, str):
+            yield line
+            continue
+        _, first, width = line
+        names = [f'w{i}' for i in range(first, first+width)]
+        if rt:
+            yield from (f'let w{i} = pair(c, ids, {i});' for i in range(first, first+width))
+        elif width == 4:
+            yield f'V {", ".join(names)}; pairs<Single>(c, ids, {first}, {", ".join(names)});'
+        else:
+            yield f'let {names[0]} = pair<Single>(c, ids, {first});'
+
+
 def generate(model, out, suffix=""):
-    basic, terms, mapping, n, k, r, species = model
-    linear = k * r * species**2 + species
+    # The kernels serve every species count: the host passes each lane the
+    # offset of its species pair, and the energy weights end the coefficients.
+    basic, terms, mapping, n, k, r, _ = model
     # The host compares these indices with the actual MLIP tables before use.
     def array(name, items):
         return f'constexpr int {name}[] = {{' + ','.join(map(str, items)) + '};\n'
-    header = f'constexpr int N={n}, K={k}, R={r}, C={species};\n'
+    header = f'constexpr int N={n}, K={k}, R={r};\n'
     header += array('basic', [i for row in basic for i in row])
     header += array('terms', [i for row in terms for i in row])
     header += array('mapping', mapping)
@@ -119,11 +136,16 @@ def generate(model, out, suffix=""):
     for i in range(2, r):
         prep += [f'let v{i} = two * u * v{i-1} - v{i-2};',
                  f'let b{i} = two * (mult * v{i-1} + u * b{i-1}) - b{i-2};']
+    # C++ loads the coefficients in transposed blocks of four, each block just
+    # before its first use.
+    loaded = set()
     for mu in range(k):
         for i in range(r):
             idx = mu * r + i
-            coeff = f'splat(c[{idx}])' if species == 1 else f'pair(c, ids, {idx})'
-            prep.append(f'let w{idx} = {coeff};')
+            if idx not in loaded:
+                width = 4 if idx % 4 == 0 and idx + 4 <= k * r else 1
+                loaded.update(range(idx, idx+width))
+                prep.append(('coefficients', idx, width))
         for name, symbol in [('s','v'), ('ds','b')]:
             values = [f'w{mu*r+i} * ({symbol}{i} * splat(scale))' for i in range(r)]
             prep.append(f'let {name}{mu} = ' + ' + '.join(values) + ';')
@@ -146,15 +168,16 @@ def generate(model, out, suffix=""):
             blocks[name].append(f'{lhs} = {lhs} + ' + ' + '.join(products[i:i+12]) + ';')
     energy = []
     for i, index in enumerate(mapping):
-        energy += [f'g[{index}] = splat(c[{linear+i}]);', f'e += g[{index}] * m[{index}];']
+        energy += [f'g[{index}] = splat(c[nc-{len(mapping)}+{i}]);', f'e += g[{index}] * m[{index}];']
 
+    single = k * r + 1 + len(mapping)  # Coefficient count with one species.
     root = Path(__file__).parent
     for rt in (True, False):
         if not rt and grouped.eligible(model):
             radial, add, derive = grouped.radial_blocks(forward, backward)
             template = (root / 'grouped.cpp').read_text().replace('@ROWS@', (root / 'rows.inc').read_text())
-            values = dict(SLOTS=len(slots), MOMENTS=len(basic), TOTAL=n, LINEAR=linear,
-                          PREP='\n    '.join(prep).replace('let ', 'const V '),
+            values = dict(SLOTS=len(slots), MOMENTS=len(basic), TOTAL=n, SINGLE=single,
+                          PREP='\n    '.join(expand(prep, False)).replace('let ', 'const V '),
                           MAPPING=','.join(map(str, mapping)), RADIAL=radial,
                           ACCUMULATE=add, DERIVE=derive,
                           DESCRIPTORS='\n'.join(grouped.descriptors(terms, n)))
@@ -181,14 +204,15 @@ def generate(model, out, suffix=""):
                                render(lines[start:start+24]) + '\n}')
                 call = ('&mut m' if name == 'm' else '&m, &mut g') if rt else ('m' if name == 'm' else 'm, g')
                 calls[name].append(f'{fn}({call});')
-        values = dict(SLOTS=len(slots), MOMENTS=n, PREP=render(prep), FORWARD=render(forward),
+        values = dict(SLOTS=len(slots), MOMENTS=n, PREP=render(list(expand(prep, rt))), FORWARD=render(forward),
                       BACKWARD=render(backward), ENERGY=render(energy, 8), HELPERS='\n'.join(helpers),
                       FW=render(calls['m'], 8), BW=render(calls['g'], 8))
         if not rt:
             blocked = grouped.block_unrolled(model)
             radial, add, derive = (grouped.radial_blocks(forward, backward, paired=False)
                                    if blocked else ('', '', ''))
-            values.update(BLOCKED=int(blocked), RADIAL=radial, ACCUMULATE=add, DERIVE=derive)
+            values.update(BLOCKED=int(blocked), RADIAL=radial, ACCUMULATE=add, DERIVE=derive,
+                          SINGLE=single)
         for key, value in values.items():
             template = template.replace('@' + key + '@', str(value))
         if suffix:

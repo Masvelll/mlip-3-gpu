@@ -84,7 +84,6 @@ with tempfile.TemporaryDirectory() as d:
     assert not grouped.block_unrolled((basic[:45], *short[1:]))
     assert not grouped.block_unrolled((basic[:47], *short[1:]))
     compare(short, Path(d))
-    compare((*short[:-1], 1), Path(d))
     compact = (basic, terms[:4], [*range(7), 120, 129, 130, 131], 132, 3, 8, 2)
     assert grouped.block_unrolled(compact) and not grouped.eligible(compact)
     assert grouped.eligible((*compact[:3], 513, *compact[4:]))

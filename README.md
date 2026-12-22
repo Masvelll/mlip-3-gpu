@@ -101,9 +101,11 @@ FP32 requires `MLIP_GPU_INFER_FAST=1` to opt in. MLIP times eligible
 graph kernels against the release choice at the requested precision.
 Set `MLIP_GPU_GRAPH=0` to keep release dispatch, including its fast paths.
 
-For repeated CPU runs with known FP64 models, the [optional CPU registry](INSTALL.md#automatic-cpu-kernel-selection)
-lets one binary select between native, generated C++ and optional Rattle
-kernels. The ordinary CPU build keeps the release evaluator.
+For repeated FP64 CPU runs, GNU builds on x86-64 Linux include
+[generated C++ kernels](INSTALL.md#automatic-cpu-kernel-selection) for
+potentials trained from the bundled templates. One binary selects between
+them, native and optional Rattle kernels. Configure with `--no-cpu-kernels`
+to keep only the release evaluator.
 
 For MD with an active set, add `extrapolation_control=true` in FP64.
 See [CPU and GPU grading](test/active_grade/README.md) for MPI output
