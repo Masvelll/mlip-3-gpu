@@ -90,10 +90,22 @@ This optional build targets repeated FP64 inference on known plain
 `RBChebyshev` MTPs. Standard builds require no registry or Rattle tooling.
 Use GNU C++ with C++17 support, GNU Make and Python 3.7+ on x86-64 Linux.
 
+When upgrading from v1.1.0, recompile C++ clients that use `MLMTPR`.
+The new cache changes the class layout in all builds. Relink LAMMPS
+with the rebuilt interface library after changing the registry.
+
 ```bash
 printf '%s\n' test/examples/03.calculate_efs/pot.almtp test/self-test/learned.mtp > cpu.models
 ./configure --compiler=gnu --cpu-models=cpu.models
 make -j4 mlp libinterface
+```
+
+To include CUDA with the same CPU registry, specify the GPU targets
+when configuring. This example covers A100, RTX 4500 Ada and H200.
+
+```bash
+./configure --compiler=gnu --cpu-models=cpu.models --gpu=sm_80,sm_89,sm_90
+make -j4 mlp libinterface-gpu
 ```
 
 List one potential per line, using absolute paths or paths relative to
@@ -164,8 +176,10 @@ when this happens. The final timing report includes both windows in
 
 The winning candidate is reused without timing until the model is reloaded or its species
 layout changes. Separate decisions cover average neighbor counts up to
-16, up to 48 and above 48. Short calculations can spend more time
-calibrating than they save.
+16, up to 48 and above 48. For a single evaluation or a short run,
+use `MLIP_CPU_BACKEND=native` to skip calibration. When measuring
+startup, time the entire LAMMPS `run` command. Its reported loop
+time excludes the initial force evaluation where selection can occur.
 
 Plain LAMMPS `run` commands can recreate the potential. On Linux, each
 process retains up to eight completed timing results for such reloads.

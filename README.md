@@ -14,7 +14,8 @@ NVIDIA GPU execution in FP64 or opt-in mixed precision (`fp32`).
 For repeated inference, MLIP can compare [registered CPU kernels](INSTALL.md#automatic-cpu-kernel-selection)
 and [eligible GPU kernels](INSTALL.md#automatic-gpu-kernel-selection)
 with the native implementations at setup and during warmup. Each MPI
-process caches its choices. The measurements below are from v1.1.0.
+process caches its choices. The table below retains the performance
+figures published in the v1.1.0 README.
 
 ## Performance highlights
 
