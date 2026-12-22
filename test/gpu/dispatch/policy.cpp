@@ -16,20 +16,34 @@ int main()
     for (bool fp32 : {true, false}) {
         for (bool small : {false, true}) {
             assert(tiled_trial(90, fp32, 6349, 1352, small) == (fp32 && small ? Shared256 : Release));
+            assert(tiled_trial(90, fp32, 15431, 2621, small) == (fp32 ? Shared256 : Release));
+            assert(tiled_trial(90, fp32, 15431, 4097, small) == Release);
             assert(tiled_trial(90, fp32, 36170, 4991, small) == Shared256);
             assert(tiled_trial(90, fp32, 36170, 8193, small) == Release);
+            assert(tiled_trial(90, fp32, 65536, 8192, small) == Shared256);
+            assert(tiled_trial(90, fp32, 82520, 9396, small) == Shared512);
+            assert(tiled_trial(90, fp32, 82520, 12289, small) == Release);
             const Path large = fp32 ? Shared1024 : small ? Global512 : Release;
+            assert(tiled_trial(90, fp32, 131072, 12288, small) == large);
             assert(tiled_trial(90, fp32, 180069, 17366, small) == large);
             assert(tiled_trial(90, fp32, 180069, 18433, small) == Release);
             for (int sm : {35, 80, 89, 100}) {
+                assert(tiled_trial(sm, fp32, 15431, 2621, small) == Release);
                 assert(tiled_trial(sm, fp32, 36170, 4991, small) == Release);
+                assert(tiled_trial(sm, fp32, 82520, 9396, small) == Release);
                 assert(tiled_trial(sm, fp32, 180069, 17366, small) == Release);
             }
         }
     }
-    assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared1024) == 1024);
-    assert(tiled_threads(Global512) == 512);
-    for (Path trial : {Shared256, Shared1024, Global512}) {
+    const int any = std::numeric_limits<int>::max();
+    for (bool fp32 : {true, false}) {
+        assert(tiled_max_sites(fp32, 15431) == (fp32 ? 2048 : any));
+        for (int products : {6349, 36170, 82520, 180069})
+            assert(tiled_max_sites(fp32, products) == any);
+    }
+    assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared512) == 512);
+    assert(tiled_threads(Shared1024) == 1024 && tiled_threads(Global512) == 512);
+    for (Path trial : {Shared256, Shared512, Shared1024, Global512}) {
         assert(minimum_sample(132, trial) == 1024/8);
         assert(minimum_sample(108, trial) == 108);
     }
@@ -64,7 +78,8 @@ int main()
     assert(!cache.find(k, value));
     cache.save(k, Basic12);
     assert(cache.find(k, value) && value == Basic12);
-    for (Path path : {SharedTable, Shared8Table, Shared256, Shared1024, Global512, Basic12Table64}) {
+    for (Path path : {SharedTable, Shared8Table, Shared256, Shared512, Shared1024, Global512,
+                      Basic12Table64}) {
         cache.save(k, path);
         assert(cache.find(k, value) && value == path);
     }

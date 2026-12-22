@@ -121,10 +121,14 @@ def main():
         check(args, base, "arithmetic-override", 24, True, None, INFER_FAST="0")
         check(args, base, "block-override", 12, True, None, TPB="128", INFER_FAST="1")
         if args.sm90:
-            potential(28, base / "28.mtp")
+            for level in (22, 26, 28):
+                potential(level, base / f"{level}.mtp")
             check(args, base, "small-tiled", 20, True, "shared-256=", INFER_FAST="1")
+            check(args, base, "mid-tiled", 22, True, "shared-256=", INFER_FAST="1")
             check(args, base, "tiled-single", 24, True, "shared-256=", INFER_FAST="1")
             check(args, base, "tiled-double", 24, False, "shared-256=")
+            check(args, base, "tiled-512-single", 26, True, "shared-512=", INFER_FAST="1")
+            check(args, base, "tiled-512-double", 26, False, "shared-512=")
             check(args, base, "wide-tiled", 28, True, "shared-1024=", INFER_FAST="1")
             check(args, base, "global-tiled", 28, False, "global-512=")
             check(args, base, "large-fp32", 28, True, None)

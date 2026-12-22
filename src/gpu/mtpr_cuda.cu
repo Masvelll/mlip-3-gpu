@@ -357,6 +357,7 @@ struct MtprCudaPot
     bool basic12_64 = false;
     mtpr_dispatch::Path tiled_trial = mtpr_dispatch::Release;
     bool small_tiled_only = false;
+    int tiled_max_sites = std::numeric_limits<int>::max();
     int graph_optin = 0;
     GraphChoice graph_choice[3][2];
     GraphChoice* trial = nullptr;   // non-null only during a calibration batch
@@ -1552,6 +1553,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         if (P->tiled_trial != mtpr_dispatch::Release) {
             P->graph_auto = true;
             P->small_tiled_only = trial(false) == mtpr_dispatch::Release;
+            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(P->f32, Ph.ait_count);
         }
     }
     // FP64 reciprocal powers are expensive. On Ampere, favor occupancy
@@ -2216,7 +2218,7 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
         !P->bk[P->bk_cur].fits || P->grade.result) return;
     const BkVariant* base = P->bk[P->bk_cur].v;
     if (P->retry_tables && (ns < P->bk_min_sites || base->tab || base->wsg)) return;
-    if (P->small_tiled_only && ns >= P->bk_min_sites) return;
+    if ((P->small_tiled_only && ns >= P->bk_min_sites) || ns > P->tiled_max_sites) return;
     const int avg = (off[first] - off[0]) / first;
     const Key key{P->bk_key, P->device, P->tpb, P->bk_cur, (ns-1)/256, (first-1)/64,
                   int((avg+16LL)/32),

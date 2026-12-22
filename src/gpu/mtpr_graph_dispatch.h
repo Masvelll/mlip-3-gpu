@@ -12,30 +12,44 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <mutex>
 
 namespace mtpr_dispatch {
 
 enum Path { Release, Graph, Basic12, Basic12Table, Basic12Table64, SharedTable, Shared8Table,
-            Shared256, Shared1024, Global512 };
+            Shared256, Shared512, Shared1024, Global512 };
 
 // H200 measurements on the existing fast tiled kernels. Only offer a
 // second launch shape where the release sweep showed room to improve.
-// For L20 FP32 and L28 FP64 only small calls showed a benefit.
+// For L20 FP32 and L28 FP64 only small calls showed a benefit. Block
+// size sweeps favored 256 threads for L22 FP32 and 512 for L26. Large
+// L22 FP64 calls, which keep untiled rows, ran slower with 256.
 inline Path tiled_trial(int sm, bool fp32, int products, int moments, bool small)
 {
     if (sm != 90) return Release;
     if (small && fp32 && products >= 4096 && products < 12288 && moments <= 2048)
         return Shared256;
+    if (fp32 && products >= 12288 && products < 32768 && moments <= 4096) return Shared256;
     if (products >= 32768 && products <= 65536 && moments <= 8192) return Shared256;
+    if (products > 65536 && products < 131072 && moments <= 12288) return Shared512;
     if (products >= 131072 && products <= 196608 && moments <= 18432)
         return fp32 ? Shared1024 : small ? Global512 : Release;
     return Release;
 }
 
+// Largest call to try a shape on. Wider L22 FP32 blocks won on cells of
+// up to 1,944 atoms, whose automatic chunks hold at most 128 sites. On
+// 4,608 atoms a replay of one 288-site chunk chose them, and the run lost 2%.
+inline int tiled_max_sites(bool fp32, int products)
+{
+    return fp32 && products >= 12288 && products < 32768 ? 2048 : std::numeric_limits<int>::max();
+}
+
 inline int tiled_threads(Path path)
 {
-    return path == Shared256 ? 256 : path == Shared1024 ? 1024 : path == Global512 ? 512 : 0;
+    return path == Shared256 ? 256 : path == Shared512 || path == Global512 ? 512 :
+           path == Shared1024 ? 1024 : 0;
 }
 
 // The release splits a 1,024-site cell into eight 128-site chunks.
@@ -60,6 +74,7 @@ inline const char* name(Path path)
     case SharedTable: return "sharedtf";
     case Shared8Table: return "shared8tf";
     case Shared256: return "shared-256";
+    case Shared512: return "shared-512";
     case Shared1024: return "shared-1024";
     case Global512: return "global-512";
     default: return "release";
