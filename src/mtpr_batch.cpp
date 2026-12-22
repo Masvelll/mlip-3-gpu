@@ -84,6 +84,12 @@ void MLMTPR::CalcFlatBatch(const MtprFlatPot& P, const Neighborhood* sites, int 
     }
 }
 
+#ifdef MLIP_GENERATED_CPU
+// dispatch.cpp times this exact instantiation even when the local calls inline.
+template void MLMTPR::CalcFlatBatch<MLMTPR::max_site_batch, true>(
+    const MtprFlatPot&, const Neighborhood*, int, int, const BatchOutput&);
+#endif
+
 bool MLMTPR::CanBatch(MtprFlatPot& P)
 {
     // Derived potentials can override the single-site calculation. Never
@@ -105,7 +111,15 @@ bool MLMTPR::CalcSiteBatch(const Neighborhood* sites, int count, int first, Acti
     // A single site uses the ordinary scalar chain.
     if (count == 2) CalcFlatBatch<2, true>(P, sites, count, first, out);
     else if (count <= 4) CalcFlatBatch<4, true>(P, sites, count, first, out);
+#ifdef MLIP_GENERATED_CPU
+    // Leave all partial batches, grade rows and training work on the
+    // release path. Generated and native results share the same scatter.
+    else if (count != max_site_batch || grade || !inited || P.repuls ||
+             !TryGeneratedCPU(P, sites, results))
+        CalcFlatBatch<max_site_batch, true>(P, sites, count, first, out);
+#else
     else CalcFlatBatch<max_site_batch, true>(P, sites, count, first, out);
+#endif
     // Leave the public per-site buffers consistent with the final site.
     buff_se_ders_wrt_magmom_neigh_.assign(sites[count-1].count, 0.0);
     buff_se_ders_wrt_magmom_central_ = 0.0;

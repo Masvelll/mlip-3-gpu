@@ -95,6 +95,10 @@ On compute capability 8.0+, FP64 GPU MD enables the fast kernels by default
 keeps the original kernels by default (`MLIP_GPU_INFER_FAST=1` opts in for
 large potentials).
 
+For repeated CPU runs with known FP64 models, the [optional CPU registry](INSTALL.md#automatic-cpu-kernel-selection)
+lets one binary select between native, generated C++ and optional Rattle
+kernels. The ordinary CPU build keeps the release evaluator.
+
 For MD with an active set, add `extrapolation_control=true` in FP64.
 See [CPU and GPU grading](test/active_grade/README.md) for MPI output
 and trajectory replay. The [CPU measurements](test/active_grade/CPU_OPTIMIZATION.md)

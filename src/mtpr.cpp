@@ -854,6 +854,7 @@ void MLMTPR::CalcBasisFuncsDers(const Neighborhood& nbh)
 
 void MLMTPR::MemAlloc()
 {
+    cpu_cache_.state.reset(); // A load or species change may select a different graph.
     grad_cache_cfg_ = nullptr;
     int n = alpha_count - 1 + species_count;
 

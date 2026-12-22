@@ -54,6 +54,8 @@ cxxflag=
 gpu=0
 gpu_arch=sm_80
 avx=0
+cpu_models=
+cpu_rattle=
 
 # halt
 Halt() { echo -e "Error: $*" 1>&2; exit 1; }
@@ -79,6 +81,9 @@ Options:
                                sm_80 (A100); accepts sm_80, 80, 8.0, comma-separated lists
                                (e.g. --gpu=sm_80,sm_90), or auto (query nvidia-smi); also
                                embeds PTX for the highest target arch for forward compatibility
+  --cpu-models=<file>          generate AVX2 CPU candidates for models listed in file
+                               (GNU C++17, Python 3, x86-64 Linux)
+  --rattle=<kit>               also build Rattle candidates for --cpu-models
   --avx                        compile C++ with -mavx (x86-64 only); binaries then require
                                AVX on every CPU that runs them
   --blas=NAME                  BLAS library [autodetect]
@@ -128,6 +133,14 @@ for arg in "$@"; do
         gpu=1
         gpu_arch="${arg#--gpu=}"
         [ -n "${gpu_arch}" ] || Halt "--gpu= requires an architecture (e.g. --gpu=sm_80, --gpu=8.0, --gpu=sm_80,sm_90, or --gpu=auto)." ;;
+    --cpu-models=* )
+        cpu_models="${arg#--cpu-models=}"
+        [ -f "$cpu_models" ] || Halt "--cpu-models requires a readable model list"
+        [[ "$cpu_models" =~ ^[a-zA-Z0-9._/+\-]+$ ]] || Halt "unsupported model list path" ;;
+    --rattle=* )
+        cpu_rattle="${arg#--rattle=}"
+        [ -n "$cpu_rattle" ] && [ -x "$cpu_rattle/bin/rattle" ] || Halt "--rattle requires a kit containing bin/rattle"
+        [[ "$cpu_rattle" =~ ^[a-zA-Z0-9._/+\-]+$ ]] || Halt "unsupported Rattle kit path" ;;
     --avx )
         avx=1 ;;
     --help|-h )
@@ -732,6 +745,22 @@ case "${blas}" in
         echo "CPPFLAGS += -DMLIP_NOBLAS" >> "${TMPMKFILE}"
         ;;
 esac
+if [ -n "$cpu_models" ]; then
+    [ "$compiler" = gnu ] && [ "$arch" = x86_64 ] && [ "$(uname -s)" = Linux ] ||
+        Halt "--cpu-models requires GNU C++ on x86-64 Linux"
+    Check python3 >/dev/null || Halt "--cpu-models requires Python 3"
+    echo "CPU_MODELS = $cpu_models" >> "${TMPMKFILE}"
+    echo "CPPFLAGS += -DMLIP_GENERATED_CPU" >> "${TMPMKFILE}"
+    if [ -n "$cpu_rattle" ]; then
+        echo "CPU_RATTLE = $cpu_rattle" >> "${TMPMKFILE}"
+        echo "CPPFLAGS += -DMLIP_CPU_RATTLE" >> "${TMPMKFILE}"
+        echo "LDLIBS += -ldl" >> "${TMPMKFILE}"
+        interface_syslib="$interface_syslib -ldl"
+    fi
+elif [ -n "$cpu_rattle" ]; then
+    Halt "--rattle requires --cpu-models"
+fi
+
 if [ -n "${interface_syslib}" ]; then
     echo "INTERFACE_SYSLIB = ${interface_syslib}" >> "${TMPMKFILE}"
 else

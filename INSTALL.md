@@ -84,6 +84,151 @@ the same command.
   Adding `--avx` enables AVX for the entire C++ build. Such a binary
   requires AVX on every CPU regardless of the environment setting.
 
+## Automatic CPU kernel selection
+
+This optional build targets repeated FP64 inference on known plain
+`RBChebyshev` MTPs. Standard builds require no registry or Rattle tooling.
+Use GNU C++ with C++17 support, GNU Make and Python 3.7+ on x86-64 Linux.
+
+```bash
+printf '%s\n' test/examples/03.calculate_efs/pot.almtp test/self-test/learned.mtp > cpu.models
+./configure --compiler=gnu --cpu-models=cpu.models
+make -j4 mlp libinterface
+```
+
+List one potential per line, using absolute paths or paths relative to
+the list. Blank lines and lines beginning with `#` are ignored. Use simple
+paths without whitespace or shell metacharacters. The generator expects
+one-line integer index tables as written by MLIP. It reports unsupported
+entries at build time. Other potentials remain usable normally at runtime.
+Identical graphs share a kernel, including when coefficients differ.
+When changing or renaming models, update the list and run make again.
+Changes to listed files also regenerate the registry. Run
+`python3 -B test/cpu/registry.py` to check incremental rebuilds.
+
+Add `--rattle=/absolute/path/to/kit` to configure for a second candidate.
+The tested [third-party Rattle kit](https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1)
+uses [compiler revision `3237c1496`](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The kit needs `bin/rattle` and
+the compiled standard library crates under `lib`. This uses Rattle's
+**unproved** shared-library mode. Use only a trusted kit and build tree.
+Keep the generated `obj/cpu/<graph>/libmtp_rattle.so` files available at
+their original absolute paths on the execution nodes. If a module is
+missing, automatic selection can still use C++ or native. Manual library
+links with Rattle require `-ldl`. Rebuild after changing toolkits.
+
+Use the same commands and LAMMPS inputs as usual. The build embeds C++
+kernels and complete graph descriptors. There is no runtime compiler.
+Only the generated C++ objects request AVX2. Rattle additionally requires
+x86-64-v3. The host checks these features before calling generated code.
+Other user-supplied compiler flags can still require a newer CPU globally.
+
+For 46 basic moments (L12) and compact 130-basic-moment models
+(L16 with up to 512 moments and 1,024 products), generated C++
+accumulates 24 at a time across neighbors. The product chain stays
+unrolled. For other models with 128–866 basic moments, the C++
+generator can accumulate 12 at a time and evaluate ordered product groups
+across eight sites. This path is limited to 17,366 moments, 180,069
+product terms, 2,445 scalar moments and integer multiplicities of
+magnitude at most 2²⁴. These bounds cover the tested L16–L28 alloy
+models. Larger reverse passes can split the final dependency level
+into bands of 256 gradient sources when source order permits. All
+contributions to each sum stay in their original order. Both blocked
+paths compute derivatives in groups of 16 basic moments.
+
+### Selection and controls
+
+For eligible batches of eight sites, each MPI rank measures six batches
+with rotating order using the same actual neighbors. On each batch the
+selector warms each backend once immediately before timing one evaluation.
+Native results go to the caller during calibration. Generated
+times include packing and conversion back to the native scatter format.
+Candidates must exactly match finite site energies and every neighbor
+derivative, beat native on at least five batches, and take at most 92% of
+the native time by median paired ratio. When both qualify within 4% of
+each other and the last generated calls took at most 128 microseconds
+each, the dispatcher checks their relative speed again on that batch.
+It alternates the order, warms each kernel and times blocks of one to
+eight calls. After four warmup pairs, the median of six paired ratios
+decides. A failed numerical check still disqualifies that candidate.
+
+If all available candidates were correct but none qualified, the
+dispatcher checks for inconsistent timings. Two or more measurements
+at least 8% faster than native and one at least as slow trigger a
+single retry on six fresh batches. The same acceptance criteria apply
+to the new measurements. This gives a rank interrupted during startup
+another chance to qualify. Consistently slow kernels receive no retry.
+`MLIP_CPU_TRACE=1` prints `MLIP_CPU_RETRY` with the initial median ratios
+when this happens. The final timing report includes both windows in
+`tune_us` and the last window only in `samples` and the backend ratios.
+
+The winning candidate is reused without timing until the model is reloaded or its species
+layout changes. Separate decisions cover average neighbor counts up to
+16, up to 48 and above 48. Short calculations can spend more time
+calibrating than they save.
+
+Plain LAMMPS `run` commands can recreate the potential. On Linux, each
+process retains up to eight completed timing results for such reloads.
+Reuse requires the identical registered graph, coefficients, atomic
+numbers, basis parameters, available kernels, rank and communicator size,
+CPU affinity and neighbor bucket. Models above 32,768 coefficients or
+setups without affinity information still calibrate per instance. A new
+instance has its own scratch and checks any suggested generated kernel
+against native on its first eligible batch. A failed check discards the
+timing result and keeps native. Explicit backend requests bypass the
+timing cache.
+
+Keep the generated libraries in place for the lifetime of the process.
+Rattle modules stay mapped after use. A missing, unreadable or replaced
+file disables that module on the next setup. Restart the process after
+rebuilding a module. Restoring the original file allows it to be used
+again after setup.
+
+Partial batches, empty or highly uneven lists, unregistered graphs,
+mixed precision, magnetic and repulsive models, fused grading, and
+gradient-cache fills retain the native path. Coefficients and basis
+parameters are read afresh. Model matching checks the complete ordered
+index arrays and scalar mapping.
+
+* `MLIP_CPU_BACKEND=auto` is implicit with a registry. Use `native`, `stock`
+  or `off` to disable generated evaluation. `cpp` and `rattle` request a
+  particular implementation after one validation batch. Unavailable or
+  invalid requests fall back to native. Set controls before loading a model.
+* `MLIP_CPU_CACHE=0` disables reuse across setups. The current model
+  still selects only once per neighbor bucket.
+* `MLIP_CPU_TRACE=1` prints initialization, timing ratios (candidate time
+  divided by native), chosen implementation and calibration cost in
+  microseconds. Negative candidate ratios mean unavailable or rejected.
+  `paired_ratio` gives Rattle time divided by C++ time in the extra
+  comparison, or -1 when there was no completed comparison.
+  A cache hit reports the original ratios and `samples=0`. The current
+  setup cost includes fresh validation. Explicit controls skip timing
+  and report zero for a validated candidate.
+* Above 65,536 product terms or 8,192 moments, auto compares native
+  only with the grouped C++ kernel when available. It keeps native
+  otherwise. Set `MLIP_CPU_TUNE_LARGE=1` to measure all available
+  candidates, including the large Rattle image. An explicit `cpp`
+  or `rattle` request also bypasses this size guard.
+* `MLIP_CPU_AVX=0` disables generated candidates and retains the ordinary
+  build's behavior for native CPU kernels.
+
+For the focused validation suite use the model list above and add
+`--no-mpi --blas=embedded` at configure time. Run
+`bash test/cpu/dispatch.sh` after building `libinterface`. Pass
+`--rattle` to the test for the mixed build. Use an AVX2 host for
+the C++ tests and an x86-64-v3 host for the Rattle tests. On Linux,
+`bash test/cpu/cache.sh` exercises reuse, rejection, eviction and affinity
+changes using a private test registry. Run `python3 -B test/cpu/plan.py`
+to check grouped scheduling, sparse and interleaved destinations, and
+generated C++ parity. Append model paths to audit the exact order of
+every forward and reverse sum in those graphs.
+
+For an MPI build with the same model list, link one LAMMPS executable
+against v1.1.0 and another against the new library. On an AVX2 host
+run `bash test/cpu/lammps.sh path/to/release/lmp path/to/new/lmp` from
+the repository root. This checks registered FP64 runs, automatic kernel
+selection, FP32 fallback and fused grading against the reference.
+
 ## CUDA build
 
 Choose a compute capability supported by your GPU and CUDA toolkit (for example,
