@@ -44,7 +44,7 @@ inline Path tiled_trial(int sm, bool fp32, int products, int moments, bool small
 // them, and the run lost 2% at L22 and 17% to warp sums at L20. Default
 // FP32 at L26 won with 4,608 atoms but lost 3% with 9,000; on A100 it
 // won with 1,944 atoms but ran 12% slower than the release with 4,608.
-// RTX 4500 Ada needs no cap for default FP32: with 4,608 and 9,000
+// RTX 4500 Ada needs no cap for plain FP32: with 4,608 and 9,000
 // atoms wider blocks still beat the warp sums at L20 and L22, and at
 // L26 the replay kept the release.
 inline int tiled_max_sites(int sm, bool fp32, bool plain, int products)
@@ -56,7 +56,7 @@ inline int tiled_max_sites(int sm, bool fp32, bool plain, int products)
     return any;
 }
 
-// Largest call to try the default FP32 warp sums on. At L24 on RTX 4500
+// Largest call to try the plain FP32 warp sums on. At L24 on RTX 4500
 // Ada they are the only candidate. They won 1% with 1,944 atoms, but a
 // replay of one 243- to 288-site chunk also chose them for calls of
 // 3,888 and 4,608 sites, which then ran 3% and 2% slower.
@@ -65,7 +65,7 @@ inline int warp_max_sites(int sm, int products)
     return sm == 89 && products >= 32768 && products <= 65536 ? 2048 : std::numeric_limits<int>::max();
 }
 
-// Default FP32 trials use the kernels with power tables. With those,
+// Plain FP32 trials use the kernels with power tables. With those,
 // 256 threads also won at L20 on H200, for calls of up to 2,048 sites.
 // Not measured beyond L26. The release keeps 128 threads for this
 // arithmetic on A100 and RTX 4500 Ada too. Wider blocks won there at

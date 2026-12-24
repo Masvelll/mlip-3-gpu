@@ -96,8 +96,8 @@ pair_coeff * *
 
 Omit `gpu=true` for CPU evaluation, or append `precision=fp32` for
 mixed-precision GPU MD (use `min_style fire`, not `cg`, for FP32 relaxations).
-On compute capability 8.0+, FP64 GPU MD uses fast radial arithmetic by default.
-FP32 requires `MLIP_GPU_INFER_FAST=1` to opt in. MLIP times eligible
+On compute capability 8.0+, GPU MD uses fast radial arithmetic by default in
+FP64 and FP32 (`MLIP_GPU_INFER_FAST=0` restores the original). MLIP times eligible
 graph kernels against the release choice at the requested precision.
 Set `MLIP_GPU_GRAPH=0` to keep release dispatch, including its fast paths.
 

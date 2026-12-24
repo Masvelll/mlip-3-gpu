@@ -4,7 +4,7 @@ For FP64 MD with extrapolation control, see [active grades and MPI sampling](../
 
 The benchmarks below compare the `v1.0.0` baseline (`fcef831`) against the MD
 code (`ab72c52`, `final9`) and fitting code (`b84a4e7`, `train10`) now merged
-into `main`. On `main`, `MLIP_GPU_TRAIN_FAST=ordered` and FP64
+into `main`. On `main`, `MLIP_GPU_TRAIN_FAST=ordered` and
 `MLIP_GPU_INFER_FAST=1` (on `sm_80+`) are enabled by default. Rebuild the
 library, LAMMPS pair style and `mlp` after updating. See
 [installation](../../INSTALL.md), [MD commands](mps/README.md) and
@@ -14,7 +14,7 @@ library, LAMMPS pair style and `mlp` after updating. See
 
 | Workload | First choice | When to change it |
 |---|---|---|
-| One MD trajectory | One rank on CPU cores local to the GPU, `gpu=true`, original precision and default kernels. FP64 uses the fast arithmetic by default | If rebuilding neighbors costs time, try `MLIP_GPU_DEVICE_LIST=1`. With `precision=fp32` and large potentials, benchmark `MLIP_GPU_INFER_FAST=1` separately. `MLIP_GPU_INFER_FAST=0` restores the original FP64 kernels. |
+| One MD trajectory | One rank on CPU cores local to the GPU, `gpu=true`, original precision and default kernels. Both precisions use the fast arithmetic by default | If rebuilding neighbors costs time, try `MLIP_GPU_DEVICE_LIST=1`. `MLIP_GPU_INFER_FAST=0` restores the original arithmetic. |
 | Independent short trajectories | Four MPS clients, one rank and one CPU core per client | Try eight when aggregate throughput matters more than individual latency and there is enough GPU memory. |
 | Reproducing a fit | The default, `MLIP_GPU_TRAIN_FAST=ordered`, with the same precision, MPI layout and linear batch plan as the reference | For the original sweeps set `MLIP_GPU_TRAIN_FAST=0`. Add `MLIP_GPU_TRAIN_REUSE=1` to that for reuse alone. |
 | Optimizing fitting time | Try `MLIP_GPU_TRAIN_FAST=1` in FP64, starting from the same model | Check the fitted file, loss trace, errors against labels and changes in held-out predictions before adopting it. |

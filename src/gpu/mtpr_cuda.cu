@@ -61,7 +61,7 @@
  *                                tensor traces and Horner derivatives on complete bases, warp reductions
  *                                in both tiled graph sweeps and the site energy.
  *                                Changes the order of floating-point operations.
- *                                Default: 1 for FP64, 0 for FP32. Always off with active grading.
+ *                                Default: 1. Always off with active grading.
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
  *                                every call (default: longest first for small calls, tiled chains,
@@ -354,7 +354,7 @@ struct MtprCudaPot
     double bk_tsum = 0.0;
     long   bk_sites = 0;
     bool graph_auto = false, graph_basic12 = false, retry_tables = false;
-    bool plain_warp = false;  // default FP32 may also try warp sums
+    bool plain_warp = false;  // plain FP32 may also try warp sums
     bool basic12_64 = false;
     mtpr_dispatch::Path tiled_trial = mtpr_dispatch::Release;
     bool small_tiled_only = false;
@@ -1401,14 +1401,12 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     const char* vv = std::getenv("MLIP_GPU_VARIANT");
     std::string want = vv ? vv : "auto";
     const char* fast = std::getenv("MLIP_GPU_INFER_FAST");
-    bool basic = false;
     for (const BkVariant& v : basic_variants) {
         if (want != v.name) continue;
         const bool level12 = want == "basic12f" || want == "basic12tf";
         if (!sampling && cc_major >= 8 && (!fast || std::atoi(fast) == 1) &&
             fp32 == v.f32 && (level12 ? matches_basic<3>(Ph) : matches_basic<4>(Ph))) {
             P->bk.push_back(BkCand{&v});
-            basic = true;
         } else {
             std::fprintf(stderr, "mtpr_cuda: %s requires the canonical %s basic layout, sm_80+ "
                          "and fast inference without grading, using auto\n", v.name, v.f32 ? "FP32" : "FP64");
@@ -1444,9 +1442,10 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         if (cc_minor == 0) tile = true;
         if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
-    // The fast arithmetic is the default for FP64 on sm_80+. FP32 keeps
-    // the original kernels unless requested, as they win on some models.
-    const bool want_fast = fast ? std::atoi(fast) == 1 : basic || !P->f32;
+    // The fast arithmetic is the default on sm_80+. MLIP_GPU_INFER_FAST=0
+    // keeps the original arithmetic ("plain"); FP32 can then still try the
+    // plain trials below. MLIP_GPU_GRAPH=0 also restores the release blocks.
+    const bool want_fast = !fast || std::atoi(fast) == 1;
     P->fast = !sampling && cc_major >= 8 && want_fast;
     if (P->fast && Ph.ait_count >= 32768) tile = true;
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
@@ -1531,11 +1530,10 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // warps cooperate on each site's long rows. For the smaller of these
     // graphs, shared angular tables also pay off with global moments.
     const bool tiled = P->chain.stride == ChainSched::tile_width;
-    // Default FP32 can use warp sums without opting into normalized
-    // powers/Horner. Keep explicit INFER_FAST=0 on the original path.
+    // Plain FP32 can use warp sums without the normalized powers/Horner.
     // Larger graphs (TaVCrW L28) exceeded the per-site
     // virial tolerance on later frames even after passing calibration.
-    if (automatic && !fast && P->f32 && tiled && P->chain.parallel_seeds &&
+    if (automatic && !P->fast && P->f32 && tiled && P->chain.parallel_seeds &&
         Ph.ait_count <= 65536 && Ph.alpha_moments_count <= 8192) {
         P->graph_auto = P->plain_warp = true;
         P->warp_max_sites = mtpr_dispatch::warp_max_sites(10*cc_major + cc_minor, Ph.ait_count);
@@ -1548,9 +1546,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         P->graph_auto = P->retry_tables = true;
     // Keep the entire release sweep at its original block size. Once it
     // finishes, time a larger block on the same tiled schedule. Up to L26
-    // the block size changed default FP32 results only by rounding. Its
+    // the block size changed plain FP32 results only by rounding. Its
     // warp sums stay a candidate.
-    const bool plain = !fast && P->f32;
+    const bool plain = !P->fast && P->f32;
     if (automatic && (P->fast || plain) && tiled && P->chain.parallel_seeds) {
         const int sm = 10*cc_major + cc_minor;
         auto trial = [&](bool small) {
@@ -2161,7 +2159,7 @@ static bool graph_candidate(MtprCudaPot* P, mtpr_dispatch::Path path, BkCand& ou
         // bound. Only use global scratch if the release already uses it.
         const bool global = path == Global512 || path == Global384;
         if (global && !P->bk[P->bk_cur].v->wsg) return false;
-        // Default FP32 kernels with power tables ran 1.4 to 2.1 times as
+        // Plain FP32 kernels with power tables ran 1.4 to 2.1 times as
         // fast as those without at 256 and 512 threads on H200. The fast
         // arithmetic, and any table kernel that cannot launch, use the other.
         for (const bool tab : {!P->fast, false}) {
@@ -2309,7 +2307,7 @@ static void graph_measure(MtprCudaPot* P, GraphChoice& slot)
     if (!add(Release)) return;
     if (P->tiled_trial != Release) {
         if (L.nsites <= P->tiled_max_sites) add(P->tiled_trial);
-        // Default FP32 warp sums keep their own minimum sample.
+        // Plain FP32 warp sums keep their own minimum sample.
         if (P->plain_warp && n >= P->bk_nsm) add(Graph);
     } else if (P->retry_tables) {
         add(SharedTable);

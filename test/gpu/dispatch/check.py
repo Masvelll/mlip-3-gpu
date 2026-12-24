@@ -101,11 +101,11 @@ def main():
             potential(level, base / f"{level}.mtp")
         graph = None if args.legacy else "graph="
         basic = None if args.legacy else ("basic12tf-64+graph=" if args.sm90 else "basic12tf+graph=")
-        check(args, base, "basic", 12, True, basic, INFER_FAST="1")
+        check(args, base, "basic", 12, True, basic)
         check(args, base, "hybrid", 20, False, graph)
-        check(args, base, "warp", 24, True, graph)
+        check(args, base, "warp", 24, True, graph, INFER_FAST="0")
         check(args, base, "no-long-rows", 16, False, None)
-        check(args, base, "fp32-default", 12, True, None)
+        check(args, base, "fp32-plain", 12, True, None, INFER_FAST="0")
         check(args, base, "layout-override", 20, False, None, CHAIN_SORT="1")
         check(args, base, "disabled", 20, False, None, GRAPH="0")
         check(args, base, "tiny-chunks", 20, False, None, CHUNKS="16")
@@ -120,7 +120,7 @@ def main():
         check(args, base, "permuted", "permuted", True, None, INFER_FAST="1")
         check(args, base, "forced-permuted", "permuted", True, None, INFER_FAST="1", VARIANT="basic12f")
         check(args, base, "repulsive", "repulsive", True, None, INFER_FAST="1")
-        check(args, base, "arithmetic-override", 24, True, None, INFER_FAST="0")
+        check(args, base, "release-fp32", 24, True, None, INFER_FAST="0", GRAPH="0")
         check(args, base, "block-override", 12, True, None, TPB="128", INFER_FAST="1")
         if args.sm90:
             for level in (22, 26, 28):
@@ -131,25 +131,25 @@ def main():
             check(args, base, "tiled-double", 24, False, "shared-256=")
             check(args, base, "tiled-512-single", 26, True, "shared-512=", INFER_FAST="1")
             check(args, base, "tiled-512-double", 26, False, "shared-512=")
-            check(args, base, "plain-mid", 22, True, "shared-256=")
-            check(args, base, "plain-512", 26, True, "shared-512=")
-            check(args, base, "plain-small", 20, True, "shared-256=")
+            check(args, base, "plain-mid", 22, True, "shared-256=", INFER_FAST="0")
+            check(args, base, "plain-512", 26, True, "shared-512=", INFER_FAST="0")
+            check(args, base, "plain-small", 20, True, "shared-256=", INFER_FAST="0")
             check(args, base, "wide-tiled", 28, True, "shared-1024=", INFER_FAST="1")
             check(args, base, "global-tiled", 28, False, "global-512=")
-            check(args, base, "large-fp32", 28, True, None)
+            check(args, base, "large-fp32", 28, True, None, INFER_FAST="0")
         if args.sm80 or args.sm89:
             for level in (22, 26):
                 potential(level, base / f"{level}.mtp")
         if args.sm80:
-            check(args, base, "plain-mid", 22, True, "shared-256=")
-            check(args, base, "plain-wide", 24, True, "shared-512=")
-            check(args, base, "plain-global", 26, True, "global-384=")
-            check(args, base, "fast-unchanged", 26, True, None, INFER_FAST="1")
+            check(args, base, "plain-mid", 22, True, "shared-256=", INFER_FAST="0")
+            check(args, base, "plain-wide", 24, True, "shared-512=", INFER_FAST="0")
+            check(args, base, "plain-global", 26, True, "global-384=", INFER_FAST="0")
+            check(args, base, "fast-unchanged", 26, True, None)
         if args.sm89:
-            check(args, base, "plain-small", 20, True, "shared-384=")
-            check(args, base, "plain-mid", 22, True, "shared-512=")
-            check(args, base, "plain-global", 26, True, "global-384=")
-            check(args, base, "fast-unchanged", 26, True, None, INFER_FAST="1")
+            check(args, base, "plain-small", 20, True, "shared-384=", INFER_FAST="0")
+            check(args, base, "plain-mid", 22, True, "shared-512=", INFER_FAST="0")
+            check(args, base, "plain-global", 26, True, "global-384=", INFER_FAST="0")
+            check(args, base, "fast-unchanged", 26, True, None)
 
 
 if __name__ == "__main__":

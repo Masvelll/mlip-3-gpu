@@ -305,12 +305,11 @@ the reduction order. See [running several fits per GPU](test/gpu/tensor/README.m
 for a fixed batch budget and [the training guide](test/gpu/tensor/README.md)
 for precision controls and validation.
 
-FP64 GPU inference on compute capability 8.0 and newer uses normalized
-coordinate powers and warp reductions by default. This changes the order of
-floating-point operations. Set `MLIP_GPU_INFER_FAST=0` for the original
-kernels. With `precision=fp32` the original radial arithmetic remains the
-default. Set `MLIP_GPU_INFER_FAST=1` to try the fast arithmetic. Runs with
-extrapolation control always use the original kernels.
+GPU inference on compute capability 8.0 and newer uses normalized
+coordinate powers and warp reductions by default, in FP64 and with
+`precision=fp32`. This changes the order of floating-point operations.
+Set `MLIP_GPU_INFER_FAST=0` for the original arithmetic. Runs with
+extrapolation control and older GPUs always use the original kernels.
 
 The [one-GPU recommendations](test/gpu/README.md) cover settings, performance
 and limitations for both MD and fitting. For LAMMPS benchmarks with several
@@ -321,8 +320,8 @@ processes, see the [MPS launcher and controls](test/gpu/mps/README.md).
 The default `MLIP_GPU_GRAPH=auto` first uses the v1.1.0 block tuner.
 After eight comparable calls, eligible models on sm_80+ can try
 cooperative graph sums, specialized L12 FP32 moment kernels, L16
-power tables or larger thread blocks. Fast FP32 candidates require
-`MLIP_GPU_INFER_FAST=1`. There are no additional build requirements.
+power tables or larger thread blocks. Each arithmetic has its own
+candidates. There are no additional build requirements.
 The CPU model registry is independent of GPU selection.
 
 Larger blocks depend on the compute capability, the arithmetic and the
@@ -333,20 +332,20 @@ models of the size of the bundled templates:
 
 | GPU | Arithmetic | L20 | L22 | L24 | L26 | L28 |
 |---|---|---|---|---|---|---|
-| sm_90 | FP64 (fast by default) | | | 256 | 512 | 512 global, small calls |
-| sm_90 | FP32 with `MLIP_GPU_INFER_FAST=1` | 256, small calls | 256 | 256 | 512 | 1024 |
-| sm_90 | FP32 | 256 | 256 | 256 | 512 | |
-| sm_80 | FP32 | | 256 | 512 | 384 global | |
-| sm_89 | FP32 | 384 | 512 | | 384 global | |
+| sm_90 | FP64 | | | 256 | 512 | 512 global, small calls |
+| sm_90 | FP32 | 256, small calls | 256 | 256 | 512 | 1024 |
+| sm_90 | FP32, `MLIP_GPU_INFER_FAST=0` | 256 | 256 | 256 | 512 | |
+| sm_80 | FP32, `MLIP_GPU_INFER_FAST=0` | | 256 | 512 | 384 global | |
+| sm_89 | FP32, `MLIP_GPU_INFER_FAST=0` | 384 | 512 | | 384 global | |
 
 Global kernels keep per-site scratch in global memory. They are only
 tried where the release kernel does the same. Small calls have fewer
 than eight sites per SM. A replay of one chunk can favor wide blocks
 that lose once all chunks share the GPU. FP32 trials at L20 and L22
-therefore stop above 2,048 sites per call. Default FP32 trials at L26
-stop above 4,608 sites on sm_90 and 2,048 on sm_80. Default FP32 on
-sm_89 has no limit for larger blocks. At L24, where graph sums are its
-only candidate, they stop above 2,048 sites.
+therefore stop above 2,048 sites per call. With `MLIP_GPU_INFER_FAST=0`,
+FP32 trials at L26 stop above 4,608 sites on sm_90 and 2,048 on sm_80.
+On sm_89 they have no limit for larger blocks. At L24, where graph sums
+are their only candidate, they stop above 2,048 sites.
 
 The tuner replays up to 2,048 sites of the first chunk. It compares
 energies, per-site virials and scattered forces for up to 8,192
@@ -369,8 +368,9 @@ calibration costs can dominate short runs.
   neighbor options when comparing loop times.
 * `MLIP_GPU_GRAPH=1` forces cooperative contractions where supported.
   This diagnostic mode skips the automatic numerical and timing checks.
-* Explicit kernel and layout overrides take precedence. Setting
-  `MLIP_GPU_INFER_FAST=0` also disables the additional automatic trials.
+* Explicit kernel and layout overrides take precedence. With
+  `MLIP_GPU_INFER_FAST=0`, FP64 keeps the release kernels and FP32 only
+  tries the larger blocks and graph sums listed above.
 * Training, grading, repulsive models and older GPUs keep their
   existing execution paths.
 
