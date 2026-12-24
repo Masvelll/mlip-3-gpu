@@ -60,7 +60,7 @@ run(1, args.mlp, ["select", str(example.parents[1] / "self-test/PdAg_20g_str.mtp
 
 
 def simulate(mode, ranks, direct=True, slab=False, steps="run 2", threshold=0, stop=0,
-             log="stdout", standalone=False):
+             log="stdout", standalone=False, whole=False):
     for path in work.glob("sample.cfg*"):
         path.unlink()
     create = "create_atoms 1 box"
@@ -89,7 +89,7 @@ lattice bcc 3.15
 {create}
 mass * 95.95
 displace_atoms all random 0.02 0.02 0.02 89723
-pair_style mlip load_from={mode}.almtp gpu={str(gpu).lower()} extrapolation_control=true log={log} threshold_save={threshold} threshold_break={stop} save_extrapolative_to=sample.cfg
+pair_style mlip load_from={mode}.almtp gpu={str(gpu).lower()} extrapolation_control=true log={log} threshold_save={threshold} threshold_break={stop} save_extrapolative_to=sample.cfg{' save_whole_frame=true' if whole else ''}
 pair_coeff * *
 thermo 1
 thermo_style custom step pe pxx pyy pzz pxy pxz pyz
@@ -144,9 +144,17 @@ timestep 0.0001
         for g, frame in zip(grades, samples):
             close(float(re.search(r"MV_grade\s+(\S+)", frame).group(1)), g, 6e-7)
             assert int(frame.split("Size")[1].split()[0]) == len(dumps[0])
-    if mode == "nbh" and ranks > 1:
+    if mode == "nbh" and ranks > 1 and not whole:
         for frame in samples:
             assert "MV_grade_global" in frame
+    if whole and ranks > 1 and not threshold:
+        # One complete frame per evaluation, in the shared file only.
+        assert [path.name for path in files] == ["sample.cfg"], files
+        assert len(samples) == 3
+        for g, frame in zip(grades, samples):
+            close(float(re.search(r"MV_grade\s+(\S+)", frame).group(1)), g, 6e-7)
+            assert int(frame.split("Size")[1].split()[0]) == len(dumps[0])
+            assert "MV_grade_global" not in frame and "ghost" not in frame
     return grades, thermo, dumps, sites
 
 
@@ -217,3 +225,21 @@ assert len(grades) == 1 and frames
 if args.ranks == 2:
     assert len(frames) == 1
 print("Save, repeated initialization, file logging and collective break PASS")
+
+# save_whole_frame replaces the rank fragments of a site or force state by
+# one complete frame. Grades, observables and site grades must not change.
+for mode in ("nbh", "force"):
+    ref = simulate(mode, 1, False)
+    compare(ref, simulate(mode, args.ranks, whole=True))
+    compare(ref, simulate(mode, args.ranks, False, whole=True))
+    compare(simulate(mode, 1, False, slab=True), simulate(mode, args.ranks, slab=True, whole=True))
+    compare(simulate(mode, 1, False, slab="upper"),
+            simulate(mode, args.ranks, slab="upper", whole=True))
+# Only one domain crosses the threshold. Every rank still contributes its
+# atoms to the saved frame, and all ranks stop after it has been written.
+grades, frames = simulate("nbh", args.ranks, threshold=2.98, stop=3.0, steps="run 0", whole=True)
+assert len(grades) == 1 and len(frames) == 1
+assert int(frames[0].split("Size")[1].split()[0]) == 128
+close(float(re.search(r"MV_grade\s+(\S+)", frames[0]).group(1)), grades[0], 6e-7)
+assert not list(work.glob("sample.cfg.*"))
+print("Whole-frame save for site and force states PASS")
