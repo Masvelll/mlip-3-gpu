@@ -359,6 +359,7 @@ struct MtprCudaPot
     mtpr_dispatch::Path tiled_trial = mtpr_dispatch::Release;
     bool small_tiled_only = false;
     int tiled_max_sites = std::numeric_limits<int>::max();
+    int warp_max_sites = std::numeric_limits<int>::max();
     int graph_optin = 0;
     GraphChoice graph_choice[3][2];
     GraphChoice* trial = nullptr;   // non-null only during a calibration batch
@@ -1535,8 +1536,10 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // Larger graphs (TaVCrW L28) exceeded the per-site
     // virial tolerance on later frames even after passing calibration.
     if (automatic && !fast && P->f32 && tiled && P->chain.parallel_seeds &&
-        Ph.ait_count <= 65536 && Ph.alpha_moments_count <= 8192)
+        Ph.ait_count <= 65536 && Ph.alpha_moments_count <= 8192) {
         P->graph_auto = P->plain_warp = true;
+        P->warp_max_sites = mtpr_dispatch::warp_max_sites(10*cc_major + cc_minor, Ph.ait_count);
+    }
     // At L16 the first few whole-frame timings can leave a non-table
     // variant ahead even when power tables win on resident chunks. Keep
     // native row order and arithmetic for this second measurement.
@@ -2228,7 +2231,9 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
         !P->bk[P->bk_cur].fits || P->grade.result) return;
     const BkVariant* base = P->bk[P->bk_cur].v;
     if (P->retry_tables && (ns < P->bk_min_sites || base->tab || base->wsg)) return;
-    if ((P->small_tiled_only && ns >= P->bk_min_sites) || (ns > P->tiled_max_sites && !P->plain_warp))
+    // Where the warp sums have a cap, they are the only candidate.
+    if ((P->small_tiled_only && ns >= P->bk_min_sites) || (ns > P->tiled_max_sites && !P->plain_warp) ||
+        ns > P->warp_max_sites)
         return;
     const int avg = (off[first] - off[0]) / first;
     const Key key{P->bk_key, P->device, P->tpb, P->bk_cur, (ns-1)/256, (first-1)/64,

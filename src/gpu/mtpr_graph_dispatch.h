@@ -56,6 +56,15 @@ inline int tiled_max_sites(int sm, bool fp32, bool plain, int products)
     return any;
 }
 
+// Largest call to try the default FP32 warp sums on. At L24 on RTX 4500
+// Ada they are the only candidate. They won 1% with 1,944 atoms, but a
+// replay of one 243- to 288-site chunk also chose them for calls of
+// 3,888 and 4,608 sites, which then ran 3% and 2% slower.
+inline int warp_max_sites(int sm, int products)
+{
+    return sm == 89 && products >= 32768 && products <= 65536 ? 2048 : std::numeric_limits<int>::max();
+}
+
 // Default FP32 trials use the kernels with power tables. With those,
 // 256 threads also won at L20 on H200, for calls of up to 2,048 sites.
 // Not measured beyond L26. The release keeps 128 threads for this

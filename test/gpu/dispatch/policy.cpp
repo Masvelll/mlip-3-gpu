@@ -61,6 +61,13 @@ int main()
             }
         }
     }
+    for (int sm : {80, 89, 90})
+        for (int products : {2634, 6349, 15431, 36170, 82520, 180069})
+            assert(warp_max_sites(sm, products) == (sm == 89 && products == 36170 ? 2048 : any));
+    // The cap skips the whole trial, so no larger block may compete there.
+    assert(warp_max_sites(89, 32767) == any && warp_max_sites(89, 65537) == any);
+    assert(warp_max_sites(89, 32768) == 2048 && warp_max_sites(89, 65536) == 2048);
+    assert(plain_trial(89, 32768, 4991) == Release && plain_trial(89, 65536, 8192) == Release);
     assert(tiled_threads(Shared256) == 256 && tiled_threads(Shared512) == 512);
     assert(tiled_threads(Shared1024) == 1024 && tiled_threads(Global512) == 512);
     assert(tiled_threads(Shared384) == 384 && tiled_threads(Global384) == 384);

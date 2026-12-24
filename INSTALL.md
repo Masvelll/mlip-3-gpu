@@ -345,7 +345,8 @@ than eight sites per SM. A replay of one chunk can favor wide blocks
 that lose once all chunks share the GPU. FP32 trials at L20 and L22
 therefore stop above 2,048 sites per call. Default FP32 trials at L26
 stop above 4,608 sites on sm_90 and 2,048 on sm_80. Default FP32 on
-sm_89 has no limit.
+sm_89 has no limit for larger blocks. At L24, where graph sums are its
+only candidate, they stop above 2,048 sites.
 
 The tuner replays up to 2,048 sites of the first chunk. It compares
 energies, per-site virials and scattered forces for up to 8,192
