@@ -321,9 +321,31 @@ processes, see the [MPS launcher and controls](test/gpu/mps/README.md).
 The default `MLIP_GPU_GRAPH=auto` first uses the v1.1.0 block tuner.
 After eight comparable calls, eligible models on sm_80+ can try
 cooperative graph sums, specialized L12 FP32 moment kernels, L16
-power tables or larger blocks on sm_90. Fast FP32 candidates require
+power tables or larger thread blocks. Fast FP32 candidates require
 `MLIP_GPU_INFER_FAST=1`. There are no additional build requirements.
 The CPU model registry is independent of GPU selection.
+
+Larger blocks depend on the compute capability, the arithmetic and the
+model size. They were measured on an H200 NVL, an A100 80GB PCIe and
+an RTX 4500 Ada. Other GPUs with the same compute capability follow
+the same rules. The table lists the trial block size in threads for
+models of the size of the bundled templates:
+
+| GPU | Arithmetic | L20 | L22 | L24 | L26 | L28 |
+|---|---|---|---|---|---|---|
+| sm_90 | FP64 (fast by default) | | | 256 | 512 | 512 global, small calls |
+| sm_90 | FP32 with `MLIP_GPU_INFER_FAST=1` | 256, small calls | 256 | 256 | 512 | 1024 |
+| sm_90 | FP32 | 256 | 256 | 256 | 512 | |
+| sm_80 | FP32 | | 256 | 512 | 384 global | |
+| sm_89 | FP32 | 384 | 512 | | 384 global | |
+
+Global kernels keep per-site scratch in global memory. They are only
+tried where the release kernel does the same. Small calls have fewer
+than eight sites per SM. A replay of one chunk can favor wide blocks
+that lose once all chunks share the GPU. FP32 trials at L20 and L22
+therefore stop above 2,048 sites per call. Default FP32 trials at L26
+stop above 4,608 sites on sm_90 and 2,048 on sm_80. Default FP32 on
+sm_89 has no limit.
 
 The tuner replays up to 2,048 sites of the first chunk. It compares
 energies, per-site virials and scattered forces for up to 8,192
@@ -358,9 +380,9 @@ the CUDA interface and compares serial or single-rank MPI inference
 against general FP64 CPU evaluation. It uses synthetic coefficients
 on the bundled L12, L16, L20 and L24 templates and requires Python 3.7+.
 The tests also check overrides, repulsion and reordered basic moments.
-On an H200 append `CHECK_ARGS=--sm90` to check the extra launch shapes
-through L28. For older GPUs append `CHECK_ARGS=--legacy` to check
-the fallback.
+Append `CHECK_ARGS=--sm80` on an A100, `--sm89` on an RTX 4500 Ada or
+`--sm90` on an H200 to also check the larger blocks of the table. For
+older GPUs append `CHECK_ARGS=--legacy` to check the fallback.
 
 On sm_80+ with a CUDA-enabled LAMMPS build, check the device neighbor
 list and force-only calls before, during and after three list rebuilds.
