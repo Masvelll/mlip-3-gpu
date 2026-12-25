@@ -360,6 +360,7 @@ struct MtprCudaPot
     bool small_tiled_only = false;
     int tiled_max_sites = std::numeric_limits<int>::max();
     int warp_max_sites = std::numeric_limits<int>::max();
+    int basic12_max_sites = std::numeric_limits<int>::max();
     int graph_optin = 0;
     GraphChoice graph_choice[3][2];
     GraphChoice* trial = nullptr;   // non-null only during a calibration batch
@@ -1493,6 +1494,7 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
                 // polynomial can win independently of the reverse sums.
                 P->graph_basic12 = automatic && P->f32 && matches_basic<3>(Ph);
                 P->basic12_64 = P->graph_basic12 && cc_major == 9 && cc_minor == 0;
+                P->basic12_max_sites = mtpr_dispatch::basic12_max_sites(10*cc_major + cc_minor);
                 P->graph_auto = automatic && (long_rows >= 8 || P->graph_basic12);
                 if (hybrid || P->graph_auto) {
                     cbuf.insert(cbuf.begin() + coff[6], splits.begin(), splits.end());
@@ -2231,7 +2233,7 @@ static void graph_begin(MtprCudaPot* P, const int* off, int first)
     if (P->retry_tables && (ns < P->bk_min_sites || base->tab || base->wsg)) return;
     // Where the warp sums have a cap, they are the only candidate.
     if ((P->small_tiled_only && ns >= P->bk_min_sites) || (ns > P->tiled_max_sites && !P->plain_warp) ||
-        ns > P->warp_max_sites)
+        ns > P->warp_max_sites || (P->graph_basic12 && ns > P->basic12_max_sites))
         return;
     const int avg = (off[first] - off[0]) / first;
     const Key key{P->bk_key, P->device, P->tpb, P->bk_cur, (ns-1)/256, (first-1)/64,

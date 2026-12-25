@@ -345,7 +345,8 @@ that lose once all chunks share the GPU. FP32 trials at L20 and L22
 therefore stop above 2,048 sites per call. With `MLIP_GPU_INFER_FAST=0`,
 FP32 trials at L26 stop above 4,608 sites on sm_90 and 2,048 on sm_80.
 On sm_89 they have no limit for larger blocks. At L24, where graph sums
-are their only candidate, they stop above 2,048 sites.
+are their only candidate, they stop above 2,048 sites. The L12 FP32
+moment kernels stop above 2,048 sites on sm_80 and 4,608 on sm_90.
 
 The tuner replays up to 2,048 sites of the first chunk. It compares
 energies, per-site virials and scattered forces for up to 8,192

@@ -65,6 +65,17 @@ inline int warp_max_sites(int sm, int products)
     return sm == 89 && products >= 32768 && products <= 65536 ? 2048 : std::numeric_limits<int>::max();
 }
 
+// Largest call to try the specialized L12 FP32 kernels on. A replay of
+// one 495-site chunk chose them for 7,920 carbon atoms, which then ran
+// 14% slower on A100 and 8% slower on H200 NVL than the release kernel.
+// A100 gained only up to 1,980 atoms and H200 NVL with 3,960. The cap
+// gives up the 5% and 2% H200 NVL gained with 15,840 and 26,730 atoms.
+// RTX 4500 Ada gained at every size up to 26,730 atoms.
+inline int basic12_max_sites(int sm)
+{
+    return sm == 80 ? 2048 : sm == 90 ? 4608 : std::numeric_limits<int>::max();
+}
+
 // Plain FP32 trials use the kernels with power tables. With those,
 // 256 threads also won at L20 on H200, for calls of up to 2,048 sites.
 // Not measured beyond L26. The release keeps 128 threads for this
