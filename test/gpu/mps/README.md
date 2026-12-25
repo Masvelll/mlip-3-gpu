@@ -74,7 +74,13 @@ or ranks. If the task's Linux affinity mask is larger than that count, the
 launcher consults `scontrol show job -d` to identify the allocated CPUs.
 On the tested A100 node, Slurm numbers each physical core with two thread
 IDs and Linux exposes one. The launcher checks the mapped IDs against the
-allowed mask before pinning any worker.
+allowed mask before pinning any worker. Workers and ranks take the
+allocated cores on the GPU's NUMA node first, as listed in the GPU's
+`local_cpulist` in sysfs. The campaign prints these cores and records
+them in `meta.json`. The order stays as allocated unless the job sees
+one GPU or names it by UUID. Slurm can still place part of an allocation
+on the other socket: a four-core job on the tested A100 node had two
+cores on each socket.
 
 ## CUDA inference optimizations
 
