@@ -44,12 +44,14 @@ def potential(level, output):
 
 def frames(output):
     # 320 sites allow the 8-call tuning window to finish without requiring
-    # large cells. Vary all positions on subsequent evaluations as well.
+    # large cells, and 16 frames leave >=8 CalcEFS calls even on smaller GPUs
+    # (<=40 SMs, e.g. RTX 3060) where 320 sites also trigger first-stage tuning.
+    # Vary all positions on subsequent evaluations as well.
     rng = random.Random(20018)
     cells = (4, 4, 5)
     basis = [(0, 0, 0), (0, .5, .5), (.5, 0, .5), (.5, .5, 0)]
     with output.open("w") as f:
-        for _ in range(12):
+        for _ in range(16):
             print("BEGIN_CFG\n Size\n 320\n SuperCell", file=f)
             for i, size in enumerate(cells):
                 print(" ", *(size*4.05 if i == j else 0 for j in range(3)), file=f)

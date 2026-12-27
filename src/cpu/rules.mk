@@ -1,3 +1,4 @@
+# MLIP is released under the BSD 2-Clause License, see the LICENSE file.
 # The registry is portable. Only its separately compiled kernels require AVX2.
 CPU_DIR := $(OBJ_DIR)/cpu
 $(CPU_DIR)/registry.mk: $(CPU_MODELS) make/config.mk src/cpu/registry.py src/cpu/generate.py src/cpu/kernel.cpp src/cpu/kernel.rt \

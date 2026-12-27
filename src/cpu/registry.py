@@ -1,3 +1,4 @@
+# MLIP is released under the BSD 2-Clause License, see the LICENSE file.
 """Generate one portable graph registry and independent AVX2 kernel sources."""
 import hashlib
 import os

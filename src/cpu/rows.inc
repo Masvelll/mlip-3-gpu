@@ -1,3 +1,4 @@
+/* MLIP is released under the BSD 2-Clause License, see the LICENSE file. */
 #include <cstddef>
 #include <cstring>
 #include <immintrin.h>

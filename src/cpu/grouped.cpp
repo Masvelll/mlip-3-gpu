@@ -1,3 +1,4 @@
+/* MLIP is released under the BSD 2-Clause License, see the LICENSE file. */
 @ROWS@
 
 // Each graph-wide operation covers the same two four-site groups used by

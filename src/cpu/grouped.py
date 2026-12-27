@@ -1,3 +1,4 @@
+# MLIP is released under the BSD 2-Clause License, see the LICENSE file.
 """Generate ordered, eight-site product plans for larger CPU MTP kernels."""
 from collections import defaultdict
 

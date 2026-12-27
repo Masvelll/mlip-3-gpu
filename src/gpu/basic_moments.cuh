@@ -1,3 +1,4 @@
+/* MLIP is released under the BSD 2-Clause License, see the LICENSE file. */
 // Canonical level-12 and level-16 basic moments. The fitted coefficients, scalar mapping
 // and contraction graph stay in the model. Only the basic layout is fixed.
 template<int K>

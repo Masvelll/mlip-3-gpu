@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# MLIP is released under the BSD 2-Clause License, see the LICENSE file.
 set -euo pipefail
 if ! grep -qw avx2 /proc/cpuinfo; then
     echo "Rattle requires an AVX2-capable x86-64 Linux node." >&2

@@ -1,3 +1,4 @@
+# MLIP is released under the BSD 2-Clause License, see the LICENSE file.
 """Generate matching four-site Rattle and GNU C++ kernels for one MTP graph."""
 import grouped
 import re
