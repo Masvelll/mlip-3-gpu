@@ -20,9 +20,9 @@ process caches its choices.
 
 | Benchmark | Result | Setup |
 |---|---|---|
-| **GPU MD vs. MTP-Kokkos** | **2–6× faster** | Level-16 metals, A100 / H200 (FP64) |
-| **Mixed-precision MD (`fp32` vs. `fp64`)** | **~1.5× / ~3.5× faster** | A100 & H200 / RTX 4500 Ada |
-| **MD throughput** | **709 ns/day** *(446 ns/day)* | 990 C atoms, level 12, 1× H200 *(1× RTX 4500 Ada)*, `fp32` |
+| **GPU MD vs. MTP-Kokkos** | **2.5–7× faster** | Level-16 metals, A100 / H200 (FP64) |
+| **Mixed-precision MD (`fp32` vs. `fp64`)** | **~1.4× / ~3.7× faster** | A100 & H200 / RTX 4500 Ada |
+| **MD throughput** | **969 ns/day** *(572 ns/day)* | 990 C atoms, level 12, 1× H200 *(1× RTX 4500 Ada)*, `fp32` |
 | **Full level-24 training** | **~162× faster** *(1.02 vs. 165.71 min)* | 1× H200 (`fp32`) vs. original MLIP-3 on 64-core EPYC |
 
 *See [arXiv:2612.03837](https://arxiv.org/abs/2612.03837) for paper benchmarks and [test/gpu/README.md](test/gpu/README.md) for settings and additional measurements.*
