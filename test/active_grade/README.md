@@ -51,6 +51,12 @@ Use `append=true` to continue existing files across separate invocations.
   for a distributed step. Rank zero need not own the highest-grade site.
   Compare the global grade across decompositions. Fragment counts and
   ownership can change. Use a fresh output directory for each independent run.
+* `save_whole_frame=true` makes a neighborhood-only or force-only state save
+  whole frames as well. Every rank then uses the frame maximum to decide, and
+  a split frame is assembled once in `preselected.cfg` with the grade of each
+  atom and `MV_grade` equal to the frame maximum. No rank files are written.
+  Steps that do not save cost the same as without the option. The option is
+  not available with learn-on-the-fly.
 * `save_extrapolative_to=path` changes the sample basename. Set it to an empty
   value to keep grading and stopping without writing sample files.
   Grading runs on every force evaluation, independently of thermo frequency.

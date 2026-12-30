@@ -13,6 +13,8 @@ import subprocess as sp
 import sys
 import time
 
+from replicas import gpu_cpus, near_first
+
 # (number of repeats along each axis, baseline timed MD steps).
 # The step count is scaled only by --scale. Each replica gets that many steps.
 # cu500 is a smoke test with the bundled example's 200 steps (80 warmup + 120).
@@ -413,7 +415,7 @@ def main():
         if data:
             files.add(data)
     meta = dict(job=os.environ.get("SLURM_JOB_ID"), host=socket.gethostname(),
-                gpu=(args.out/"gpu.csv").read_text(), cpu=cpus, cmd=sys.argv,
+                gpu=(args.out/"gpu.csv").read_text(), cpu=cpus, gpu_cpus=local, cmd=sys.argv,
                 sha256={str(k):digest(k) for k in sorted(files)})
     (args.out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
     env = {k:v for k,v in os.environ.items() if not k.startswith("MLIP_")}
@@ -472,6 +474,11 @@ if __name__ == "__main__":
     cpus = sorted(os.sched_getaffinity(0))
     if "SLURM_CPUS_PER_TASK" in os.environ:
         cpus = cpus[:int(os.environ["SLURM_CPUS_PER_TASK"])]
+    # The first ranks and replicas get the cores on the GPU's NUMA node.
+    near = gpu_cpus(os.environ)
+    cpus = near_first(cpus, near)
+    local = None if near is None else [c for c in cpus if c in near]
+    print("CPUs", cpus, "on the GPU's NUMA node", "unknown" if local is None else local, flush=True)
     active = False
     try:
         main()

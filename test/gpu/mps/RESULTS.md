@@ -2,7 +2,7 @@
 
 Measurements from December 2026 (originally run on `perf/mps-chain-layout`,
 now merged into `main`). On `main`, `MLIP_GPU_INFER_FAST=1` is enabled by
-default for FP64 on sm_80+ while FP32 keeps the original kernels by default.
+default on sm_80+ for both FP64 and FP32.
 [Commands, dependencies and controls](README.md) · [Timings](results/performance.csv) ·
 [CPU checks](results/accuracy.csv) · [Frame replay](results/parity.csv) · [NVE energy](results/energy.csv) ·
 [Job arguments and hashes](results/manifest.json) · [Training](../tensor/RESULTS.md) ·

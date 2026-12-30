@@ -11,12 +11,21 @@ import tempfile
 import time
 
 
-def assigned_cores(allowed, count, ids):
-    """Intersect one Slurm task's allocation with the process affinity mask."""
+PCI = Path("/sys/bus/pci/devices")
+
+
+def cpu_list(text):
+    """Parse a Linux or Slurm CPU list such as 0-3,8."""
     cpus = set()
-    for group in ids.split(","):
+    for group in text.strip().split(","):
         lo, _, hi = group.partition("-")
         cpus.update(range(int(lo), int(hi or lo) + 1))
+    return cpus
+
+
+def assigned_cores(allowed, count, ids):
+    """Intersect one Slurm task's allocation with the process affinity mask."""
+    cpus = cpu_list(ids)
     # One test node advertises two Slurm thread IDs per physical core
     # but the OS exposes a single thread. Its mask has an extra CPU after
     # each non-contiguous range. Never use these extra CPUs for workers.
@@ -27,16 +36,48 @@ def assigned_cores(allowed, count, ids):
     return sorted(cpus)
 
 
+def gpu_cpus(env):
+    """Linux CPUs on the NUMA node of the one visible GPU, or None if unknown."""
+    visible = env.get("CUDA_VISIBLE_DEVICES", "").lower()
+    if visible not in ("", "0") and not visible.startswith("gpu-"):
+        return None
+    try:
+        rows = sp.run(["nvidia-smi", "--query-gpu=uuid,pci.bus_id", "--format=csv,noheader"],
+                      env=env, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=30,
+                      check=True).stdout
+    except (OSError, sp.SubprocessError):
+        return None
+    gpus = [[f.strip() for f in row.split(",")] for row in rows.splitlines() if row.strip()]
+    if visible.startswith("gpu-"):
+        gpus = [g for g in gpus if g[0].lower().startswith(visible)]
+    # Device 0 is known only when the job sees a single GPU.
+    if len(gpus) != 1 or len(gpus[0]) != 2 or gpus[0][1].count(":") != 2:
+        return None
+    domain, bus = gpus[0][1].lower().split(":", 1)
+    try:
+        return cpu_list((PCI / f"{domain[-4:]}:{bus}" / "local_cpulist").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def near_first(cpus, near):
+    """Put the CPUs in near first and keep the order within both groups."""
+    near = near or set()
+    return [c for c in cpus if c in near] + [c for c in cpus if c not in near]
+
+
 def task_cores(env):
+    """This task's CPUs, those on the GPU's NUMA node first."""
     allowed = sorted(os.sched_getaffinity(0))
     count = int(env.get("SLURM_CPUS_PER_TASK", len(allowed)))
+    cpus = allowed[:count]
     if (len(allowed) > count and env.get("SLURM_JOB_ID") and
             env.get("SLURM_NTASKS", "1") == env.get("SLURM_JOB_NUM_NODES", "1") == "1"):
         info = sp.check_output(["scontrol", "show", "job", "-d", env["SLURM_JOB_ID"]],
                                text=True, timeout=15)
         ids, = re.findall(r"\bCPU_IDs=([0-9,-]+)", info)
-        return assigned_cores(allowed, count, ids)
-    return allowed[:count]
+        cpus = assigned_cores(allowed, count, ids)
+    return near_first(cpus, gpu_cpus(env) if len(cpus) > 1 else None)
 
 
 def run_batch(binary, deck, out, seeds, jobs, mps, env, ranks=1):

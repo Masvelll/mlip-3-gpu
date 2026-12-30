@@ -48,6 +48,10 @@
  *                                auto, sharedf, shared{8,12,16}f, globalf, global{8,12,16}f,
  *                                sharedtf, shared{8,12,16}tf (stage-1 power tables).
  *                                autof or an FP32 name also switches an FP64 caller to FP32 (tests)
+ *     MLIP_GPU_GRAPH=auto|0|1    compare eligible MD paths after release tuning (default),
+ *                                use release only, or force cooperative reverse sums
+ *     MLIP_GPU_VARIANT=basic12f|basic12tf|basic16f|basic16tf|basic16
+ *                                canonical model specializations, sm_80+ only
  *     MLIP_GPU_TAB_CAP=<n>       table variants: power tables of n kept neighbors instead of the
  *                                measured bound (sites with more take the loops without tables)
  *     MLIP_GPU_TPB=<n>           block-kernel block size (default 160 on sm < 60, else 128)
@@ -57,7 +61,7 @@
  *                                tensor traces and Horner derivatives on complete bases, warp reductions
  *                                in both tiled graph sweeps and the site energy.
  *                                Changes the order of floating-point operations.
- *                                Default: 1 for FP64, 0 for FP32. Always off with active grading.
+ *                                Default: 1. Always off with active grading.
  *     MLIP_GPU_SERIAL_CHAIN=1    serial stage-2 chain
  *     MLIP_GPU_CHAIN_SORT=0|1    chain targets of a level in moment order | longest first for
  *                                every call (default: longest first for small calls, tiled chains,
@@ -73,6 +77,8 @@
 #include "mtpr_bins.h"
 #include "mtpr_horner.h"
 #include "mtpr_grade.cuh"
+#include "basic_moments.cuh"
+#include "mtpr_graph_dispatch.h"
 
 #include "../mtpr_flat_core_prec.h"   // FP32 thread-per-site kernel
 
@@ -83,6 +89,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <utility>
 #include <limits>
 #include <string>
 #include <vector>
@@ -207,13 +214,13 @@ template <class T> static T* at(void* base, size_t off)
 typedef void (*BkFn)(MtprFlatPot, ChainSched, SiteBatch, int, int, double*, double*, double*,
                      double*, double*, double*, double*);
 
-enum BlockLayout { ORDINARY_ROWS, TILED_ROWS, FAST_ROWS, FAST_TILED_ROWS };
+enum BlockLayout { ORDINARY_ROWS, TILED_ROWS, FAST_ROWS, FAST_TILED_ROWS, WARP_ROWS, SPLIT_ROWS, FAST_SPLIT_ROWS, LAYOUT_COUNT };
 
 //! A block-kernel entry point (see bk_variants).
 struct BkVariant
 {
     const char* name;
-    BkFn fn[4];               // indexed by BlockLayout
+    BkFn fn[LAYOUT_COUNT];               // indexed by BlockLayout
     bool wsg;                 // moments + their derivatives in a global slot per block
     int  minb;                // __launch_bounds__(128, minb), 0: unbounded
     bool f32;                 // FP32 values and arithmetic within the site (auto mode: only with precision=fp32)
@@ -224,6 +231,7 @@ struct BkVariant
 struct BkCand
 {
     const BkVariant* v = nullptr;
+    mtpr_dispatch::Path path = mtpr_dispatch::Release;
     BkFn grade_fn = nullptr;
     BkFn fn = nullptr;        // selected once when the potential is uploaded
     int    max_shmem = 0;     // dynamic shared memory limit (device opt-in limit minus static)
@@ -232,6 +240,28 @@ struct BkCand
     bool   fits = true;       // false once a neighborhood did not fit (then not timed any more)
     int    n = 0;             // timed calls
     double t = 0.0;           // best wall time per site of a timed call [s]
+};
+
+// Keep separate decisions for force-only steps, calls requesting the
+// full observables, and different neighbor-list sources.
+struct GraphChoice
+{
+    mtpr_dispatch::Key key{};
+    unsigned revision = 0;
+    unsigned seen = 0;
+    int sample = 0;
+    bool ready = false;
+    BkCand winner;
+};
+
+// Own all host data until a schedule is bound. The sorted copy can be
+// uploaded after allocating the permanent transfer buffers.
+struct ChainUpload
+{
+    std::vector<int> data;
+    int offsets[8] = {};
+    size_t poly_offset = 0, trace_offset = 0;
+    void finish(ChainSched& c, int*& device);
 };
 
 //! Persistent device tables + a copy of the scalar potential params + per-call workspace.
@@ -247,7 +277,8 @@ struct MtprCudaPot
     // Tiled chains always use one sorted schedule. Ordinary chains may have both orders:
     // longest first is faster for calls that do not fill the GPU, a few
     // per cent slower for those that do. chain_cur: the one of the current call.
-    ChainSched chain, chain_sorted;
+    ChainSched chain, chain_sorted, graph_warp;
+    ChainUpload pending_sorted;
     const ChainSched* chain_cur = &chain;
     int     chain_sort = -1;  // MLIP_GPU_CHAIN_SORT: 0 never, 1 always, -1 by call size
     int*    d_chain = nullptr;
@@ -322,6 +353,18 @@ struct MtprCudaPot
     int    bk_timed = 0;      // timed calls, their wall time and sites
     double bk_tsum = 0.0;
     long   bk_sites = 0;
+    bool graph_auto = false, graph_basic12 = false, retry_tables = false;
+    bool plain_warp = false;  // plain FP32 may also try warp sums
+    bool basic12_64 = false;
+    mtpr_dispatch::Path tiled_trial = mtpr_dispatch::Release;
+    bool small_tiled_only = false;
+    int tiled_max_sites = std::numeric_limits<int>::max();
+    int warp_max_sites = std::numeric_limits<int>::max();
+    int basic12_max_sites = std::numeric_limits<int>::max();
+    int graph_optin = 0;
+    GraphChoice graph_choice[3][2];
+    GraphChoice* trial = nullptr;   // non-null only during a calibration batch
+    const BkCand* selected = nullptr;
     size_t gws_region = 0;    // doubles per workspace region: largest G x 2*amc
     DevBuf gws;               // NKS regions (region k: chunks on stream ks[k]; mtpr_cuda_eval: 0)
 };
@@ -601,13 +644,14 @@ __device__ __forceinline__ void warp_chain_level(const ChainSched& cs, int level
 //! memory, and stage 1 multiplies table entries instead of recomputing the powers (and a division)
 //! for every moment and neighbor: the same operations, so the same moments. The tables hold B.tcap
 //! kept neighbors; a site with more of them takes the loops without tables.
-template <bool WSG, class T, bool TAB, BlockLayout LAYOUT, bool GRADE = false>
+template <bool WSG, class T, bool TAB, BlockLayout LAYOUT, bool GRADE = false, int BasicK = 0>
 __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const ChainSched& CS,
     const SiteBatch& B, const int s,
     double* out_energy, double* out_derx, double* out_dery, double* out_derz,
     double* force, double* vir_site, double* sh, int* warp_tot, double* gmom)
 {
-    constexpr bool FAST = LAYOUT == FAST_ROWS || LAYOUT == FAST_TILED_ROWS;
+    constexpr bool FAST = LAYOUT == FAST_ROWS || LAYOUT == FAST_TILED_ROWS || LAYOUT == FAST_SPLIT_ROWS;
+    constexpr bool split_rows = LAYOUT == SPLIT_ROWS || LAYOUT == FAST_SPLIT_ROWS;
     const int tid = threadIdx.x;
     const int nt  = blockDim.x;
     const int off = B.off[s];
@@ -615,7 +659,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     const bool posmode = B.pos != nullptr;
     const int cen  = posmode ? B.center[s] : -1;
     const int tcen = posmode ? B.atype[cen] : B.tc[s];
-    const int K = P.K, R = P.R, C = P.C;
+    const int K = BasicK ? BasicK : P.K, R = BasicK ? 8 : P.R, C = P.C;
     const int aib_count = P.aib_count;
     const int amc = P.alpha_moments_count;
 
@@ -736,7 +780,11 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     // ---- stage 1: one thread per direct moment, summing neighbors in order ----
     const int* ids = FAST ? CS.trace.ids : nullptr;
     const int direct = ids ? CS.trace.direct : aib_count;
-    for (int u = tid; u < direct; u += nt) {
+    // Keep the release table and tensor-trace paths where they apply.
+    // Without either, the canonical layout has a fixed one-pass evaluator.
+    if (BasicK && !ids && !tab) {
+        basic_moments<BasicK>(P, tid, nt, cnt, cap, ipw, sx, sy, sz, rv, mom);
+    } else for (int u = tid; u < direct; u += nt) {
         const int i = ids ? __ldg(ids+u) : u;
         const int4 b = __ldg(reinterpret_cast<const int4*>(P.aib) + i);
         const int mu = b.x, ax = b.y, ay = b.z, az = b.w;
@@ -777,12 +825,15 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 
     // ---- stage 2: times chain (order-dependent), energy, backprop ----
     // Keep the stride constant to let nvcc pipeline the two dependent loads.
-    constexpr bool tiled = LAYOUT == TILED_ROWS || LAYOUT == FAST_TILED_ROWS;
+    // Use the release warp format for both sweeps of a tiled graph,
+    // independently of the arithmetic mode used by the radial kernels.
+    constexpr bool warp_rows = LAYOUT == FAST_TILED_ROWS || LAYOUT == WARP_ROWS;
+    constexpr bool tiled = LAYOUT == TILED_ROWS || warp_rows;
     constexpr int stride = tiled ? ChainSched::tile_width : 1;
     constexpr int pitch = tiled ? 2 : 1;
     if (CS.stride) {
         for (int L = 0; L < CS.nlev_f; L++) {
-            if (FAST && tiled) {
+            if (warp_rows) {
                 warp_chain_level<false>(CS, L, mom, mom);
             } else
             for (int t = CS.f_lvl[L] + tid; t < CS.f_lvl[L + 1]; t += nt) {
@@ -803,7 +854,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         }
     }
 
-    const bool cooperative = (FAST || (tiled && WSG && P.alpha_scalar_moments > 256)) && CS.parallel_seeds;
+    const bool cooperative = (FAST || warp_rows || split_rows || (tiled && WSG && P.alpha_scalar_moments > 256)) && CS.parallel_seeds;
     // A force-only call needs the seeds, but can skip the scalar sum.
     // parallel_seeds certifies unique destinations. A serial backward sweep
     // (stride zero) must still follow the seeds in the same thread.
@@ -821,7 +872,7 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
         }
         const int lin = P.Rsize;
         if (tid == 0) site_energy += __ldg(P.coeffs + lin + tcen);
-        if (FAST && cooperative) {
+        if ((FAST || warp_rows || split_rows) && cooperative) {
             // The mapping has no duplicate seeds. Only lane zero has the
             // species and repulsion terms, which must be added once.
             for (int i = tid; i < P.alpha_scalar_moments; i += 32) {
@@ -882,39 +933,54 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
 
     if (CS.stride) {
         for (int L = 0; L < CS.nlev_b; L++) {
-            if (FAST && tiled) {
+            if (warp_rows) {
                 warp_chain_level<true>(CS, L, sed, mom);
-            } else
-            for (int t = CS.b_lvl[L] + tid; t < CS.b_lvl[L + 1]; t += nt) {
-                const int x = CS.b_tgt[t];
-                T g = sed[x];
-                int e = CS.b_es[pitch*t];
-                const int end = CS.b_es[pitch*t + 1];
-                // The final backward level contains the longest rows. Fetch a
-                // group of independent operand pairs before the dependent sum.
-                // Keep the original grouping of each product and the sum order.
-                constexpr int U = sizeof(T) == sizeof(float) ? 12 : 6;
-                if (LAYOUT == TILED_ROWS && WSG && L == CS.nlev_b - 1) {
-                    for (; end - e >= U * stride; e += U * stride) {
-                        unsigned long long a[U];
-                        T mult[U], val[U];
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q) a[q] = CS.b_ent[e + stride*q];
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q) {
-                            mult[q] = sed[chain_y(a[q])] * chain_c(a[q]);
-                            val[q] = mom[chain_x(a[q])];
-                        }
-                        #pragma unroll
-                        for (int q = 0; q < U; ++q)
-                            g += mult[q] * val[q];
+            } else {
+                const int begin = CS.b_lvl[L];
+                // Only the two split layouts carry a second array after b_lvl.
+                const int split = split_rows ? CS.b_lvl[CS.nlev_b + 1 + L] : begin;
+                for (int t = begin + (tid >> 5); split_rows && t < split; t += nt >> 5) {
+                    T part = 0;
+                    for (int e = CS.b_es[pitch*t] + (tid & 31)*stride;
+                         e < CS.b_es[pitch*t + 1]; e += 32*stride) {
+                        const unsigned long long a = CS.b_ent[e];
+                        part += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
                     }
+                    for (int delta = 16; delta; delta >>= 1)
+                        part += __shfl_down_sync(0xffffffffu, part, delta);
+                    if ((tid & 31) == 0) sed[CS.b_tgt[t]] += part;
                 }
-                for (; e < end; e += stride) {
-                    const unsigned long long a = CS.b_ent[e];
-                    g += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
+                for (int t = split + tid; t < CS.b_lvl[L + 1]; t += nt) {
+                    const int x = CS.b_tgt[t];
+                    T g = sed[x];
+                    int e = CS.b_es[pitch*t];
+                    const int end = CS.b_es[pitch*t + 1];
+                    // The final backward level contains the longest rows. Fetch a
+                    // group of independent operand pairs before the dependent sum.
+                    // Keep the original grouping of each product and the sum order.
+                    constexpr int U = sizeof(T) == sizeof(float) ? 12 : 6;
+                    if (LAYOUT == TILED_ROWS && WSG && L == CS.nlev_b - 1) {
+                        for (; end - e >= U * stride; e += U * stride) {
+                            unsigned long long a[U];
+                            T mult[U], val[U];
+                            #pragma unroll
+                            for (int q = 0; q < U; ++q) a[q] = CS.b_ent[e + stride*q];
+                            #pragma unroll
+                            for (int q = 0; q < U; ++q) {
+                                mult[q] = sed[chain_y(a[q])] * chain_c(a[q]);
+                                val[q] = mom[chain_x(a[q])];
+                            }
+                            #pragma unroll
+                            for (int q = 0; q < U; ++q)
+                                g += mult[q] * val[q];
+                        }
+                    }
+                    for (; e < end; e += stride) {
+                        const unsigned long long a = CS.b_ent[e];
+                        g += sed[chain_y(a)] * chain_c(a) * mom[chain_x(a)];
+                    }
+                    sed[x] = g;
                 }
-                sed[x] = g;
             }
             __syncthreads();
         }
@@ -935,19 +1001,22 @@ __device__ MTPR_SITE_INLINE void mtpr_block_site(const MtprFlatPot& P, const Cha
     // The fast derivative no longer needs the tables, so it can reuse
     // them to permute coefficients. Ordinary derivatives still read them.
     T* const perm = WSG && 3*MP*tcap >= aib_count ? cxw : mom;
-    if (FAST && CS.pieces) {
+    if (!BasicK && FAST && CS.pieces) {
         for (int i = tid; i < aib_count; i += nt) perm[i] = sed[__ldg(CS.poly + CS.pieces + i)];
         __syncthreads();
     }
     const int grad_stride = !FAST && tab ? tcap : 0;
     int nper = 1;
-    if (!GRADE && split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
+    if (!BasicK && !GRADE && split3) while (nper < 32 && 2 * nper * cnt <= nt) nper *= 2;
     if (nper == 1) {
         for (int j = tid; j < cnt; j += nt) {
             const T d = sd[j], v0 = sx[j], v1 = sy[j], v2 = sz[j];
             T gx = T(0.0), gy = T(0.0), gz = T(0.0);
 
-            block_nbr_grad<FAST, GRADE>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1,
+            if (BasicK)
+                basic_grad<BasicK>(sed, rv, rd, cap, j, ipw[j], v0, v1, v2, gx, gy, gz);
+            else
+                block_nbr_grad<FAST, GRADE>(P, CS, perm, sed, rv, rd, cap, j, d, v0, v1, v2, 0, 1,
                                  ipw, grad_stride, gx, gy, gz, sx);
             if (out_derx) {                // explicit mode: no filtering, kept index == list index
                 out_derx[off + j] = gx;
@@ -1077,12 +1146,34 @@ __global__ void mtpr_block_kernel_tf(MTPR_BK_ARGS) { MTPR_BK_SHARED(float, true,
 template <int MINB, BlockLayout LAYOUT>
 __global__ void __launch_bounds__(128, MINB) mtpr_block_kernel_lbtf(MTPR_BK_ARGS) { MTPR_BK_SHARED(float, true, LAYOUT) }
 
+// Only explicitly requested models reach these kernels. All normal kernels,
+// including the release's fast tiled schedule, stay available to the tuner.
+template <class T, int K, bool TAB, BlockLayout LAYOUT>
+__global__ void mtpr_basic_kernel(MTPR_BK_ARGS)
+{
+    extern __shared__ double sh[];
+    __shared__ int warp_tot[32];
+    mtpr_block_site<false, T, TAB, LAYOUT, false, K>(P, CS, B, s0 + blockIdx.x, out_energy,
+        out_derx, out_dery, out_derz, force, vir_site, sh, warp_tot, nullptr);
+}
+
+#define BASIC_KERNELS(T, K, TAB) {nullptr, nullptr, mtpr_basic_kernel<T, K, TAB, FAST_ROWS>, \
+    mtpr_basic_kernel<T, K, TAB, FAST_TILED_ROWS>, nullptr, nullptr, mtpr_basic_kernel<T, K, TAB, FAST_SPLIT_ROWS>}
+static const BkVariant basic_variants[] = {
+    {"basic12f",  BASIC_KERNELS(float, 3, false), false, 0, true, false},
+    {"basic12tf", BASIC_KERNELS(float, 3, true),  false, 0, true, true},
+    {"basic16f",  BASIC_KERNELS(float, 4, false), false, 0, true, false},
+    {"basic16tf", BASIC_KERNELS(float, 4, true),  false, 0, true, true},
+    {"basic16",   BASIC_KERNELS(double, 4, false),false, 0, false,false},
+};
+#undef BASIC_KERNELS
+
 //! Block-kernel variants (MLIP_GPU_VARIANT), in the order auto mode times them. None is
 //! fastest everywhere (V100/A100/H200, levels 16-26): shared8 wins at level 16, global8 (V100:
 //! global6 or global) from level 22. Before tuning, auto mode runs the first one (the original
 //! kernel) and global for what it cannot take; calls too small to be timed: see bk_small.
-#define BK_ENTRIES(k) {k<ORDINARY_ROWS>, k<TILED_ROWS>, k<FAST_ROWS>, k<FAST_TILED_ROWS>}
-#define BK_BOUNDED(k, n) {k<n, ORDINARY_ROWS>, k<n, TILED_ROWS>, k<n, FAST_ROWS>, k<n, FAST_TILED_ROWS>}
+#define BK_ENTRIES(k) {k<ORDINARY_ROWS>, k<TILED_ROWS>, k<FAST_ROWS>, k<FAST_TILED_ROWS>, k<WARP_ROWS>, k<SPLIT_ROWS>, k<FAST_SPLIT_ROWS>}
+#define BK_BOUNDED(k, n) {k<n, ORDINARY_ROWS>, k<n, TILED_ROWS>, k<n, FAST_ROWS>, k<n, FAST_TILED_ROWS>, k<n, WARP_ROWS>, k<n, SPLIT_ROWS>, k<n, FAST_SPLIT_ROWS>}
 static const BkVariant bk_variants[] = {
     {"shared",      BK_ENTRIES(mtpr_block_kernel),           false, 0, false, false},
     {"shared8",     BK_BOUNDED(mtpr_block_kernel_lb, 8),     false, 8, false, false},
@@ -1113,8 +1204,11 @@ static const BkVariant bk_variants[] = {
 //! instead of tuning again (inside the run).
 struct BkChoice { int dev, tpb; unsigned long long key; const BkVariant *cur, *glob; };
 static std::vector<BkChoice> bk_choices;
+static std::mutex bk_mutex;
+static mtpr_dispatch::Cache graph_cache;
 
-//! FNV-1a hash of the potential's sizes and coefficients.
+//! FNV-1a hash of the potential, including the actual graph. Equal dimensions
+//! and coefficients do not imply identical rows, seed order or radial basis.
 static unsigned long long bk_potential_key(const MtprFlatPot& Ph, int coeff_count)
 {
     unsigned long long h = 14695981039346656037ull;
@@ -1122,8 +1216,13 @@ static unsigned long long bk_potential_key(const MtprFlatPot& Ph, int coeff_coun
         for (size_t i = 0; i < n; i++) { h ^= static_cast<const unsigned char*>(p)[i]; h *= 1099511628211ull; }
     };
     const int dims[] = {Ph.K, Ph.R, Ph.C, Ph.Rsize, Ph.aib_count, Ph.ait_count, Ph.alpha_moments_count,
-                        Ph.alpha_scalar_moments};
+                        Ph.alpha_scalar_moments, Ph.max_aib_pow, Ph.repuls};
+    const double radial[] = {Ph.scaling, Ph.rb_min, Ph.rb_max, Ph.rb_scaling};
     add(dims, sizeof(dims));
+    add(radial, sizeof(radial));
+    add(Ph.aib, 4 * sizeof(int) * Ph.aib_count);
+    add(Ph.ait, 4 * sizeof(int) * Ph.ait_count);
+    add(Ph.amm, sizeof(int) * Ph.alpha_scalar_moments);
     add(Ph.coeffs, sizeof(double) * coeff_count);
     return h;
 }
@@ -1223,6 +1322,26 @@ __global__ void mtpr_site_kernel_f(
 // Potential upload
 // ---------------------------------------------------------------------------------------
 
+static void bind_chain(ChainSched& c, int* d, const int off[8])
+{
+    c.f_ent = reinterpret_cast<const unsigned long long*>(d + off[0]);
+    c.b_ent = reinterpret_cast<const unsigned long long*>(d + off[1]);
+    c.f_lvl = d + off[2]; c.f_tgt = d + off[3]; c.f_es = d + off[4];
+    c.b_lvl = d + off[5]; c.b_tgt = d + off[6]; c.b_es = d + off[7];
+}
+
+void ChainUpload::finish(ChainSched& c, int*& device)
+{
+    if (data.empty()) return;
+    const size_t bytes = sizeof(int) * data.size();
+    if (!device) CUDA_CHECK(cudaMalloc(&device, bytes));
+    CUDA_CHECK(cudaMemcpy(device, data.data(), bytes, cudaMemcpyHostToDevice));
+    if (c.pieces) c.poly = device + poly_offset;
+    if (c.trace.levels) c.trace.ids = device + trace_offset;
+    bind_chain(c, device, offsets);
+    std::vector<int>().swap(data);
+}
+
 MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
 {
     std::unique_ptr<MtprCudaPot, void (*)(MtprCudaPot*)> owner(new MtprCudaPot(), mtpr_cuda_free);
@@ -1282,6 +1401,19 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // tests, an FP32 variant named there (or autof) also switches an FP64 caller to FP32.
     const char* vv = std::getenv("MLIP_GPU_VARIANT");
     std::string want = vv ? vv : "auto";
+    const char* fast = std::getenv("MLIP_GPU_INFER_FAST");
+    for (const BkVariant& v : basic_variants) {
+        if (want != v.name) continue;
+        const bool level12 = want == "basic12f" || want == "basic12tf";
+        if (!sampling && cc_major >= 8 && (!fast || std::atoi(fast) == 1) &&
+            fp32 == v.f32 && (level12 ? matches_basic<3>(Ph) : matches_basic<4>(Ph))) {
+            P->bk.push_back(BkCand{&v});
+        } else {
+            std::fprintf(stderr, "mtpr_cuda: %s requires the canonical %s basic layout, sm_80+ "
+                         "and fast inference without grading, using auto\n", v.name, v.f32 ? "FP32" : "FP64");
+            want = "auto";
+        }
+    }
     for (const BkVariant& v : bk_variants)
         if (want == v.name) {
             if (fp32 && !v.f32) {
@@ -1311,14 +1443,25 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
         if (cc_minor == 0) tile = true;
         if (cc_major == 8 && cc_minor == 9) P->chain_sort = 1;
     }
-    // The fast arithmetic is the default for FP64 on sm_80+. FP32 keeps
-    // the original kernels unless requested, as they win on some models.
-    const char* fast = std::getenv("MLIP_GPU_INFER_FAST");
-    const bool want_fast = fast ? std::atoi(fast) == 1 : !P->f32;
+    // The fast arithmetic is the default on sm_80+. MLIP_GPU_INFER_FAST=0
+    // keeps the original arithmetic ("plain"); FP32 can then still try the
+    // plain trials below. MLIP_GPU_GRAPH=0 also restores the release blocks.
+    const bool want_fast = !fast || std::atoi(fast) == 1;
     P->fast = !sampling && cc_major >= 8 && want_fast;
     if (P->fast && Ph.ait_count >= 32768) tile = true;
     if (const char* so = std::getenv("MLIP_GPU_CHAIN_SORT")) P->chain_sort = std::atoi(so) != 0;
     if (const char* ti = std::getenv("MLIP_GPU_CHAIN_TILE")) tile = std::atoi(ti) != 0;
+    const char* graph = std::getenv("MLIP_GPU_GRAPH");
+    const bool hybrid = graph && std::atoi(graph) == 1 && !sampling && !Ph.repuls;
+    // Only offer paths in the requested arithmetic mode. Fast tiled kernels
+    // already use warp reductions. Explicit kernel/layout overrides take priority.
+    const bool automatic = (!graph || std::strcmp(graph, "auto") == 0) &&
+        !sampling && cc_major >= 8 && P->bk_auto &&
+        (!vv || std::strcmp(vv, "auto") == 0 || std::strcmp(vv, "autof") == 0) &&
+        !Ph.repuls && !P->force_site_kernel && !P->tpb_env && !sc &&
+        !std::getenv("MLIP_GPU_CHAIN_SORT") && !std::getenv("MLIP_GPU_CHAIN_TILE") &&
+        !std::getenv("MLIP_GPU_SPLIT3") && !std::getenv("MLIP_GPU_TAB_CAP");
+    if (hybrid) P->chain_sort = 1;
     if (P->chain_sort == 0) tile = false;
     MtprHornerPlan plan;
     const bool ampere = cc_major == 8 && cc_minor == 0;
@@ -1326,35 +1469,59 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     const bool horner = P->fast && plan.build(Ph);
     if (Ph.ait_count > 0 && !(sc && std::atoi(sc) != 0))
         for (int extra = 0; extra < 2; extra++) {
-            std::vector<int> cbuf;
-            int coff[8];
+            ChainUpload upload;
+            auto& cbuf = upload.data;
+            auto& coff = upload.offsets;
             ChainSched& c = extra ? P->chain_sorted : P->chain;
             const bool by_length = extra || P->chain_sort == 1;
-            if (tile && !build_chain_sched(Ph, true, true, cbuf, coff, c, P->fast)) tile = false;
+            if (tile && !build_chain_sched(Ph, true, true, cbuf, coff, c, P->fast || hybrid)) tile = false;
             if (!tile && !build_chain_sched(Ph, by_length, false, cbuf, coff, c, P->fast)) break;
-            const size_t poly_offset = cbuf.size();
+            // The 64-term split applies only to contiguous rows. Splitting
+            // interleaved rows across a warp would stride through 16 rows.
+            if ((hybrid || (automatic && P->fast && extra)) && c.parallel_seeds && !tile) {
+                // Add one split per level after the nlev_b+1 level offsets.
+                // Keep the release launch descriptor and its default kernels intact.
+                std::vector<int> splits;
+                int long_rows = 0;
+                for (int L = 0; L < c.nlev_b; ++L) {
+                    int t = cbuf[coff[5] + L];
+                    const int end = cbuf[coff[5] + L + 1];
+                    while (t < end && cbuf[coff[7]+t+1] - cbuf[coff[7]+t] >= 64) ++t;
+                    long_rows += t - cbuf[coff[5] + L];
+                    splits.push_back(t);
+                }
+                // Few long rows leave most warps idle. The canonical L12
+                // polynomial can win independently of the reverse sums.
+                P->graph_basic12 = automatic && P->f32 && matches_basic<3>(Ph);
+                P->basic12_64 = P->graph_basic12 && cc_major == 9 && cc_minor == 0;
+                P->basic12_max_sites = mtpr_dispatch::basic12_max_sites(10*cc_major + cc_minor);
+                P->graph_auto = automatic && (long_rows >= 8 || P->graph_basic12);
+                if (hybrid || P->graph_auto) {
+                    cbuf.insert(cbuf.begin() + coff[6], splits.begin(), splits.end());
+                    coff[6] += c.nlev_b;
+                    coff[7] += c.nlev_b;
+                }
+            }
+            upload.poly_offset = cbuf.size();
             if (horner) {
                 // Lanes sharing a neighbor make similar numbers of trips
                 // through the two Horner loops when t and h agree.
                 c.pieces = int(plan.channel.size());
                 for (int p = 0; p < c.pieces; ++p) cbuf.push_back(int(plan.descriptor(p)));
-                std::stable_sort(cbuf.begin() + poly_offset, cbuf.end(), [](unsigned a, unsigned b) {
+                std::stable_sort(cbuf.begin() + upload.poly_offset, cbuf.end(), [](unsigned a, unsigned b) {
                     return (a >> 24) > (b >> 24);
                 });
                 cbuf.insert(cbuf.end(), plan.order.begin(), plan.order.end());
             }
             // On small bases the per-degree barriers cost more than the saved sums.
             const bool trace = horner && Ph.aib_count >= (P->f32 ? 256 : 128);
-            const size_t trace_offset = trace ? plan.append_traces(Ph, cbuf, c.trace) : 0;
-            int*& d = extra ? P->d_chain_sorted : P->d_chain;
-            CUDA_CHECK(cudaMalloc(&d, sizeof(int) * cbuf.size()));
-            CUDA_CHECK(cudaMemcpy(d, cbuf.data(), sizeof(int) * cbuf.size(), cudaMemcpyHostToDevice));
-            if (c.pieces) c.poly = d + poly_offset;
-            if (c.trace.levels) c.trace.ids = d + trace_offset;
-            c.f_ent = reinterpret_cast<const unsigned long long*>(d + coff[0]);
-            c.b_ent = reinterpret_cast<const unsigned long long*>(d + coff[1]);
-            c.f_lvl = d + coff[2]; c.f_tgt = d + coff[3]; c.f_es = d + coff[4];
-            c.b_lvl = d + coff[5]; c.b_tgt = d + coff[6]; c.b_es = d + coff[7];
+            if (trace) upload.trace_offset = plan.append_traces(Ph, cbuf, c.trace);
+            // On sm_80 the extra L12 schedule shifted the output buffer
+            // and cost 5% on 990C even with identical kernel launches.
+            if (extra && ampere && P->graph_basic12)
+                P->pending_sorted = std::move(upload);
+            else
+                upload.finish(c, extra ? P->d_chain_sorted : P->d_chain);
             if (tile || P->chain_sort >= 0) break;  // only automatic row order needs both
         }
 
@@ -1365,6 +1532,37 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // warps cooperate on each site's long rows. For the smaller of these
     // graphs, shared angular tables also pay off with global moments.
     const bool tiled = P->chain.stride == ChainSched::tile_width;
+    // Plain FP32 can use warp sums without the normalized powers/Horner.
+    // Larger graphs (TaVCrW L28) exceeded the per-site
+    // virial tolerance on later frames even after passing calibration.
+    if (automatic && !P->fast && P->f32 && tiled && P->chain.parallel_seeds &&
+        Ph.ait_count <= 65536 && Ph.alpha_moments_count <= 8192) {
+        P->graph_auto = P->plain_warp = true;
+        P->warp_max_sites = mtpr_dispatch::warp_max_sites(10*cc_major + cc_minor, Ph.ait_count);
+    }
+    // At L16 the first few whole-frame timings can leave a non-table
+    // variant ahead even when power tables win on resident chunks. Keep
+    // native row order and arithmetic for this second measurement.
+    if (automatic && !P->graph_auto && P->fast && P->f32 && P->chain.stride == 1 &&
+        P->chain.parallel_seeds && matches_basic<4>(Ph))
+        P->graph_auto = P->retry_tables = true;
+    // Keep the entire release sweep at its original block size. Once it
+    // finishes, time a larger block on the same tiled schedule. Up to L26
+    // the block size changed plain FP32 results only by rounding. Its
+    // warp sums stay a candidate.
+    const bool plain = !P->fast && P->f32;
+    if (automatic && (P->fast || plain) && tiled && P->chain.parallel_seeds) {
+        const int sm = 10*cc_major + cc_minor;
+        auto trial = [&](bool small) {
+            return mtpr_dispatch::tiled_trial(sm, P->f32, Ph.ait_count, Ph.alpha_moments_count, small);
+        };
+        P->tiled_trial = P->fast ? trial(true) : mtpr_dispatch::plain_trial(sm, Ph.ait_count, Ph.alpha_moments_count);
+        if (P->tiled_trial != mtpr_dispatch::Release) {
+            P->graph_auto = true;
+            P->small_tiled_only = P->fast && trial(false) == mtpr_dispatch::Release;
+            P->tiled_max_sites = mtpr_dispatch::tiled_max_sites(sm, P->f32, plain, Ph.ait_count);
+        }
+    }
     // FP64 reciprocal powers are expensive. On Ampere, favor occupancy
     // on large graphs. The tiled fast kernel can use a separate buffer.
     P->fp64_tab = !P->f32 && (ampere || ada) && (P->fast ? !tiled : (ada || Ph.ait_count < 65536));
@@ -1389,8 +1587,10 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     // potentials, so raise it once to the device maximum: every potential on the device sets
     // the same value, and none can lower it under another.
     int max_tpb = 1024;
-    const BlockLayout layout = P->fast ? (tiled ? FAST_TILED_ROWS : FAST_ROWS)
-                                       : (tiled ? TILED_ROWS : ORDINARY_ROWS);
+    const bool split_rows = hybrid && P->chain.stride == 1 && P->chain.parallel_seeds;
+    BlockLayout layout = P->fast ? FAST_ROWS : ORDINARY_ROWS;
+    if (tiled) layout = P->fast ? FAST_TILED_ROWS : (hybrid ? WARP_ROWS : TILED_ROWS);
+    else if (split_rows) layout = P->fast ? FAST_SPLIT_ROWS : SPLIT_ROWS;
     for (BkCand& c : P->bk) {
         c.fn = c.v->fn[layout];
         cudaFuncAttributes fa;
@@ -1442,10 +1642,13 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     P->bk_tuning = P->bk_auto && P->bk.size() > 1;
     P->bk_min_sites = 8 * nsm;
     P->bk_nsm = nsm;
+    P->graph_optin = optin;
     const char* earlier = nullptr;
     if (P->bk_tuning) {
         P->bk_dev = dev;
         P->bk_key = bk_potential_key(Ph, coeff_count) ^ (unsigned)P->chain.stride ^ (P->fast ? 32u : 0u) ^ (sampling ? 64u : 0u);
+        if (split_rows || layout == WARP_ROWS) P->bk_key ^= 128u;
+        std::lock_guard<std::mutex> guard(bk_mutex);
         for (const BkChoice& ch : bk_choices)
             if (ch.dev == dev && ch.tpb == P->tpb && ch.key == P->bk_key && ch.cur->f32 == P->bk[0].v->f32) {
                 for (size_t i = 0; i < P->bk.size(); i++) {
@@ -1459,6 +1662,9 @@ MtprCudaPot* mtpr_cuda_upload(const MtprFlatPot& Ph, bool fp32, bool sampling)
     P->gws_region = (size_t)max_G * 2 * Ph.alpha_moments_count;
     if (max_G > 0 && (P->bk_tuning || P->bk[P->bk_cur].v->wsg))
         P->gws.get<double>(MtprCudaPot::NKS * P->gws_region);
+    if (hybrid && (split_rows || tiled))
+        std::fprintf(stderr, "mtpr_cuda: cooperative graph, %s\n",
+                     split_rows ? "64-term threshold" : "native tiled warp sweeps");
     if (P->fast)
         std::fprintf(stderr, "mtpr_cuda: normalized powers%s%s, %d threads per block%s\n",
                      tiled ? ", warp backward and forward" : "",
@@ -1506,20 +1712,11 @@ void mtpr_cuda_free(MtprCudaPot* P)
     if (previous >= 0) cudaSetDevice(previous);
 }
 
-//! Block-kernel variant for sites with these CSR offsets (off[0..n]), setting *shmem, or
-//! nullptr if none can run them (thread-per-site path). A neighborhood too large for the
-//! current shared variant goes to the global fallback (auto mode only), and the shared one is
-//! no longer timed.
-//! *tcap: the size of the power tables of a table variant (0 otherwise): the largest list, or with
-//! raw lists (filtered on the device) the largest kept count of the last batch plus a margin.
-static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, size_t* shmem, int* tcap,
-                                       bool raw_lists = false)
+//! Pure launch sizing shared by live calls and same-frame calibration.
+static bool block_fits(const MtprCudaPot* P, const BkCand* c, int max_cnt, bool raw_lists,
+                       size_t* shmem, int* tcap)
 {
     *tcap = 0;
-    if (P->force_site_kernel) return nullptr;
-    int max_cnt = 0;
-    for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
-    BkCand* c = &P->bk[P->bk_cur];
     const size_t vsize = c->v->f32 ? sizeof(float) : sizeof(double);
     const bool optional = P->fp64_tab || (P->global_tab && c->v->wsg);
     const bool tables = optional || c->v->tab;
@@ -1529,14 +1726,35 @@ static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, si
     if (tables && P->tab_cap_env > 0) *tcap = std::min(max_cnt, P->tab_cap_env);
     const bool grade = P->grade.result != nullptr;
     *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, *tcap, P->fast, grade);
-    if (*shmem <= (size_t)c->max_shmem) return c;
+    if (*shmem <= (size_t)c->max_shmem) return true;
     *tcap = 0;
     if (optional) {
         // Drop just the tables on overflow. A shared moment workspace
         // still needs both arrays even when the table capacity is zero.
         *shmem = block_shmem_bytes(P->Pd, max_cnt, c->v->wsg, vsize, 0, P->fast, grade);
-        if (*shmem <= (size_t)c->max_shmem) return c;
+        if (*shmem <= (size_t)c->max_shmem) return true;
     }
+    return false;
+}
+
+//! Block-kernel variant for sites with these CSR offsets (off[0..n]), setting *shmem, or
+//! nullptr if none can run them (thread-per-site path). A neighborhood too large for the
+//! current shared variant goes to the global fallback (auto mode only), and the shared one is
+//! no longer timed.
+//! *tcap: the size of the power tables of a table variant (0 otherwise): the largest list, or with
+//! raw lists (filtered on the device) the largest kept count of the last batch plus a margin.
+static const BkCand* pick_block_kernel(MtprCudaPot* P, const int* off, int n, size_t* shmem, int* tcap,
+                                       bool raw_lists = false, const BkCand* selected = nullptr)
+{
+    *tcap = 0;
+    if (P->force_site_kernel) return nullptr;
+    int max_cnt = 0;
+    for (int s = 0; s < n; s++) max_cnt = std::max(max_cnt, off[s + 1] - off[s]);
+    if (selected && block_fits(P, selected, max_cnt, raw_lists, shmem, tcap)) return selected;
+    BkCand* c = &P->bk[P->bk_cur];
+    if (block_fits(P, c, max_cnt, raw_lists, shmem, tcap)) return c;
+    const size_t vsize = c->v->f32 ? sizeof(float) : sizeof(double);
+    const bool grade = P->grade.result != nullptr;
     c->fits = false;
     if (c->v->wsg || P->bk_glob < 0) return nullptr;
     c = &P->bk[P->bk_glob];
@@ -1553,7 +1771,12 @@ static void launch_block_kernel(MtprCudaPot* P, const BkCand* c, cudaStream_t st
     double* ws = c->v->wsg ? P->gws.get<double>(MtprCudaPot::NKS * P->gws_region) + reg * P->gws_region
                            : nullptr;
     const BkFn kernel = B.grade_rows ? c->grade_fn : c->fn;
-    kernel<<<c->v->wsg ? std::min(n, c->G) : n, P->tpb, shmem, st>>>(P->Pd, *P->chain_cur, B, s0, n,
+    const int tiled = mtpr_dispatch::tiled_threads(c->path);
+    const int threads = tiled ? tiled : c->path == mtpr_dispatch::Basic12Table64 ? 64 : P->tpb;
+    const ChainSched& chain = (c->path == mtpr_dispatch::Release || tiled || mtpr_dispatch::native_table(c->path))
+                              ? *P->chain_cur :
+                              P->fast ? P->chain_sorted : P->graph_warp;
+    kernel<<<c->v->wsg ? std::min(n, c->G) : n, threads, shmem, st>>>(P->Pd, chain, B, s0, n,
         out_energy, out_derx, out_dery, out_derz, force, vir_site, ws);
 }
 
@@ -1608,7 +1831,11 @@ static void bk_choose(MtprCudaPot* P)
     P->bk_cur = P->bk_best = best;
     if (glob >= 0) P->bk_glob = glob;
     if (!P->bk[best].v->wsg) P->gws.release();
-    bk_choices.push_back({P->bk_dev, P->tpb, P->bk_key, P->bk[best].v, glob >= 0 ? P->bk[glob].v : nullptr});
+    {
+        std::lock_guard<std::mutex> guard(bk_mutex);
+        if (bk_choices.size() == 128) bk_choices.erase(bk_choices.begin());
+        bk_choices.push_back({P->bk_dev, P->tpb, P->bk_key, P->bk[best].v, glob >= 0 ? P->bk[glob].v : nullptr});
+    }
 
     std::string line;
     for (const BkCand& c : P->bk) {
@@ -1701,6 +1928,7 @@ void mtpr_cuda_eval(MtprCudaPot* P,
                     double* out_derx, double* out_dery, double* out_derz)
 {
     if (nsites <= 0) return;
+    P->pending_sorted.finish(P->chain_sorted, P->d_chain_sorted);
     if (P->bk_t0 == 0.0) bk_set_variant(P, nsites);   // not inside a timed call (eval_host_chunks)
     const MtprFlatPot& Ph = P->Pd;
     const int R = Ph.R, amc = Ph.alpha_moments_count;
@@ -1822,6 +2050,8 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
         }
     }
     bk_call_begin(P, nsites);
+    P->trial = nullptr;
+    P->selected = nullptr;
     SlabLayout& L = P->L;
     // same sizes and list kind as the batch that left its list in the buffers
     P->list_kept = keep_list && P->list_valid && L.nsites == nsites && L.total == total_nbrs &&
@@ -1839,6 +2069,7 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     P->d_in.get<char>(L.in_bytes);
     P->d_out.get<char>(L.out_bytes);
     P->vir_site.get<double>((size_t)std::max(nsites, 1) * 9);
+    P->pending_sorted.finish(P->chain_sorted, P->d_chain_sorted);
     P->nsub = 0;
     P->sub_end = 0;
     P->host_chunks.clear();
@@ -1857,6 +2088,308 @@ MtprCudaHost mtpr_cuda_host(MtprCudaPot* P, int nsites, int total_nbrs, int nato
     return H;
 }
 
+static SiteBatch position_batch(const MtprCudaPot* P, int tcap)
+{
+    const SlabLayout& L = P->L;
+    void* d_in = P->d_in.p;
+    void* d_out = P->d_out.p;
+    SiteBatch B;
+    B.split3 = P->split3;
+    B.coeffs_f = P->d_coeffs_f;
+    B.tcap = tcap;
+    B.kmax = at<int>(d_out, L.kmax);
+    B.off = at<int>(d_in, L.off);
+    B.center = at<int>(d_in, L.center);
+    B.nbr = P->build_cutoff_sq > 0.0 ? static_cast<int*>(P->d_neighbors.p) : at<int>(d_in, L.nbr);
+    B.shift = P->cutoff > 0.0 ? nullptr : at<int>(d_in, L.shift);
+    B.atype = at<int>(d_in, L.atype);
+    B.pos = at<double>(d_in, L.pos);
+    std::memcpy(B.lat, P->lat, sizeof(B.lat));
+    B.cutoff = P->cutoff;
+    return B;
+}
+
+static bool graph_resource(cudaError_t status)
+{
+    if (status == cudaSuccess) return true;
+    // A failed opt-in or event allocation must not disable CUDA inference.
+    // Unrelated asynchronous errors still follow the normal CUDA error path.
+    if (status != cudaErrorInvalidValue && status != cudaErrorInvalidDeviceFunction &&
+        status != cudaErrorMemoryAllocation && status != cudaErrorNotSupported)
+        CUDA_CHECK(status);
+    const cudaError_t pending = cudaGetLastError();
+    if (pending != status) CUDA_CHECK(pending);
+    return false;
+}
+
+// Tiled FP32 with the original radial arithmetic requires another encoding
+// of the rows. Build it only after repeated calls or a positive cache hit.
+// The device copy is immutable. No caller-owned pointers survive upload.
+static bool graph_warp_schedule(MtprCudaPot* P)
+{
+    if (P->graph_warp.stride) return true;
+    if (P->chain.stride != ChainSched::tile_width || P->d_chain_sorted) return false;
+    try {
+        MtprFlatPot ph = P->Pd;
+        std::vector<int> terms(4*ph.ait_count), seeds(ph.alpha_scalar_moments), buf;
+        CUDA_CHECK(cudaMemcpy(terms.data(), P->d_ait, terms.size()*sizeof(int), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(seeds.data(), P->d_amm, seeds.size()*sizeof(int), cudaMemcpyDeviceToHost));
+        ph.ait = terms.data();
+        ph.amm = seeds.data();
+        ChainSched c;
+        int off[8];
+        if (!build_chain_sched(ph, true, true, buf, off, c, true) || !c.parallel_seeds) return false;
+        const size_t bytes = buf.size()*sizeof(int);
+        if (!graph_resource(cudaMalloc(&P->d_chain_sorted, bytes))) return false;
+        CUDA_CHECK(cudaMemcpy(P->d_chain_sorted, buf.data(), bytes, cudaMemcpyHostToDevice));
+        bind_chain(c, P->d_chain_sorted, off);
+        P->graph_warp = c;
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+// Keep the release workspace, register cap and block size for the graph.
+// Both basic variants use shared memory and need no global workspace.
+static bool graph_candidate(MtprCudaPot* P, mtpr_dispatch::Path path, BkCand& out)
+{
+    using namespace mtpr_dispatch;
+    if (const int threads = tiled_threads(path)) {
+        if (path != P->tiled_trial) return false;
+        // Never exceed a register-capped variant's 128-thread launch
+        // bound. Only use global scratch if the release already uses it.
+        const bool global = path == Global512 || path == Global384;
+        if (global && !P->bk[P->bk_cur].v->wsg) return false;
+        // Plain FP32 kernels with power tables ran 1.4 to 2.1 times as
+        // fast as those without at 256 and 512 threads on H200. The fast
+        // arithmetic, and any table kernel that cannot launch, use the other.
+        for (const bool tab : {!P->fast, false}) {
+            for (const auto& c : P->bk) {
+                if (c.v->wsg != global || c.v->minb || c.v->tab != tab || !c.fits) continue;
+                cudaFuncAttributes fa;
+                int blocks = 0;
+                const size_t sh = global ? block_shmem_bytes(P->Pd, 128, true, sizeof(double), 0, true, false) : 0;
+                if (!graph_resource(cudaFuncGetAttributes(&fa, c.fn)) ||
+                    threads > fa.maxThreadsPerBlock ||
+                    !graph_resource(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, c.fn, threads, sh)) ||
+                    !blocks) break;
+                out = c;
+                out.path = path;
+                // G slots belong to each compute stream. Keep the existing
+                // allocation and use at most one slot per resident block.
+                if (global) out.G = std::min(c.G, P->bk_nsm * blocks);
+                return true;
+            }
+            if (!tab) break;
+        }
+        return false;
+    }
+    if (native_table(path)) {
+        if (!P->retry_tables) return false;
+        const int minb = path == Shared8Table ? 8 : 0;
+        for (const auto& candidate : P->bk) {
+            if (candidate.v->tab && candidate.v->minb == minb && candidate.fits) {
+                out = candidate;
+                out.path = path;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (path == Graph) {
+        if (!P->fast && !graph_warp_schedule(P)) return false;
+        out = P->bk[P->bk_cur];
+    } else {
+        if (!P->graph_basic12 || (path != Basic12 && path != Basic12Table &&
+                                  !(path == Basic12Table64 && P->basic12_64))) return false;
+        out = BkCand{&basic_variants[path == Basic12 ? 0 : 1]};
+    }
+    out.fn = out.v->fn[P->fast ? FAST_SPLIT_ROWS : WARP_ROWS];
+    out.path = path;
+    cudaFuncAttributes fa;
+    if (!graph_resource(cudaFuncGetAttributes(&fa, out.fn))) return false;
+    if (fa.maxThreadsPerBlock < (path == Basic12Table64 ? 64 : P->tpb)) return false;
+    out.max_shmem = P->graph_optin - (int)fa.sharedSizeBytes;
+    if (out.max_shmem <= 0) return false;
+    if (out.max_shmem > fa.maxDynamicSharedSizeBytes &&
+        !graph_resource(cudaFuncSetAttribute(out.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, out.max_shmem)))
+        return false;
+    return true;
+}
+
+// Called once per batch, after the first chunk's CSR offsets become available
+// (also true for lists built on the GPU). Do not disturb release tuning.
+static void graph_begin(MtprCudaPot* P, const int* off, int first)
+{
+    using namespace mtpr_dispatch;
+    const int ns = P->L.nsites;
+    // A100 still benefits at 108 sites/chunk for L20, and H200 tiled
+    // kernels at 115 to 128 sites/chunk. Avoid very small samples.
+    if ((P->bk_tuning && ns >= P->bk_min_sites) || P->bk_t0 ||
+        first < minimum_sample(P->bk_nsm, P->tiled_trial) ||
+        !P->bk[P->bk_cur].fits || P->grade.result) return;
+    const BkVariant* base = P->bk[P->bk_cur].v;
+    if (P->retry_tables && (ns < P->bk_min_sites || base->tab || base->wsg)) return;
+    // Where the warp sums have a cap, they are the only candidate.
+    if ((P->small_tiled_only && ns >= P->bk_min_sites) || (ns > P->tiled_max_sites && !P->plain_warp) ||
+        ns > P->warp_max_sites || (P->graph_basic12 && ns > P->basic12_max_sites))
+        return;
+    const int avg = (off[first] - off[0]) / first;
+    const Key key{P->bk_key, P->device, P->tpb, P->bk_cur, (ns-1)/256, (first-1)/64,
+                  int((avg+16LL)/32),
+                  P->f32, P->cutoff > 0.0, P->build_cutoff_sq > 0.0, P->forces_only,
+                  P->chain_cur == &P->chain_sorted};
+    GraphChoice& slot = P->graph_choice[key.device_list ? 2 : key.raw ? 1 : 0][P->forces_only];
+    const unsigned revision = graph_cache.revision();
+    if (slot.revision != revision || !(slot.key == key)) {
+        slot = GraphChoice{};
+        slot.key = key;
+        slot.revision = revision;
+        Path path;
+        bool first = false;
+        if (graph_cache.find(key, path, &first)) {
+            if (path != Release && !graph_candidate(P, path, slot.winner)) slot.winner = BkCand{};
+            slot.ready = true;
+            // Workloads near a bucket boundary switch keys often. Name each
+            // decision once per process.
+            if (first)
+                std::fprintf(stderr, "mtpr_cuda: adaptive %s cached, %s, %d sites, %s\n",
+                             name(slot.winner.path), P->bk[P->bk_cur].v->name, ns,
+                             P->forces_only ? "forces" : "full");
+        }
+    }
+    if (slot.ready) {
+        if (slot.winner.path != Release) P->selected = &slot.winner;
+    } else if (++slot.seen >= 8) {
+        slot.sample = std::min(first, 2048);
+        P->trial = &slot;
+    }
+}
+
+struct GraphTimer {
+    cudaEvent_t start = nullptr, stop = nullptr;
+    ~GraphTimer() {
+        if (start) cudaEventDestroy(start);
+        if (stop) cudaEventDestroy(stop);
+    }
+};
+
+// Replay a bounded prefix of one real chunk, only after all streams have
+// joined and the unmodified production result is in h_out. Neither the input
+// nor the cached neighbor list is touched. d_out and vir_site are scratch
+// until the next submit, which clears the forces and kmax as usual.
+static void graph_measure(MtprCudaPot* P, GraphChoice& slot)
+{
+    using namespace mtpr_dispatch;
+    const double t0 = wall_seconds();
+    const SlabLayout& L = P->L;
+    const int n = slot.sample;
+    const int* off = at<int>(P->h_in.p, L.off);
+    int max_cnt = 0;
+    for (int i = 0; i < n; ++i) max_cnt = std::max(max_cnt, off[i+1] - off[i]);
+    struct Probe {
+        BkCand kernel;
+        size_t shmem;
+        int tcap;
+        Times time{};
+    } probes[4];
+    int count = 0;
+    auto add = [&](Path path) {
+        Probe& p = probes[count];
+        if (path == Release) p.kernel = P->bk[P->bk_cur];
+        else if (!graph_candidate(P, path, p.kernel)) return false;
+        if (!block_fits(P, &p.kernel, max_cnt, P->cutoff > 0.0, &p.shmem, &p.tcap)) return false;
+        ++count;
+        return true;
+    };
+    // Setup or resource failures leave this model on the release path.
+    // Only successful calibration results are shared with other instances.
+    slot.ready = true;
+    if (!add(Release)) return;
+    if (P->tiled_trial != Release) {
+        if (L.nsites <= P->tiled_max_sites) add(P->tiled_trial);
+        // Plain FP32 warp sums keep their own minimum sample.
+        if (P->plain_warp && n >= P->bk_nsm) add(Graph);
+    } else if (P->retry_tables) {
+        add(SharedTable);
+        add(Shared8Table);
+    } else if (P->graph_basic12) {
+        add(Basic12);
+        add(Basic12Table);
+        if (P->basic12_64) add(Basic12Table64);
+    } else add(Graph);
+    if (count < 2) return;
+
+    cudaStream_t st = P->ks[0];
+    GraphTimer timer;
+    if (!graph_resource(cudaEventCreate(&timer.start)) ||
+        !graph_resource(cudaEventCreate(&timer.stop))) return;
+    double* site = at<double>(P->d_out.p, L.site_e);
+    double* force = at<double>(P->d_out.p, L.force);
+    double* vir = static_cast<double*>(P->vir_site.p);
+    auto replay = [&](const Probe& p, bool check) {
+        const SiteBatch B = position_batch(P, p.tcap);
+        const bool full = check || !P->forces_only;
+        CUDA_CHECK(cudaMemsetAsync(force, 0, (3 * size_t(L.natoms) + 1) * sizeof(double), st));
+        if (!check) CUDA_CHECK(cudaEventRecord(timer.start, st));
+        launch_block_kernel(P, &p.kernel, st, p.shmem, B, 0, n, 0, full ? site : nullptr,
+                            nullptr, nullptr, nullptr, force, full ? vir : nullptr);
+        CUDA_CHECK(cudaGetLastError());
+        float ms = 0;
+        if (!check) {
+            CUDA_CHECK(cudaEventRecord(timer.stop, st));
+            CUDA_CHECK(cudaEventSynchronize(timer.stop));
+            CUDA_CHECK(cudaEventElapsedTime(&ms, timer.start, timer.stop));
+        } else CUDA_CHECK(cudaStreamSynchronize(st));
+        return ms;
+    };
+
+    // Validate all energies and virials in the replay and bound the host
+    // transfer of the scattered forces for very large (or ghost-heavy) cells.
+    const int nf = 3 * std::min(8192, L.natoms);
+    std::vector<double> ref(10*n+nf), test(ref.size());
+    for (int i = 0; i < count; ++i) {
+        replay(probes[i], true);
+        double* out = i ? test.data() : ref.data();
+        CUDA_CHECK(cudaMemcpy(out, site, n*sizeof(double), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(out+n, vir, 9*n*sizeof(double), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(out+10*n, force, nf*sizeof(double), cudaMemcpyDeviceToHost));
+        size_t bad = 0;
+        if (i && !agrees(ref.data(), out, ref.size(), P->f32, &bad)) {
+            // Never reuse a previous force-only win after a failure on a
+            // different frame or output type, even after LAMMPS setup.
+            P->graph_auto = false;
+            graph_cache.reject(slot.key);
+            const char* field = bad < size_t(n) ? "energy" : bad < size_t(10*n) ? "virial" : "force";
+            std::fprintf(stderr, "mtpr_cuda: adaptive validation failed for %s, %s %.12g vs %.12g, "
+                         "keeping release for this model\n", name(probes[i].kernel.path), field,
+                         ref[bad], out[bad]);
+            return;
+        }
+    }
+    // Rotate the order so one implementation does not always go first.
+    for (int r = 0; r < int(probes[0].time.size()); ++r)
+        for (int j = 0; j < count; ++j) {
+            Probe& p = probes[(r+j)%count];
+            p.time[r] = replay(p, false);
+        }
+    int best = 0;
+    std::string line;
+    for (int i = 0; i < count; ++i) {
+        const Probe& p = probes[i];
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), " %s=%.3f", name(p.kernel.path), 1000*median(p.time));
+        line += buf;
+        if (i && wins(probes[0].time, p.time) && median(p.time) < median(probes[best].time)) best = i;
+    }
+    slot.winner = probes[best].kernel;
+    graph_cache.save(slot.key, slot.winner.path);
+    std::fprintf(stderr, "mtpr_cuda: adaptive %s chosen, %s, %d sites, %s, %d sampled, median us:%s, %.3f ms tuning\n",
+                 name(slot.winner.path), probes[0].kernel.v->name, L.nsites, P->forces_only ? "forces" : "full",
+                 n, line.c_str(), 1000*(wall_seconds()-t0));
+}
+
 void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
 {
     const SlabLayout& L = P->L;
@@ -1873,7 +2406,8 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
 
     size_t shmem = 0;
     int tcap = 0;
-    const BkCand* c = pick_block_kernel(P, off + b, e - b, &shmem, &tcap, P->cutoff > 0.0);
+    if (b == 0 && P->graph_auto) graph_begin(P, off, e);
+    const BkCand* c = pick_block_kernel(P, off + b, e - b, &shmem, &tcap, P->cutoff > 0.0, P->selected);
     if (!c) {
         if (P->grade.result)
             throw MtprCudaError("neighborhood does not fit the active grade kernel");
@@ -1897,12 +2431,14 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
         }
         // the forces and, behind them, the kept-count slot
         CUDA_CHECK(cudaMemsetAsync(d_out + L.force, 0, sizeof(double) * (3 * (size_t)L.natoms + 1), P->ks[0]));
-        CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
-        for (int k = 1; k < MtprCudaPot::NKS; k++)
-            CUDA_CHECK(cudaStreamWaitEvent(P->ks[k], P->ev_zero, 0));
-        copy(L.atype, sizeof(int), 0, L.natoms);
+        if (e < L.nsites) CUDA_CHECK(cudaEventRecord(P->ev_zero, P->ks[0]));
+        // A retained device list needs just types and positions. They
+        // occupy the tail of the pinned slab with at most one int of
+        // alignment padding. One DMA avoids a second small transfer.
         if (P->build_cutoff_sq == 0.0 || P->list_kept)
-            copy(L.pos, sizeof(double), 0, 3 * (size_t)L.natoms);
+            copy(L.atype, 1, 0, L.in_bytes - L.atype);
+        else
+            copy(L.atype, sizeof(int), 0, L.natoms);
     }
     if (!P->list_kept && P->build_cutoff_sq == 0.0) {
         const size_t nb0 = off[b], nn = off[e] - off[b];
@@ -1920,21 +2456,11 @@ void mtpr_cuda_submit(MtprCudaPot* P, int b, int e)
     CUDA_CHECK(cudaEventRecord(P->ev[P->nsub], P->cs));
     cudaStream_t ks = P->ks[P->nsub % MtprCudaPot::NKS];
     CUDA_CHECK(cudaStreamWaitEvent(ks, P->ev[P->nsub], 0));
+    if (P->nsub > 0 && P->nsub < MtprCudaPot::NKS)       // first chunk on this stream
+        CUDA_CHECK(cudaStreamWaitEvent(ks, P->ev_zero, 0));
     P->nsub++;
 
-    SiteBatch B;
-    B.split3 = P->split3;
-    B.coeffs_f = P->d_coeffs_f;
-    B.tcap = tcap;
-    B.kmax = at<int>(d_out, L.kmax);
-    B.off = at<int>(d_in, L.off);
-    B.center = at<int>(d_in, L.center);
-    B.nbr = P->build_cutoff_sq > 0.0 ? static_cast<int*>(P->d_neighbors.p) : at<int>(d_in, L.nbr);
-    B.shift = P->cutoff > 0.0 ? nullptr : at<int>(d_in, L.shift);
-    B.atype = at<int>(d_in, L.atype);
-    B.pos = at<double>(d_in, L.pos);
-    std::memcpy(B.lat, P->lat, sizeof(B.lat));
-    B.cutoff = P->cutoff;
+    SiteBatch B = position_batch(P, tcap);
     const int stream = (P->nsub-1) % MtprCudaPot::NKS;
     const int width = P->Pd.Rsize + P->Pd.C + P->Pd.alpha_scalar_moments;
     if (P->grade.result)
@@ -2147,6 +2673,8 @@ static void sync_all(MtprCudaPot* P)
 void mtpr_cuda_cancel(MtprCudaPot* P)
 {
     sync_all(P);
+    P->trial = nullptr;
+    P->selected = nullptr;
     P->nsub = 0;
     P->sub_end = 0;
     P->host_chunks.clear();
@@ -2170,7 +2698,7 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     } else {
         char* d_out = static_cast<char*>(P->d_out.p);
         double* vir_site = static_cast<double*>(P->vir_site.p);
-        for (int k = 1; k < MtprCudaPot::NKS; k++) {
+        for (int k = 1; k < std::min(MtprCudaPot::NKS + 0, P->nsub); k++) {
             CUDA_CHECK(cudaEventRecord(P->ev_join[k], P->ks[k]));
             CUDA_CHECK(cudaStreamWaitEvent(P->ks[0], P->ev_join[k], 0));
         }
@@ -2207,4 +2735,12 @@ void mtpr_cuda_finish(MtprCudaPot* P)
     P->grade = {};
     P->list_valid = true;
     bk_call_end(P);
+    if (P->trial && P->host_chunks.empty() && P->bk[P->bk_cur].fits) {
+        try {
+            graph_measure(P, *P->trial);
+        } catch (const std::bad_alloc&) {
+            P->trial->ready = true;
+            P->trial->winner = BkCand{};
+        }
+    }
 }

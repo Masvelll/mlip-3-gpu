@@ -74,7 +74,13 @@ or ranks. If the task's Linux affinity mask is larger than that count, the
 launcher consults `scontrol show job -d` to identify the allocated CPUs.
 On the tested A100 node, Slurm numbers each physical core with two thread
 IDs and Linux exposes one. The launcher checks the mapped IDs against the
-allowed mask before pinning any worker.
+allowed mask before pinning any worker. Workers and ranks take the
+allocated cores on the GPU's NUMA node first, as listed in the GPU's
+`local_cpulist` in sysfs. The campaign prints these cores and records
+them in `meta.json`. The order stays as allocated unless the job sees
+one GPU or names it by UUID. Slurm can still place part of an allocation
+on the other socket: a four-core job on the tested A100 node had two
+cores on each socket.
 
 ## CUDA inference optimizations
 
@@ -107,8 +113,8 @@ the mapping has no repeats.
 | `MLIP_GPU_CHAIN_SORT=0` | Use moment order and disable tiling. |
 | `MLIP_GPU_CHAIN_SORT=1` | Order each dependency level by decreasing row length. |
 | `MLIP_GPU_SERIAL_CHAIN=1` | Run the reference sequential moment chain on thread zero. |
-| `MLIP_GPU_INFER_FAST=1` | Use normalized coordinate powers on sm_80+ and warp reductions on tiled graphs. Changes floating-point order. Default for FP64. |
-| `MLIP_GPU_INFER_FAST=0` | Use the original kernels. Default for FP32. |
+| `MLIP_GPU_INFER_FAST=1` | Use normalized coordinate powers on sm_80+ and warp reductions on tiled graphs. Changes floating-point order. Default on sm_80+. |
+| `MLIP_GPU_INFER_FAST=0` | Use the original arithmetic. Always used with grading and below sm_80. |
 | `MLIP_GPU_DEVICE_LIST=1` | Build the full LAMMPS list on the device when supported. Can change neighbor order. |
 
 The defaults use tiles for FP32 on sm_80 and newer from 4,096 product terms
@@ -119,8 +125,8 @@ policy applies. These settings affect CUDA inference. The
 Force accumulation across sites still uses atomics. Results on identical
 coordinates and stability over a trajectory are separate tests.
 
-The fast path (`MLIP_GPU_INFER_FAST=1`, default for FP64 on sm_80+ and opt-in
-for FP32) uses powers of the unit bond vector and factors
+The fast path (`MLIP_GPU_INFER_FAST=1`, default on sm_80+) uses powers of
+the unit bond vector and factors
 the reciprocal distance into the radial and angular derivatives. For
 complete polynomial bases, [Horner's rule](../../../src/gpu/mtpr_horner.h)
 calculates the polynomial and its derivatives together. On larger bases
@@ -153,8 +159,10 @@ Check for `normalized powers`
 and, for tiles, `warp backward and forward`
 in the log. This path can change forces and trajectories. Check the
 precision against the CPU with your own inputs before relying on it.
-In the campaign, use `--modes ne1,ne1.alt,ne1.alt.f1` for original,
-revised default and optional fast kernels on the same GPU.
+In the campaign, use `--modes ne1,ne1.alt,ne1.alt.f1` for the original
+executable and the candidate with the original and with the fast
+arithmetic (its default) on the same GPU. Modes without `.f1` set
+`MLIP_GPU_INFER_FAST=0`.
 
 ### Building neighbor lists on the GPU
 

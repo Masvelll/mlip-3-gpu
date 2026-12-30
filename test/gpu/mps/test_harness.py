@@ -11,7 +11,7 @@ import campaign as c
 import cold
 import frame
 import stability
-from replicas import assigned_cores, run_batch, task_cores
+from replicas import assigned_cores, gpu_cpus, near_first, run_batch, task_cores
 import summarize as s
 
 
@@ -201,8 +201,35 @@ class LauncherTests(unittest.TestCase):
                 assigned_cores(allowed, 8, ids)
         with patch("os.sched_getaffinity", return_value=set(allowed)), patch(
                 "replicas.sp.check_output", return_value="  CPU_IDs=192-197,228-237 Mem=1"):
-            cpus = task_cores(dict(SLURM_CPUS_PER_TASK="8", SLURM_JOB_ID="42"))
+            with patch("replicas.gpu_cpus", return_value=None):
+                cpus = task_cores(dict(SLURM_CPUS_PER_TASK="8", SLURM_JOB_ID="42"))
             self.assertEqual(cpus, [96, 97, 98, 114, 115, 116, 117, 118])
+            with patch("replicas.gpu_cpus", return_value=set(range(112, 128))):
+                cpus = task_cores(dict(SLURM_CPUS_PER_TASK="8", SLURM_JOB_ID="42"))
+            self.assertEqual(cpus, [114, 115, 116, 117, 118, 96, 97, 98])
+
+    def test_gpu_local_cores(self):
+        self.assertEqual(near_first([17, 18, 66, 67], set(range(64, 128))), [66, 67, 17, 18])
+        self.assertEqual(near_first([17, 18, 66, 67], None), [17, 18, 66, 67])
+        device = self.work / "pci/0000:41:00.0"
+        device.mkdir(parents=True)
+        (device / "local_cpulist").write_text("64-127\n")
+        smi = self.work / "nvidia-smi"
+        smi.write_text(f"#!/bin/sh\ncat '{self.work / 'gpus.csv'}'\n")
+        smi.chmod(0o700)
+        uuid = "GPU-1a2b3c4d-0000-1111-2222-333344445555"
+        one = f"{uuid}, 00000000:41:00.0\n"
+        two = one + "GPU-99999999-0000-1111-2222-333344445555, 00000000:C1:00.0\n"
+        with patch("replicas.PCI", self.work / "pci"):
+            for rows, visible, near in ((one, "0", set(range(64, 128))),
+                                        (one, "", set(range(64, 128))),
+                                        (two, uuid[:12], set(range(64, 128))),
+                                        (two, "0", None), (one, "GPU-ffff", None), (one, "1", None),
+                                        (one.replace(":41:", ":42:"), "0", None)):
+                (self.work / "gpus.csv").write_text(rows)
+                self.assertEqual(gpu_cpus(dict(self.env, CUDA_VISIBLE_DEVICES=visible)), near, (rows, visible))
+            smi.write_text("#!/bin/sh\nexit 9\n")
+            self.assertIsNone(gpu_cpus(self.env))
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

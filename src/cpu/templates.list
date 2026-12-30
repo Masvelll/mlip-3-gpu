@@ -1,0 +1,15 @@
+# The bundled MTP templates. Their kernels serve every potential trained
+# from one of them, with any number of species, if it keeps the template's
+# radial_basis_size and radial_funcs_count.
+../../MTP_templates/06.almtp
+../../MTP_templates/08.almtp
+../../MTP_templates/10.almtp
+../../MTP_templates/12.almtp
+../../MTP_templates/14.almtp
+../../MTP_templates/16.almtp
+../../MTP_templates/18.almtp
+../../MTP_templates/20.almtp
+../../MTP_templates/22.almtp
+../../MTP_templates/24.almtp
+../../MTP_templates/26.almtp
+../../MTP_templates/28.almtp

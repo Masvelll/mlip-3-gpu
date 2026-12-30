@@ -56,6 +56,12 @@ OBJ_BLAS_SERIAL := $(OBJ_BLAS_SERIAL:blas/%=$(OBJ_DIR)/serial/blas/%.o)
 OBJ_BLAS_MPI += $(SRC_BLAS)
 OBJ_BLAS_MPI := $(OBJ_BLAS_MPI:blas/%=$(OBJ_DIR)/mpi/blas/%.o)
 
+ifdef CPU_MODELS
+ifneq (,$(filter-out clean clean-cfg clean-test distclean help has-feature cblas,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))))
+include src/cpu/rules.mk
+endif
+endif
+
 # GPU (CUDA) objects. Only pulled in when configured with ./configure --gpu (CUDA=1).
 # The .cu compiles via nvcc (no MPI dependence); the host-side GPU MLMTPR (.cpp)
 # compiles via the serial or MPI C++ rule. Both are appended to the serial and MPI
@@ -67,7 +73,7 @@ GPU_CPP     := $(SRC_DIR)/gpu/mtpr_cuda_pot.cpp $(SRC_DIR)/gpu/mtpr_cuda_loss.cp
 OBJ_SERIAL += $(GPU_CPP:%=$(OBJ_DIR)/serial/%.o) $(GPU_CU_OBJ)
 OBJ_MPI    += $(GPU_CPP:%=$(OBJ_DIR)/mpi/%.o) $(GPU_CU_OBJ)
 
-$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_grade.cuh $(SRC_DIR)/gpu/mtpr_chain.h $(SRC_DIR)/gpu/mtpr_bins.h \
+$(OBJ_DIR)/gpu/mtpr_cuda.o: $(SRC_DIR)/gpu/mtpr_cuda.cu $(SRC_DIR)/gpu/basic_moments.cuh $(SRC_DIR)/gpu/mtpr_graph_dispatch.h $(SRC_DIR)/gpu/mtpr_cuda.h $(SRC_DIR)/gpu/mtpr_grade.cuh $(SRC_DIR)/gpu/mtpr_chain.h $(SRC_DIR)/gpu/mtpr_bins.h \
                            $(SRC_DIR)/gpu/mtpr_warp.h $(SRC_DIR)/gpu/mtpr_horner.h \
                            $(SRC_DIR)/mtpr_flat_core.h $(SRC_DIR)/mtpr_flat_core_prec.h make/config.mk
 	@mkdir -p $(dir $@)
@@ -216,7 +222,7 @@ NODEPS += clean clean-cfg clean-test distclean help has-feature
 clean:
 	@$(RM) -f "$(BIN_DIR)/mlp"
 	@if [ -d "$(BIN_DIR)" ]; then rmdir "$(BIN_DIR)" 2>/dev/null || true; fi
-	@$(RM) -rf "$(OBJ_DIR)/serial" "$(OBJ_DIR)/mpi" "$(OBJ_DIR)/gpu"
+	@$(RM) -rf "$(OBJ_DIR)/serial" "$(OBJ_DIR)/mpi" "$(OBJ_DIR)/gpu" "$(OBJ_DIR)/cpu"
 	@if [ -d "$(OBJ_DIR)" ]; then rmdir "$(OBJ_DIR)" 2>/dev/null || true; fi
 	@$(RM) -f "$(LIB_DIR)/lib_mlip_interface.a" "$(LIB_DIR)/lib_mlip_cblas.a" "$(LIB_DIR)/lib_mlip.a"
 	@if [ -d "$(LIB_DIR)" ]; then rmdir "$(LIB_DIR)" 2>/dev/null || true; fi

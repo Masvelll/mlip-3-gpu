@@ -207,6 +207,8 @@ training complete
                 code = (dest / "mtpr_cuda.cu").read_text()
                 self.assertIn("mom_mma", code)
                 self.assertIn("tiles=nullptr", (dest / "mtpr_chain.h").read_text())
+                self.assertIn("upload.tile_offset = plan.append_tiles(cbuf)", code)
+                self.assertIn("c.tiles = device + tile_offset", code)
                 self.assertEqual("ax=__shfl_sync" in code, mode == "infer-lane")
             self.assertEqual("tf_prod(ah,al,bh,d)" in code, mode.endswith("tf32"))
             with self.assertRaises(FileExistsError):

@@ -47,6 +47,7 @@ void CfgSampling::Configure(const Settings& settings)
     MakeSetting(threshold_break, "threshold_break");
     MakeSetting(sampled_cfgs_fnm, "save_extrapolative_to");
     MakeSetting(add_grade_to_cfg, "add_grade_feature");
+    MakeSetting(save_whole_frame, "save_whole_frame");
     MakeSetting(append, "append");
     MakeSetting(slct_log, "log");
     ApplySettings(settings);
@@ -79,7 +80,7 @@ void CfgSampling::Configure(const Settings& settings)
 
 double CfgSampling::Grade(Neighborhood& nbh)
 {
-    if (WholeFrame() || MV_frc_cmpnts_weight != 0 || MV_nbh_cmpnts_weight == 0 ||
+    if (FrameRows() || MV_frc_cmpnts_weight != 0 || MV_nbh_cmpnts_weight == 0 ||
         cfg_added_count || maxvol.B.size1)
         ERROR("Single-site grading needs a neighborhood-only state with no pending selection");
 
@@ -104,7 +105,7 @@ CfgSampling::Score CfgSampling::Report(double local, bool split)
     if (!slct_log.empty() && (!split || mpi.rank == 0 || sample_log.is_open())) {
         ostringstream line;
         line << "Sampling: cfg# " << cfg_eval_count << "\tgrade: " << setprecision(16) << global;
-        if (split && !WholeFrame()) line << "\tlocal_grade: " << local;
+        if (split && !FrameRows()) line << "\tlocal_grade: " << local;
         ostream& out = sample_log.is_open() ? sample_log : (slct_log == "stderr" ? cerr : cout);
         out << line.str() << endl;
     }

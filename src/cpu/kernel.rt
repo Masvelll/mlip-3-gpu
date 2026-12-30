@@ -1,0 +1,70 @@
+// MLIP is released under the BSD 2-Clause License, see the LICENSE file.
+use std::alloc::Heap;
+use core::simd::f64x4;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+type V = f64x4;
+type Row = [V; @SLOTS@];
+type Moments = [V; @MOMENTS@];
+
+#[inline]
+fn splat(x: f64) -> V { V::splat(x) }
+
+#[inline]
+fn pair(c: &[f64], ids: &[usize], i: usize) -> V {
+    V::from_array([c[ids[0]+i], c[ids[1]+i], c[ids[2]+i], c[ids[3]+i]])
+}
+
+fn prepare(t: &mut Row, c: &[f64], ids: &[usize], p: &[f64], pos: &[f64]) {
+    let x = V::from_slice(pos);
+    let y = V::from_slice(&pos[4..]);
+    let z = V::from_slice(&pos[8..]);
+    let d = V::from_slice(&pos[12..]);
+    let (lo, hi, rb, scale) = (p[0], p[1], p[2], p[3]);
+    @PREP@
+}
+
+fn accumulate(t: &Row, m: &mut Moments) {
+    @FORWARD@
+}
+
+fn derivatives(t: &Row, g: &Moments, result: &mut [f64]) {
+    let mut out = [splat(0.0); 3];
+    @BACKWARD@
+    for i in 0..3 {
+        out[i].copy_to_slice(&mut result[i*4..]);
+    }
+}
+
+@HELPERS@
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rattle_frame(
+    p: &[f64], c: &[f64], offsets: &[usize], ids: &[usize], pos: &[f64],
+    energies: &mut [f64], result: &mut [f64], max_neighbors: usize,
+) {
+    let zero = splat(0.0);
+    let nc = c.len();
+    let mut rows = vec![[zero; @SLOTS@]; max_neighbors];
+    for group in 0..offsets.len()-1 {
+        let start = offsets[group];
+        let count = offsets[group+1] - start;
+        let mut m = [zero; @MOMENTS@];
+        for j in 0..count {
+            let at = start + j;
+            prepare(&mut rows[j], c, &ids[4*at..], p, &pos[16*at..]);
+            accumulate(&rows[j], &mut m);
+        }
+        @FW@
+        let mut e = V::from_slice(&energies[4*group..]);
+        let mut g = [zero; @MOMENTS@];
+        @ENERGY@
+        e.copy_to_slice(&mut energies[4*group..]);
+        @BW@
+        for j in 0..count {
+            derivatives(&rows[j], &g, &mut result[12*(start+j)..]);
+        }
+    }
+}

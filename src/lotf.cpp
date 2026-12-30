@@ -30,6 +30,9 @@ LOTF::LOTF(AnyPotential * _p_abinitio,
     p_mlip = p_selector->p_mlip;
     if (p_selector->sampled_cfgs_fnm.empty())
         ERROR("LOTF requires extrapolation_control:save_extrapolative_to");
+    // Reference calculations and retraining read the fragments of a site-only state.
+    if (p_selector->save_whole_frame)
+        ERROR("extrapolation_control:save_whole_frame is not supported with learn-on-the-fly");
 
     InitSettings();
     ApplySettings(_settings);

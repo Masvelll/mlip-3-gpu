@@ -2,6 +2,7 @@
  *   Released under the BSD 2-Clause License, see the LICENSE file.
  */
 
+#include <memory>
 #include "basic_mlip.h"
 #include "common/multidimensional_arrays.h"
 #include "mtpr_flat_core.h"
@@ -61,6 +62,21 @@ protected:
     std::vector<FlatWork> flat_batch_;
     std::vector<double> flat_batch_chain_;
     bool CanBatch(MtprFlatPot& P);
+    // Keep the class layout independent of library build flags, including
+    // when an external C++ driver uses the installed headers.
+    struct CPUDispatch;
+    struct CPUDispatchCache {
+        std::shared_ptr<CPUDispatch> state;
+        CPUDispatchCache() = default;
+        // Scratch, loader handles and timing decisions belong to one
+        // instance. Copying a cache always starts with an empty state.
+        CPUDispatchCache(const CPUDispatchCache&) {}
+        CPUDispatchCache& operator=(const CPUDispatchCache& other) {
+            if (this != &other) state.reset();
+            return *this;
+        }
+    } cpu_cache_;
+    bool TryGeneratedCPU(const MtprFlatPot& P, const Neighborhood* sites, SiteResult* results);
     struct BatchOutput {
         SiteResult* results;   // MD and CalcEFS
         ActiveGrade* grade;    // optional fused MD grading
